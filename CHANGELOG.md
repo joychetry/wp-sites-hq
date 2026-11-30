@@ -9,6 +9,24 @@ All notable changes to WP Sites HQ. The format follows
 ### Fixes
 - In a dialog such as Connect an AI app, a dropdown list opened off to the side, past the dialog's edge, and the dialog's content slid sideways. Lists now open right under their box.
 
+## [0.5.3] - 2026-11-26
+
+Fewer antivirus false alarms on Windows, and checkable downloads.
+
+### Fixes
+- Microsoft Defender could flag the Windows app as "Trojan:Win32/Bearfoos.A!ml", a machine-learning guess, not a known-malware match. The Windows app no longer carries a PowerShell launch script, which a library included for a Linux-on-Windows case the app never uses. It now opens links, reports and folders with Windows' own call.
+
+### Downloads
+- Every installer and update file now comes with a signed record from GitHub of the build that made it. Check a download with `gh attestation verify <file> -R joychetry/wp-sites-hq` (see docs/install.md, "Check a download").
+
+## [0.5.2] - 2026-11-26
+
+Connection fix for hosts that block `/.well-known/`, and one universal Mac build.
+
+### Fixes
+- Sites on hosts that block `/.well-known/` addresses (Hostinger and other LiteSpeed hosts, nginx rules that deny dot-folders) said "This site has no WP Sites HQ connection" even with the connector installed and on. The app now reads the sign-in details from the connector's REST address when `/.well-known/` is blocked, and on a site whose connector is too old for that, says the host is in the way and what to do (#25, #30). Reported by Mike Murphy. Needs the matching WP Sites HQ plugin or Classic Monks update on the site.
+- One Mac download for every Mac: the app is now a universal build (Apple silicon and Intel), so Apple silicon Macs no longer end up on the Intel build under Rosetta, with macOS warning it won't work in a future version. Intel builds already installed move to the universal build on their next in-app update.
+
 ## [0.5.1] - 2026-11-21
 
 Sign-in fixes: sites running Novamira, and sites whose caching plugin lost the sign-in code.
@@ -294,7 +312,10 @@ The first public beta. Unsigned installers for macOS, Windows and Linux.
   before it installs.
 - The `monks` command line is installed with the app.
 
-[Unreleased]: https://github.com/joychetry/wp-sites-hq/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/joychetry/wp-sites-hq/compare/v0.5.3...HEAD
+[0.5.3]: https://github.com/joychetry/wp-sites-hq/compare/v0.5.2...v0.5.3
+[0.5.2]: https://github.com/joychetry/wp-sites-hq/compare/v0.5.1...v0.5.2
+[0.5.1]: https://github.com/joychetry/wp-sites-hq/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/joychetry/wp-sites-hq/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/joychetry/wp-sites-hq/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/joychetry/wp-sites-hq/compare/v0.3.2...v0.4.0

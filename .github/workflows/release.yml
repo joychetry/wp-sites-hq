@@ -44,22 +44,28 @@ jobs:
           - name: Linux (AppImage, deb, rpm)
             os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-          - name: macOS Apple silicon (dmg)
+          # One universal build (Apple silicon and Intel in one app): a Mac
+          # never ends up on the Intel build under Rosetta.
+          - name: macOS universal (dmg)
             os: macos-latest
-            target: aarch64-apple-darwin
-          - name: macOS Intel (dmg)
-            os: macos-latest
-            target: x86_64-apple-darwin
+            target: universal-apple-darwin
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
           - name: Windows (msi, setup exe)
             os: windows-latest
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    # Signed build provenance for every file this job uploads, so anyone can
+    # check a download with `gh attestation verify <file> -R joychetry/wp-sites-hq`.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.rust-targets || matrix.target }}
       - name: Tauri system packages
         if: runner.os == 'Linux'
         run: |
@@ -88,6 +94,21 @@ jobs:
           args: --target ${{ matrix.target }}
           releaseId: ${{ needs.draft.outputs.id }}
           includeUpdaterJson: false
+      - name: Files to attest
+        id: assets
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          files=$(find "target/$TARGET/release/bundle" -type f \( -name '*.AppImage' -o -name '*.deb' \
+            -o -name '*.rpm' -o -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.msi' \
+            -o -name '*-setup.exe' -o -name '*.sig' \))
+          [[ -n $files ]] || { echo "No installers found to attest" >&2; exit 1; }
+          echo "$files"
+          { echo 'paths<<EOF'; echo "$files"; echo EOF; } >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: ${{ steps.assets.outputs.paths }}
 
   latest-json:
     name: latest.json for the updater
