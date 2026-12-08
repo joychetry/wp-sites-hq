@@ -102,6 +102,12 @@ test("datetime-local values become the site's date format", () => {
 });
 
 test("schedules an entry and changes its custom fields", async () => {
+  // "1 Dec 2026" must stay in the future, or the button reads "Publish": pin the clock (Date only, timers stay real).
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-15T12:00:00"));
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const calls = core();
   render(<Content sites={[CM]} />);
   fireEvent.click(await screen.findByRole("button", { name: "Menu" }));
