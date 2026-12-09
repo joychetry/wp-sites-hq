@@ -53,6 +53,10 @@ pub struct State {
     pub feed_version: Option<String>,
     /// Released Classic Monks: no `get-hq-status`.
     pub no_hq: bool,
+    /// Namespaces installed plugins add to the REST index (`classic-monks/v1`, `wp-sites-hq/v1`).
+    pub namespaces: Vec<&'static str>,
+    /// The REST index is behind a login wall (an HTML page).
+    pub index_blocked: bool,
     pub operator: bool,
     /// The host drops the Authorization header.
     pub strip_authorization: bool,
@@ -171,6 +175,8 @@ impl Default for State {
             wp_version: "7.1.3".into(),
             feed_version: Some("7.1.3".into()),
             no_hq: false,
+            namespaces: Vec::new(),
+            index_blocked: false,
             operator: true,
             strip_authorization: false,
             home_status: 200,
@@ -938,8 +944,19 @@ async fn environment(Ax(s): Ax<Shared>, h: HeaderMap) -> Response {
         .into_response()
 }
 
-async fn rest_index() -> Response {
-    Json(json!({ "name": "Test Site", "namespaces": ["wp/v2", "wp-abilities/v1"] })).into_response()
+async fn rest_index(Ax(s): Ax<Shared>) -> Response {
+    let s = s.lock().unwrap();
+    if s.index_blocked {
+        return (
+            StatusCode::UNAUTHORIZED,
+            [(header::CONTENT_TYPE, "text/html")],
+            "<p>Log in",
+        )
+            .into_response();
+    }
+    let mut ns = vec!["wp/v2", "wp-abilities/v1"];
+    ns.extend(&s.namespaces);
+    Json(json!({ "name": "Test Site", "namespaces": ns })).into_response()
 }
 
 /// The plugin tools the fake site has, and whether each only reads.

@@ -406,9 +406,11 @@ impl Core {
         open: impl FnOnce(&str) -> std::io::Result<()>,
     ) -> Result<(oauth::Discovery, OAuthClient, Tokens), SiteError> {
         let key = url.as_str();
-        let d = oauth::discover(&self.http, &self.limits, url).await?.ok_or_else(|| {
-            plain("This site has no WP Sites HQ connection. Install the WP Sites HQ plugin, Classic Monks or Classic Monks Pro on it and switch its connection on, or add the site in Basic mode with an application password.")
-        })?;
+        let Some(d) = oauth::discover(&self.http, &self.limits, url).await? else {
+            return Err(plain(oauth::switched_off(&self.http, &self.limits, url).await.unwrap_or(
+                "This site has no WP Sites HQ connection. Install the WP Sites HQ plugin, Classic Monks or Classic Monks Pro on it and switch its connection on, or add the site in Basic mode with an application password.",
+            )));
+        };
         let client_id = oauth::register(&self.http, &self.limits, key, &d, client_name).await?;
         let pkce = oauth::pkce();
         let state = oauth::random_token(24);
@@ -1734,6 +1736,75 @@ mod tests {
         assert_eq!(s.capabilities["plugin"]["name"], "Classic Monks Pro");
         assert_eq!(s.health, Health::Ok, "{}", s.health_detail);
         assert_eq!(core.sites().unwrap().len(), 1);
+    }
+
+    /// What adding a site whose connection is off says.
+    async fn off_says(set: impl FnOnce(&mut crate::testsite::State)) -> String {
+        let (_h, core) = core().await;
+        let site = TestSite::start().await;
+        {
+            let mut s = site.state();
+            s.mcp_off = true;
+            set(&mut s);
+        }
+        let err = core.add_site_oauth(&site.url, browser).await.unwrap_err();
+        err.to_string()
+    }
+
+    const CM_SWITCH: &str = "open Classic Monks > AI > MCP Server, turn on Enable MCP Server";
+    const HQ_SWITCH: &str = "open Settings > WP Sites HQ, turn on Allow WP Sites HQ to connect";
+    const NO_CONNECTION: &str = "no WP Sites HQ connection";
+
+    #[tokio::test]
+    async fn classic_monks_switched_off_names_its_switch() {
+        let msg = off_says(|s| s.namespaces = vec!["classic-monks/v1"]).await;
+        assert!(msg.contains(CM_SWITCH), "{msg}");
+        // Plain permalinks: the index is read at ?rest_route=/.
+        let msg = off_says(|s| {
+            s.namespaces = vec!["classic-monks/v1"];
+            s.plain_permalinks = true;
+        })
+        .await;
+        assert!(msg.contains(CM_SWITCH), "{msg}");
+    }
+
+    #[tokio::test]
+    async fn with_both_plugins_the_classic_monks_switch_is_named() {
+        // Classic Monks' connector runs, so its switch is the one.
+        let msg = off_says(|s| s.namespaces = vec!["classic-monks/v1", "wp-sites-hq/v1"]).await;
+        assert!(msg.contains(CM_SWITCH), "{msg}");
+    }
+
+    #[tokio::test]
+    async fn classic_monks_switched_off_beside_novamira_names_its_switch() {
+        let msg = off_says(|s| {
+            s.namespaces = vec!["classic-monks/v1"];
+            s.novamira = true;
+        })
+        .await;
+        assert!(msg.contains(CM_SWITCH), "{msg}");
+    }
+
+    #[tokio::test]
+    async fn hq_plugin_switched_off_names_its_switch() {
+        let msg = off_says(|s| s.namespaces = vec!["wp-sites-hq/v1"]).await;
+        assert!(msg.contains(HQ_SWITCH), "{msg}");
+    }
+
+    #[tokio::test]
+    async fn no_plugin_keeps_the_general_message() {
+        let msg = off_says(|_| {}).await;
+        assert!(msg.contains(NO_CONNECTION), "{msg}");
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_index_keeps_the_general_message() {
+        let msg = off_says(|s| {
+            s.namespaces = vec!["classic-monks/v1"];
+            s.index_blocked = true;
+        })
+        .await;
+        assert!(msg.contains(NO_CONNECTION), "{msg}");
     }
 
     #[tokio::test]
