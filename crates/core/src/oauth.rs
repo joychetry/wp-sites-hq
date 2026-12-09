@@ -87,6 +87,48 @@ fn rest_urls(base: &str, route: &str, plain_first: bool) -> [String; 2] {
     }
 }
 
+/// Classic Monks' connector runs even when the WP Sites HQ plugin is there too, so its switch wins.
+const CM_OFF: &str = "Classic Monks is on this site, but its WP Sites HQ connection is switched off. \
+     In WordPress, open Classic Monks > AI > MCP Server, turn on Enable MCP Server and save. Then try again.";
+const HQ_OFF: &str = "The WP Sites HQ plugin is on this site, but its connection is switched off. \
+     In WordPress, open Settings > WP Sites HQ, turn on Allow WP Sites HQ to connect, then try again.";
+
+/// When `discover` found nothing: which plugin's switch is off, from the namespaces the
+/// REST index lists. Best effort, so any failure is `None`.
+pub async fn switched_off(
+    http: &reqwest::Client,
+    limits: &Limits,
+    site: &Url,
+) -> Option<&'static str> {
+    let base = crate::sites::url_string(site);
+    for index in rest_urls(&base, "/", false) {
+        let Ok(reply) =
+            net::send(limits, site.as_str(), Retry::ReadOnly, || http.get(&index)).await
+        else {
+            continue;
+        };
+        let Some(index) = reply.json::<Value>() else {
+            continue;
+        };
+        let Value::Array(ns) = &index["namespaces"] else {
+            continue;
+        };
+        // The endpoint is listed: the switch is on and something else is in the way.
+        if index["routes"].get(MCP_ROUTE).is_some() {
+            return None;
+        }
+        let has = |n: &str| ns.iter().any(|v| v == n);
+        return if has("classic-monks/v1") {
+            Some(CM_OFF)
+        } else if has("wp-sites-hq/v1") {
+            Some(HQ_OFF)
+        } else {
+            None
+        };
+    }
+    None
+}
+
 /// `None` when the site has no Classic Monks MCP endpoint (or it is switched off).
 ///
 /// Other plugins (Novamira) answer the generic well-known addresses too, so the

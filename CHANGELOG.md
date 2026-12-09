@@ -7,6 +7,7 @@ All notable changes to WP Sites HQ. The format follows
 ## [Unreleased]
 
 ### Fixes
+- When a site's connection is switched off in Classic Monks or the WP Sites HQ plugin, adding the site now tells you which switch to turn on and where to find it. Thanks to Ken Sim for reporting it.
 - In a dialog such as Connect an AI app, a dropdown list opened off to the side, past the dialog's edge, and the dialog's content slid sideways. Lists now open right under their box.
 
 ## [0.5.3] - 2026-11-26
