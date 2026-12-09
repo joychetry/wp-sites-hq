@@ -1798,6 +1798,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_listed_endpoint_is_not_called_switched_off() {
+        // The switch is on, but something blocks the endpoint: don't send the user to the switch.
+        let msg = off_says(|s| {
+            s.namespaces = vec!["classic-monks/v1"];
+            s.mcp_listed = true;
+        })
+        .await;
+        assert!(msg.contains(NO_CONNECTION), "{msg}");
+    }
+
+    #[tokio::test]
     async fn an_unreadable_index_keeps_the_general_message() {
         let msg = off_says(|s| {
             s.namespaces = vec!["classic-monks/v1"];

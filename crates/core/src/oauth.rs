@@ -107,9 +107,16 @@ pub async fn switched_off(
         else {
             continue;
         };
-        let Some(Value::Array(ns)) = reply.json::<Value>().map(|v| v["namespaces"].clone()) else {
+        let Some(index) = reply.json::<Value>() else {
             continue;
         };
+        let Value::Array(ns) = &index["namespaces"] else {
+            continue;
+        };
+        // The endpoint is listed: the switch is on and something else is in the way.
+        if index["routes"].get(MCP_ROUTE).is_some() {
+            return None;
+        }
         let has = |n: &str| ns.iter().any(|v| v == n);
         return if has("classic-monks/v1") {
             Some(CM_OFF)

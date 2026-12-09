@@ -57,6 +57,8 @@ pub struct State {
     pub namespaces: Vec<&'static str>,
     /// The REST index is behind a login wall (an HTML page).
     pub index_blocked: bool,
+    /// The REST index lists the MCP route although discovery can't reach it (a security plugin in the way).
+    pub mcp_listed: bool,
     pub operator: bool,
     /// The host drops the Authorization header.
     pub strip_authorization: bool,
@@ -177,6 +179,7 @@ impl Default for State {
             no_hq: false,
             namespaces: Vec::new(),
             index_blocked: false,
+            mcp_listed: false,
             operator: true,
             strip_authorization: false,
             home_status: 200,
@@ -956,7 +959,11 @@ async fn rest_index(Ax(s): Ax<Shared>) -> Response {
     }
     let mut ns = vec!["wp/v2", "wp-abilities/v1"];
     ns.extend(&s.namespaces);
-    Json(json!({ "name": "Test Site", "namespaces": ns })).into_response()
+    let mut routes = serde_json::Map::new();
+    if s.mcp_listed {
+        routes.insert("/classic-monks/v1/mcp".into(), json!({}));
+    }
+    Json(json!({ "name": "Test Site", "namespaces": ns, "routes": routes })).into_response()
 }
 
 /// The plugin tools the fake site has, and whether each only reads.
