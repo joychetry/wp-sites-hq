@@ -4,7 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
-  # macOS and Windows minutes cost more on a private repo: nightly and on demand.
+  # macOS and Windows run nightly and on demand only, to keep pull requests fast.
+  # A nightly job that never gets a runner is re-run by ci-retry.yml.
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
