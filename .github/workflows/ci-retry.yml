@@ -1,0 +1,37 @@
+name: CI retry
+
+# GitHub sometimes can't find a macOS runner for the nightly CI ("The job was not acquired by Runner of type
+# hosted even after multiple attempts") and cancels that job before any step runs. Run it again, at most twice.
+# A job that ran and failed is a real failure: then nothing is retried and the run stays red.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.event == 'schedule' &&
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Re-run jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100")
+          stuck=$(jq '[.jobs[] | select(.conclusion == "cancelled" and ((.steps // []) | length) == 0)] | length' <<<"$jobs")
+          failed=$(jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out")] | length' <<<"$jobs")
+          echo "attempt $ATTEMPT: $stuck job(s) never started, $failed failed"
+          if [ "$stuck" -gt 0 ] && [ "$failed" -eq 0 ]; then
+            gh run rerun "$RUN" --failed -R "$REPO"
+            echo "Re-ran the jobs that never started."
+          fi
