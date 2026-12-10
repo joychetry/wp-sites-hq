@@ -877,6 +877,7 @@ impl Core {
                         200 => r.json().ok_or_else(|| {
                             plain("The site sent a plugin list WP Sites HQ couldn't read.")
                         }),
+                        403 if net::blocked(r) => Err(plain(net::FIREWALL)),
                         401 | 403 => Err(plain(
                             "This application password's user can't manage plugins. Use an administrator's application password.",
                         )),

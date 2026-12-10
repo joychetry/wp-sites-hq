@@ -1002,6 +1002,9 @@ impl Core {
                 &secret,
             )
             .await?;
+        if net::blocked(&me) {
+            return Err(plain(net::FIREWALL));
+        }
         if me.status == 401 || me.status == 403 {
             return Err(plain(
                 "WordPress didn't accept this user name and application password. Check them. If they are right, the host may be removing the Authorization header, which Basic mode needs: ask the host to pass it through, or install Classic Monks.",
@@ -1155,7 +1158,10 @@ impl Core {
             Ok(r) if r.status >= 400 => {
                 return (
                     Health::Warning,
-                    format!("The home page answered {}.", r.status),
+                    net::explain_status(&r).map_or_else(
+                        || format!("The home page answered {}.", r.status),
+                        String::from,
+                    ),
                 );
             }
             Ok(_) => {}
@@ -1224,6 +1230,7 @@ impl Core {
                     .await?;
                 match me.status {
                     200 => Ok(()),
+                    403 if net::blocked(&me) => Err(plain(net::FIREWALL)),
                     401 | 403 => {
                         self.mark_sign_in_again(site.id)?;
                         Err(plain(
@@ -2145,6 +2152,31 @@ mod tests {
         assert_eq!(s.mode, Mode::Basic);
         assert_eq!(s.health, Health::Ok, "{}", s.health_detail);
         assert_eq!(s.folder_user.as_deref(), Some("staging"));
+    }
+
+    #[tokio::test]
+    async fn a_firewall_403_names_the_usual_causes() {
+        let (_h, core) = core().await;
+        let site = TestSite::start().await;
+        site.state().firewall = true;
+        let err = core.add_site_oauth(&site.url, browser).await.unwrap_err();
+        assert_eq!(err.to_string(), net::FIREWALL);
+        let err = core
+            .add_site_basic(&site.url, "admin", "abcd efgh ijkl mnop qrst uvwx")
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), net::FIREWALL);
+
+        site.state().firewall = false;
+        let s = core
+            .add_site_basic(&site.url, "admin", "abcd efgh ijkl mnop qrst uvwx")
+            .await
+            .unwrap();
+        site.state().firewall = true;
+        core.check_site(s.id).await;
+        let s = core.site(s.id).unwrap();
+        assert_eq!(s.health_detail, net::FIREWALL);
+        assert!(!s.sign_in_again, "a firewall isn't a lost sign-in");
     }
 
     #[tokio::test]

@@ -68,6 +68,8 @@ pub struct State {
     pub folder_password: Option<(String, String)>,
     /// Requests the folder password turned away.
     pub folder_refused: usize,
+    /// A firewall plugin (BBQ Firewall) answers every request with its own 403 page.
+    pub firewall: bool,
     pub home_status: u16,
     /// PHP prints a fatal error on every page and still answers 200 (display_errors on).
     pub php_fatal: bool,
@@ -190,6 +192,7 @@ impl Default for State {
             strip_authorization: false,
             folder_password: None,
             folder_refused: 0,
+            firewall: false,
             home_status: 200,
             php_fatal: false,
             app_password: "abcd efgh ijkl mnop qrst uvwx".into(),
@@ -492,6 +495,14 @@ async fn host(Ax(s): Ax<Shared>, mut req: Request, next: Next) -> Response {
             {
                 h.insert(header::AUTHORIZATION, own);
             }
+        }
+        if s.firewall {
+            return (
+                StatusCode::FORBIDDEN,
+                [(header::CONTENT_TYPE, "text/html")],
+                "<h1>403 Forbidden</h1>",
+            )
+                .into_response();
         }
         (s.host_blocks_dots, s.plain_permalinks)
     };

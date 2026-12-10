@@ -349,6 +349,17 @@ fn retry_after(headers: &HeaderMap) -> Option<Duration> {
     Some(Duration::from_secs(secs).min(MAX_WAIT))
 }
 
+pub const FIREWALL: &str = "A security or firewall plugin on the site (for example BBQ Firewall, Wordfence or All In One WP Security) or the host's firewall may be blocking WP Sites HQ. Allow it there, or turn the firewall off while you add the site.";
+
+/// A 403 from the web server or a security plugin: anything but WordPress's
+/// own error (`code`) or an OAuth or JSON-RPC one (`error`).
+pub fn blocked(reply: &Reply) -> bool {
+    reply.status == 403
+        && !reply
+            .json::<serde_json::Value>()
+            .is_some_and(|v| v["code"].is_string() || v.get("error").is_some())
+}
+
 /// A refusal in plain words: rate limits, firewalls, sign-in. None for others.
 pub fn explain_status(reply: &Reply) -> Option<&'static str> {
     let html = reply
@@ -360,7 +371,8 @@ pub fn explain_status(reply: &Reply) -> Option<&'static str> {
         429 => Some(
             "The site is limiting requests right now. WP Sites HQ slowed down; try again in a minute.",
         ),
-        403 | 503 if html => Some(
+        403 if blocked(reply) => Some(FIREWALL),
+        503 if html => Some(
             "A firewall or security check in front of the site blocked the request. Allow WP Sites HQ in it, or try again later.",
         ),
         500..=599 => Some("The site had an error answering. Try again in a minute."),
@@ -677,8 +689,41 @@ mod tests {
                 .unwrap()
                 .contains("firewall")
         );
-        assert!(explain_status(&reply(403, "application/json")).is_none());
         assert!(explain_status(&reply(200, "text/html")).is_none());
+    }
+
+    #[test]
+    fn a_403_from_a_firewall_names_the_usual_causes_and_our_own_stay_as_they_are() {
+        let reply = |ct: &str, body: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(reqwest::header::CONTENT_TYPE, ct.parse().unwrap());
+            Reply {
+                status: 403,
+                headers,
+                body: body.as_bytes().to_vec(),
+            }
+        };
+        for firewall in [
+            reply("text/html", "<h1>Forbidden</h1>"),
+            reply("text/plain", ""),
+            reply("application/json", r#"{"blocked":true,"reason":"bad bot"}"#),
+        ] {
+            assert_eq!(explain_status(&firewall), Some(FIREWALL));
+        }
+        for ours in [
+            reply(
+                "application/json",
+                r#"{"code":"rest_forbidden","message":"Sorry, you are not allowed to do that."}"#,
+            ),
+            reply(
+                "application/json",
+                r#"{"code":"cm_scope_denied","message":"This connection can't change plugins."}"#,
+            ),
+            reply("application/json", r#"{"error":"access_denied"}"#),
+        ] {
+            assert!(!blocked(&ours));
+            assert_eq!(explain_status(&ours), None);
+        }
     }
 
     #[test]
