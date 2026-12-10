@@ -93,3 +93,63 @@ test("signing in again names the state, opens the browser at once and can be can
   fireEvent.click(screen.getByRole("button", { name: "Cancel the sign-in" }));
   expect(onClose).toHaveBeenCalled();
 });
+
+test("a folder password goes with the plugin sign-in, and the browser asks for it too", async () => {
+  mockInvoke.mockResolvedValue(site({ id: 9 }));
+  const onDone = vi.fn();
+  render(<AddSite onClose={vi.fn()} onDone={onDone} />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Site address" }), { target: { value: "staging.example.com" } });
+  expect(screen.queryByText("Your browser will ask for the folder password too.")).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: "This site has a folder password" }));
+  expect(screen.getByText("Your browser will ask for the folder password too.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Open the sign-in page/ })).toBeDisabled();
+  fireEvent.change(screen.getByRole("textbox", { name: "Folder username" }), { target: { value: "staging" } });
+  fireEvent.change(screen.getByLabelText("Folder password"), { target: { value: "let me in" } });
+  fireEvent.click(screen.getByRole("button", { name: /Open the sign-in page/ }));
+  await waitFor(() => expect(onDone).toHaveBeenCalled());
+  expect(mockInvoke).toHaveBeenCalledWith("site_add_oauth", { url: "staging.example.com", folder: { username: "staging", password: "let me in" } });
+});
+
+test("Basic mode takes the folder password on the address step", async () => {
+  mockInvoke.mockResolvedValue(site({ id: 9 }));
+  render(<AddSite onClose={vi.fn()} onDone={vi.fn()} />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Site address" }), { target: { value: "staging.example.com" } });
+  fireEvent.click(screen.getByRole("radio", { name: /^Basic mode/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "This site has a folder password" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Folder username" }), { target: { value: "staging" } });
+  fireEvent.change(screen.getByLabelText("Folder password"), { target: { value: "let me in" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
+  fireEvent.change(screen.getByRole("textbox", { name: "WordPress user name" }), { target: { value: "admin" } });
+  fireEvent.change(screen.getByLabelText(/^Application password/), { target: { value: "abcd efgh" } });
+  fireEvent.click(screen.getByRole("button", { name: /Add the site/ }));
+  await waitFor(() =>
+    expect(mockInvoke).toHaveBeenCalledWith("site_add_basic", {
+      url: "staging.example.com",
+      username: "admin",
+      password: "abcd efgh",
+      folder: { username: "staging", password: "let me in" },
+    }),
+  );
+});
+
+test("a site behind a folder password says so and shows the boxes", async () => {
+  const said = "This site is behind a folder password set on the hosting. Enter that username and password under Folder password, then try again.";
+  mockInvoke.mockRejectedValue(said);
+  render(<AddSite onClose={vi.fn()} onDone={vi.fn()} />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Site address" }), { target: { value: "staging.example.com" } });
+  fireEvent.click(screen.getByRole("radio", { name: /^Basic mode/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
+  fireEvent.change(screen.getByRole("textbox", { name: "WordPress user name" }), { target: { value: "admin" } });
+  fireEvent.change(screen.getByLabelText(/^Application password/), { target: { value: "abcd efgh" } });
+  fireEvent.click(screen.getByRole("button", { name: /Add the site/ }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(said);
+  // Back on the address step, with the boxes open.
+  expect(screen.getByRole("checkbox", { name: "This site has a folder password" })).toBeChecked();
+  expect(screen.getByRole("textbox", { name: "Folder username" })).toHaveFocus();
+});
+
+test("signing in again to a site with a folder password warns the browser asks for it", () => {
+  mockInvoke.mockReturnValue(new Promise(() => {}));
+  render(<AddSite again={site({ id: 2, folder_user: "staging" })} onClose={vi.fn()} onDone={vi.fn()} />);
+  expect(screen.getByText("Your browser will ask for the folder password too.")).toBeInTheDocument();
+});

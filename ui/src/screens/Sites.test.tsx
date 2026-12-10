@@ -94,7 +94,7 @@ test("a connection with no tools says so in the table and offers Sign in again",
   expect(screen.getByRole("grid", { name: "Sites" })).toHaveTextContent("No tools yet");
   const insp = screen.getByRole("complementary", { name: "Empty details" });
   expect(insp).toHaveTextContent("Connected, but WP Sites HQ was given no permissions. Sign in again and allow what it may do.");
-  expect(insp).not.toHaveTextContent("older");
+  expect(insp).not.toHaveTextContent("an older version");
   fireEvent.click(within(insp).getByRole("button", { name: "Sign in again" }));
   expect(onSignInAgain).toHaveBeenCalledWith(empty);
 });
@@ -263,4 +263,30 @@ test("with no sites there is one Add a site button and nothing to filter", () =>
   expect(screen.getAllByRole("button", { name: /^Add a site/ })).toHaveLength(1);
   expect(screen.queryByRole("textbox", { name: "Filter sites" })).toBeNull();
   expect(screen.queryByRole("complementary")).toBeNull();
+});
+
+test("the folder password is added, changed and removed per site", async () => {
+  mockInvoke.mockImplementation(async (c) => (c === "inventory_list" ? [] : c === "site_check" ? null : SITES[0]));
+  const { rerender } = render(<Harness />);
+  let panel = screen.getByRole("complementary", { name: "Alpha details" });
+  expect(panel).toHaveTextContent("Folder passwordNone. Only needed when the hosting asks");
+  fireEvent.click(within(panel).getByRole("button", { name: "Add a folder password" }));
+  const save = within(panel).getByRole("button", { name: "Save the folder password" });
+  expect(save).toBeDisabled();
+  fireEvent.change(within(panel).getByRole("textbox", { name: "Folder username" }), { target: { value: " staging " } });
+  fireEvent.change(within(panel).getByLabelText("Folder password"), { target: { value: "let me in" } });
+  fireEvent.click(save);
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("site_set_folder", { id: 1, folder: { username: "staging", password: "let me in" } }));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("site_check", { id: 1 }));
+  expect(await screen.findByText("Saved the folder password for Alpha.")).toBeInTheDocument();
+
+  const withFolder = [site({ id: 1, name: "Alpha", folder_user: "staging" }), ...SITES.slice(1)];
+  rerender(<Sites sites={withFolder} groups={[]} focusId={null} setFocusId={vi.fn()} onAdd={vi.fn()} onSignInAgain={vi.fn()} />);
+  panel = screen.getByRole("complementary", { name: "Alpha details" });
+  expect(panel).toHaveTextContent("Set, for the username staging.");
+  fireEvent.click(within(panel).getByRole("button", { name: "Change" }));
+  expect(within(panel).getByRole("textbox", { name: "Folder username" })).toHaveValue("staging");
+  fireEvent.click(within(panel).getByRole("button", { name: "Cancel" }));
+  fireEvent.click(within(panel).getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("site_set_folder", { id: 1, folder: null }));
 });

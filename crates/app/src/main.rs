@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use monks_core::activity::{Actor, Entry};
 use monks_core::business::{AppSettings, Client, Cost, Imported};
-use monks_core::connect::{Removed, SiteError};
+use monks_core::connect::{AppPassword, Removed, SiteError};
 use monks_core::content::{
     AcfSaved, Draft, Found as ContentFound, Listing, Post, PostType, Query, Revision, Term,
 };
@@ -139,9 +139,13 @@ fn groups_list(state: State<'_, AppCore>) -> Res<Vec<String>> {
 }
 
 #[tauri::command]
-async fn site_add_oauth(state: State<'_, AppCore>, url: String) -> Res<Site> {
+async fn site_add_oauth(
+    state: State<'_, AppCore>,
+    url: String,
+    folder: Option<AppPassword>,
+) -> Res<Site> {
     let core = core(&state)?;
-    let r = core.add_site_oauth(&url, browser).await;
+    let r = core.add_site_oauth_folder(&url, folder, browser).await;
     done(&core, None, &format!("Added {url}"), r)
 }
 
@@ -151,9 +155,12 @@ async fn site_add_basic(
     url: String,
     username: String,
     password: String,
+    folder: Option<AppPassword>,
 ) -> Res<Site> {
     let core = core(&state)?;
-    let r = core.add_site_basic(&url, &username, &password).await;
+    let r = core
+        .add_site_basic_folder(&url, &username, &password, folder)
+        .await;
     done(&core, None, &format!("Added {url} in Basic mode"), r)
 }
 
@@ -240,6 +247,14 @@ fn site_open(state: State<'_, AppCore>, id: i64) -> Res<()> {
 fn site_set_group(state: State<'_, AppCore>, id: i64, group: Option<String>) -> Res<Site> {
     core(&state)?
         .set_group(id, group.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+/// Set or (with null) remove the hosting's folder password for a site.
+#[tauri::command]
+fn site_set_folder(state: State<'_, AppCore>, id: i64, folder: Option<AppPassword>) -> Res<Site> {
+    core(&state)?
+        .set_folder_password(id, folder.as_ref())
         .map_err(|e| e.to_string())
 }
 
@@ -1346,6 +1361,7 @@ fn main() {
             site_open,
             site_set_group,
             site_set_tags,
+            site_set_folder,
             site_add_note,
             site_delete_note,
             inventory_list,

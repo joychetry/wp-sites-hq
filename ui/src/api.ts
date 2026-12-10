@@ -43,7 +43,12 @@ export type Site = {
   client: string | null;
   /** Changes when the cached favicon does (see `api.siteIcon`); null: no icon. */
   icon: string | null;
+  /** The username of the hosting's folder password, when the site has one. */
+  folder_user: string | null;
 };
+
+/** The hosting's folder password (HTTP Basic auth in front of the whole site). */
+export type Folder = { username: string; password: string };
 
 /** The WP Sites HQ plugin saved on this computer. */
 export type PluginZip = { version: string; path: string };
@@ -457,9 +462,11 @@ export const api = {
   siteIcon: (id: number) => invoke<string | null>("site_icon", { id }),
   packageIcons: () => invoke<Record<string, number>>("package_icons"),
   packageIcon: (kind: "plugin" | "theme", slug: string) => invoke<string | null>("package_icon", { kind, slug }),
-  addOAuth: (url: string) => invoke<Site>("site_add_oauth", { url }),
-  addBasic: (url: string, username: string, password: string) =>
-    invoke<Site>("site_add_basic", { url, username, password }),
+  addOAuth: (url: string, folder?: Folder) => invoke<Site>("site_add_oauth", { url, folder }),
+  addBasic: (url: string, username: string, password: string, folder?: Folder) =>
+    invoke<Site>("site_add_basic", { url, username, password, folder }),
+  /** Set the site's folder password, or remove it with null. */
+  setFolder: (id: number, folder: Folder | null) => invoke<Site>("site_set_folder", { id, folder }),
   cancelSignIn: () => invoke<void>("sign_in_cancel"),
   /** Switch a Basic mode site to the plugin installed on it, through the browser sign-in. */
   connectPlugin: (id: number) => invoke<Site>("site_connect_plugin", { id }),

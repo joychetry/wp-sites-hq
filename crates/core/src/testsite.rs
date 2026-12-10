@@ -62,6 +62,12 @@ pub struct State {
     pub operator: bool,
     /// The host drops the Authorization header.
     pub strip_authorization: bool,
+    /// The hosting's folder password (user, password): every address asks for it
+    /// in Authorization, and the connector then reads the app's own credential
+    /// from X-CM-Authorization only.
+    pub folder_password: Option<(String, String)>,
+    /// Requests the folder password turned away.
+    pub folder_refused: usize,
     pub home_status: u16,
     /// PHP prints a fatal error on every page and still answers 200 (display_errors on).
     pub php_fatal: bool,
@@ -182,6 +188,8 @@ impl Default for State {
             mcp_listed: false,
             operator: true,
             strip_authorization: false,
+            folder_password: None,
+            folder_refused: 0,
             home_status: 200,
             php_fatal: false,
             app_password: "abcd efgh ijkl mnop qrst uvwx".into(),
@@ -453,7 +461,38 @@ const PHP_FATAL: &str = "<br />\n<b>Fatal error</b>:  Failed opening required '/
 /// What the web server does before WordPress sees the request.
 async fn host(Ax(s): Ax<Shared>, mut req: Request, next: Next) -> Response {
     let (blocks, plain) = {
-        let s = s.lock().unwrap();
+        let mut s = s.lock().unwrap();
+        if let Some((user, pass)) = s.folder_password.clone() {
+            let want = format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"))
+            );
+            let h = req.headers_mut();
+            if h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) != Some(&want) {
+                s.folder_refused += 1;
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    [
+                        (header::WWW_AUTHENTICATE, "Basic realm=\"Staging\""),
+                        (header::CONTENT_TYPE, "text/html"),
+                    ],
+                    "<h1>401 Authorization Required</h1>",
+                )
+                    .into_response();
+            }
+            h.remove(header::AUTHORIZATION);
+            // The connector (MCP, or a plugin namespace for Basic mode) hands WordPress
+            // the credential from X-CM-Authorization; WordPress alone never reads it.
+            let plugin = s
+                .namespaces
+                .iter()
+                .any(|n| *n == "wp-sites-hq/v1" || *n == "classic-monks/v1");
+            if let Some(own) = h.remove("x-cm-authorization")
+                && (plugin || own.to_str().is_ok_and(|v| v.starts_with("Bearer ")))
+            {
+                h.insert(header::AUTHORIZATION, own);
+            }
+        }
         (s.host_blocks_dots, s.plain_permalinks)
     };
     let page = |status| {
