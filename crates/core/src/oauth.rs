@@ -150,6 +150,8 @@ pub async fn discover(
     let mut challenged = false;
     // The REST fallbacks try the permalink form the endpoint answered on first.
     let mut plain_first = false;
+    // A security plugin or the host's firewall refused the endpoint.
+    let mut blocked = false;
     // RFC 9728 5.1: the endpoint's 401 names its own document.
     for (i, endpoint) in rest_urls(&base, MCP_ROUTE, false).into_iter().enumerate() {
         let probe = serde_json::json!({ "jsonrpc": "2.0", "id": 0, "method": "ping" });
@@ -158,6 +160,7 @@ pub async fn discover(
         })
         .await?;
         have_endpoint |= reply.status != 404;
+        blocked |= net::blocked(&reply);
         if reply.status != 401 {
             continue;
         }
@@ -214,6 +217,7 @@ pub async fn discover(
         (Some(pr), _) => pr,
         (None, Some(named)) if have_endpoint => return Err(too_old(&named)),
         (None, _) if challenged => return Err(site_err(BLOCKED)),
+        (None, _) if blocked => return Err(site_err(net::FIREWALL)),
         (None, _) => return Ok(None),
     };
     let issuer = pr

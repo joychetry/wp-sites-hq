@@ -20,6 +20,7 @@
 //!   versions <url> <plugin file>           versions the site can roll back to
 //!   rollback <url> <plugin file> <version> a job that rolls the plugin back
 //!   types <url>                            post types and their taxonomies (JSON)
+//!   posts <url> [post type]                first page of entries (JSON)
 //!   ability <url> <tool> [json]            call any Classic Monks ability as the operator (prints its output)
 //!   get <url> <post type> <id>             one entry with its blocks (JSON)
 //!   create <url> <post type> <draft JSON>  add an entry (JSON back)
@@ -70,6 +71,10 @@
 //!   approve <studio site path> <approve url>   the person approves on the site's
 //!                       own approve page, signed in as the site's admin
 //!   socket <method> [params JSON]   call the running core's socket, as an agent does
+//!
+//! MONKS_FOLDER=<user>:<password> adds the site behind that folder password
+//! (connect-oauth, connect-basic; the consent browser sends it too). MONKS_WP=<wp-cli
+//! command> makes the login cookie with that instead of `studio wp`.
 //!
 //! The browser step is played by this program: a login cookie made with
 //! `studio wp` (no password is handled), then the site's real consent form,
@@ -142,7 +147,7 @@ async fn main() -> Res<()> {
     match arg(0)? {
         "connect-oauth" => {
             let browser = browser(&core, arg(2)?)?;
-            report(core.add_site_oauth(arg(1)?, browser).await)
+            report(core.add_site_oauth_folder(arg(1)?, folder(), browser).await)
         }
         "sign-in-again" => {
             let id = site_id(&core, arg(1)?)?;
@@ -151,7 +156,10 @@ async fn main() -> Res<()> {
         }
         "connect-basic" => {
             let password = std::fs::read_to_string(arg(3)?)?;
-            report(core.add_site_basic(arg(1)?, arg(2)?, password.trim()).await)
+            report(
+                core.add_site_basic_folder(arg(1)?, arg(2)?, password.trim(), folder())
+                    .await,
+            )
         }
         "plugin-download" => show(&core.save_plugin(Path::new(arg(1)?)).await?),
         "plugins" => {
@@ -325,6 +333,13 @@ async fn main() -> Res<()> {
             Ok(())
         }
         "types" => show(&core.post_types(site_id(&core, arg(1)?)?).await?),
+        "posts" => {
+            let q = monks_core::content::Query {
+                post_type: std::env::args().nth(3).unwrap_or_else(|| "post".into()),
+                ..Default::default()
+            };
+            show(&core.posts(site_id(&core, arg(1)?)?, &q).await?)
+        }
         "get" => show(
             &core
                 .post(site_id(&core, arg(1)?)?, arg(2)?, arg(3)?.parse()?)
@@ -962,6 +977,16 @@ fn list(core: &Core) -> Res<()> {
     Ok(())
 }
 
+/// MONKS_FOLDER as user and password.
+fn folder() -> Option<monks_core::connect::AppPassword> {
+    let f = std::env::var("MONKS_FOLDER").ok()?;
+    let (username, password) = f.split_once(':')?;
+    Some(monks_core::connect::AppPassword {
+        username: username.into(),
+        password: password.into(),
+    })
+}
+
 fn site_id(core: &Core, url: &str) -> Res<i64> {
     let url = url.trim_end_matches('/');
     core.sites()?
@@ -992,16 +1017,26 @@ fn login_cookie(wp_path: &str) -> Res<String> {
 $exp = time() + 900;
 $t = WP_Session_Tokens::get_instance( $u->ID )->create( $exp );
 echo "\n", SECURE_AUTH_COOKIE, '=', wp_generate_auth_cookie( $u->ID, $exp, 'secure_auth', $t ), "\n";
+echo AUTH_COOKIE, '=', wp_generate_auth_cookie( $u->ID, $exp, 'auth', $t ), "\n";
 echo LOGGED_IN_COOKIE, '=', wp_generate_auth_cookie( $u->ID, $exp, 'logged_in', $t ), "\n";"#;
-    let out = std::process::Command::new("studio")
-        .args(["wp", "--path", wp_path, "eval", php])
+    // WP-CLI itself takes only --path=<dir>; `studio wp` takes --path <dir>.
+    let (wp, path) = match std::env::var("MONKS_WP") {
+        Ok(wp) => (wp, vec![format!("--path={wp_path}")]),
+        Err(_) => ("studio wp".into(), vec!["--path".into(), wp_path.into()]),
+    };
+    let mut wp = wp.split_whitespace();
+    let out = std::process::Command::new(wp.next().ok_or("MONKS_WP is empty")?)
+        .args(wp)
+        .args(path)
+        .args(["eval", php])
         .output()?;
     let text = String::from_utf8_lossy(&out.stdout);
     let cookies: Vec<&str> = text
         .lines()
         .filter(|l| l.starts_with("wordpress_"))
         .collect();
-    if cookies.len() != 2 {
+    // secure_auth for https, auth for http, and logged_in.
+    if cookies.len() != 3 {
         return Err(format!("no login cookie from {}", Path::new(wp_path).display()).into());
     }
     Ok(cookies.join("; "))
@@ -1014,9 +1049,19 @@ async fn consent(auth_url: &str, cookie: &str, tick_operator: bool) -> Res<()> {
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
+    // The browser's own folder password prompt, answered.
+    let behind = |rb: reqwest::RequestBuilder| match folder() {
+        Some(f) => rb.basic_auth(f.username, Some(f.password)),
+        None => rb,
+    };
     let mut url = auth_url.to_string();
     let page = loop {
-        let r = http.get(&url).header(COOKIE, cookie).send().await?;
+        let r = behind(http.get(&url)).header(COOKIE, cookie).send().await?;
+        if !r.status().is_success() && !r.status().is_redirection() {
+            return Err(
+                format!("consent page answered {}: {}", r.status(), r.text().await?).into(),
+            );
+        }
         match r.headers().get(LOCATION) {
             Some(l) => url = absolute(&url, l.to_str()?)?,
             None => break r.text().await?,
@@ -1059,8 +1104,7 @@ async fn consent(auth_url: &str, cookie: &str, tick_operator: bool) -> Res<()> {
         form.push(("operator".into(), "1".into()));
     }
     form.push(("decision".into(), "approve".into()));
-    let r = http
-        .post(absolute(&url, &action)?)
+    let r = behind(http.post(absolute(&url, &action)?))
         .header(COOKIE, cookie)
         .form(&form)
         .send()

@@ -3,7 +3,7 @@
 // (the WP Sites HQ plugin, Classic Monks or Classic Monks Pro), or
 // Basic mode with an application password.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, pluginName, type Site } from "../api";
+import { api, pluginName, type Folder, type Site } from "../api";
 import { Button, Glyph, Logo } from "../components/ui";
 import { Sheet } from "../components/Sheet";
 import "../styles/screens/addsite.css";
@@ -29,6 +29,33 @@ export function addressProblem(typed: string): string | null {
   return null;
 }
 
+/** The site's error that means the hosting asks for a folder password (or didn't take it). */
+export const FOLDER_ERROR = /under Folder password/;
+export const BROWSER_ASKS = "Your browser will ask for the folder password too.";
+
+/** The two boxes of a folder password, here and in the site's settings. */
+export function FolderFields({ value, onChange, autoFocus }: { value: Folder; onChange: (f: Folder) => void; autoFocus?: boolean }) {
+  return (
+    <>
+      <label className="field">
+        <span>Folder username</span>
+        <input
+          className="input"
+          autoFocus={autoFocus}
+          value={value.username}
+          onChange={(e) => onChange({ ...value, username: e.target.value })}
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </label>
+      <label className="field">
+        <span>Folder password</span>
+        <input className="input" type="password" value={value.password} onChange={(e) => onChange({ ...value, password: e.target.value })} autoComplete="off" />
+      </label>
+    </>
+  );
+}
+
 type Props = {
   /** Sign this site in again instead of adding a new one. */
   again?: Site;
@@ -46,6 +73,11 @@ export function AddSite({ again, onClose, onDone }: Props) {
   const [busy, setBusy] = useState<null | "browser" | "saving">(null);
   const [error, setError] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
+  // The hosting's own password prompt in front of the site (.htpasswd).
+  const [hasFolder, setHasFolder] = useState(false);
+  const [folderIn, setFolderIn] = useState<Folder>({ username: "", password: "" });
+  const folder = hasFolder ? { username: folderIn.username.trim(), password: folderIn.password } : undefined;
+  const folderOk = !folder || (!!folder.username && !!folder.password);
   const problem = again ? null : addressProblem(url);
   const basic = mode === "basic";
   const host = (() => {
@@ -63,14 +95,19 @@ export function AddSite({ again, onClose, onDone }: Props) {
       const site = !basic
         ? again
           ? await api.signInAgain(again.id)
-          : await api.addOAuth(url)
+          : await api.addOAuth(url, folder)
         : again
           ? await api.signInAgain(again.id, username, password)
-          : await api.addBasic(url, username, password);
+          : await api.addBasic(url, username, password, folder);
       onDone(site);
     } catch (e) {
       setError(String(e));
       setBusy(null);
+      // The site sits behind a folder password: show its boxes, on the first step.
+      if (!again && FOLDER_ERROR.test(String(e))) {
+        setHasFolder(true);
+        setStep(1);
+      }
     }
   };
 
@@ -91,7 +128,7 @@ export function AddSite({ again, onClose, onDone }: Props) {
   const addressOk = !!url.trim() && !problem;
   const signedIn = !!username.trim() && !!password.trim();
   const toStep2 = !again && basic && step === 1;
-  const ready = addressOk && (!basic || toStep2 || signedIn);
+  const ready = addressOk && folderOk && (!basic || toStep2 || signedIn);
   const go = () => {
     setTouched(true);
     if (!ready || busy) return;
@@ -182,6 +219,7 @@ export function AddSite({ again, onClose, onDone }: Props) {
                 : "Sign in on the site again and allow what WP Sites HQ may do. Your notes, tags and group stay as they are."}
             </p>
             {basic && credentials}
+            {!basic && again.folder_user && <p className="lead">{BROWSER_ASKS}</p>}
             <p className="callout">
               <Glyph name="info" />
               <span>Until you sign in, {again.name} is left out of updates, AI plans and publishing on several sites.</span>
@@ -310,9 +348,15 @@ export function AddSite({ again, onClose, onDone }: Props) {
                   <li>Press Connect. The site appears here on its own.</li>
                 </ol>
                 <p>It needs WordPress 7.1 or newer.</p>
+                {hasFolder && <p>{BROWSER_ASKS}</p>}
               </div>
             </div>
           )}
+          <label className="row check">
+            <input type="checkbox" checked={hasFolder} onChange={(e) => setHasFolder(e.target.checked)} />
+            <span>This site has a folder password</span>
+          </label>
+          {hasFolder && <FolderFields value={folderIn} onChange={setFolderIn} autoFocus={!folderIn.username} />}
         </>,
       )}
     </Sheet>

@@ -27,6 +27,7 @@ export function site(over: Partial<Site> = {}): Site {
     client_id: null,
     client: null,
     icon: null,
+    folder_user: null,
     ...over,
   };
 }

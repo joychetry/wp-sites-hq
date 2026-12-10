@@ -6,6 +6,12 @@ All notable changes to WP Sites HQ. The format follows
 
 ## [Unreleased]
 
+### New
+- Add staging sites that the hosting protects with a folder password (the browser's username and password prompt before the site opens). Tick "This site has a folder password" when you add the site, or set, change and remove it later in the site's details. It's kept encrypted on this computer. If you forget it, the app now tells you the site is behind a folder password instead of failing, and a wrong one is named as such instead of asking you to sign in again. Needs the latest WP Sites HQ plugin on the site; Classic Monks support follows in its next update. With an older plugin the app says to update it (#38). Requested by Medeon-68.
+
+### Fixes
+- When a security or firewall plugin on the site (such as BBQ Firewall, Wordfence or All In One WP Security) or the host's firewall blocks WP Sites HQ, the app now says so and names the usual causes, instead of saying the site has no WP Sites HQ connection or asking you to sign in again (#30). Reported by matcmsscot.
+
 ## [0.5.4] - 2026-12-09
 
 Clearer help when a site's connection is switched off, and dropdowns that stay inside dialogs.

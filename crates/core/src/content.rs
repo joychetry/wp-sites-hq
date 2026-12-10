@@ -1500,9 +1500,8 @@ impl Core {
                 // Read at most 25 MB, so a link to a huge file never fills memory.
                 let too_big = || plain("That image is over 25 MB.");
                 let mut got = self
-                    .probe
-                    .get(url.clone())
-                    .send()
+                    .limits
+                    .execute(self.probe.get(url.clone()))
                     .await
                     .map_err(net::NetError::from)?;
                 let mime = got

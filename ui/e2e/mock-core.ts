@@ -99,6 +99,7 @@ function site(over: Partial<Site>): Site {
     client_id: null,
     client: null,
     icon: "v1",
+    folder_user: null,
     ...over,
   };
 }
@@ -810,6 +811,10 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return r(null);
     case "site_set_group":
       return r(edit(id, { group: args.group as string | null }));
+    case "site_set_folder": {
+      const folder = args.folder as { username: string } | null;
+      return r(edit(id, { folder_user: folder ? folder.username : null }));
+    }
     case "site_set_tags":
       return r(edit(id, { tags: args.tags as string[] }));
     case "site_add_note":

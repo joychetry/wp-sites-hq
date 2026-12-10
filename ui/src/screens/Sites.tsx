@@ -4,12 +4,12 @@
 import { dismiss, Empty, toast } from "../components/feedback";
 import { Combobox, SearchInput, Select, TagInput } from "../components/controls";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ago, api, connectionLabel, connectorInfo, hasTool, NO_TOOLS, noTools, siteStatus, slow, useInventory, type PluginZip, type Site } from "../api";
+import { ago, api, connectionLabel, connectorInfo, hasTool, NO_TOOLS, noTools, siteStatus, slow, useInventory, type Folder, type PluginZip, type Site } from "../api";
 import { AddSiteButton, Button, Glyph, HeadActions, Icon, Kbd, Logo, Status } from "../components/ui";
 import { SiteTile } from "../components/SiteTile";
 import { Page, SidePanel, Toolbar } from "../components/page";
 import { updatesOf } from "./Updates";
-import { ANY_PLUGIN } from "./AddSite";
+import { ANY_PLUGIN, FolderFields } from "./AddSite";
 import { attention } from "../fleet";
 import "../styles/screens/sites.css";
 
@@ -747,6 +747,7 @@ function Inspector({ site: s, groups, allTags, updates, onCheck, onSignInAgain, 
           }}
         />
       </section>
+      <FolderSection site={s} onError={setError} />
       <section>
         <h3>
           <label htmlFor="insp-note">Notes</label>
@@ -834,5 +835,66 @@ function Inspector({ site: s, groups, allTags, updates, onCheck, onSignInAgain, 
         )}
       </section>
     </>
+  );
+}
+
+/** The hosting's folder password for one site: set, change or remove it. */
+function FolderSection({ site: s, onError }: { site: Site; onError: (text: string) => void }) {
+  const [editing, setEditing] = useState<Folder | null>(null);
+  const [busy, setBusy] = useState(false);
+  const save = async (folder: Folder | null) => {
+    setBusy(true);
+    try {
+      await api.setFolder(s.id, folder);
+      setEditing(null);
+      toast(folder ? `Saved the folder password for ${s.name}.` : `Removed the folder password for ${s.name}.`);
+      // The next check shows whether the hosting takes it.
+      api.check(s.id).catch(() => {});
+    } catch (e) {
+      onError(String(e));
+    }
+    setBusy(false);
+  };
+  return (
+    <section>
+      <h3>Folder password</h3>
+      {editing ? (
+        <form
+          className="addsite"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save({ username: editing.username.trim(), password: editing.password });
+          }}
+        >
+          <FolderFields value={editing} onChange={setEditing} autoFocus />
+          <div className="row">
+            <Button small onClick={() => setEditing(null)}>
+              Cancel
+            </Button>
+            <Button small kind="primary" type="submit" disabled={busy || !editing.username.trim() || !editing.password}>
+              Save the folder password
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <p className="dim-2">
+            {s.folder_user
+              ? `Set, for the username ${s.folder_user}. WP Sites HQ sends it with every request to this site.`
+              : "None. Only needed when the hosting asks for a username and password before the site opens."}
+          </p>
+          <div className="row">
+            <Button small onClick={() => setEditing({ username: s.folder_user ?? "", password: "" })}>
+              {s.folder_user ? "Change" : "Add a folder password"}
+            </Button>
+            {s.folder_user && (
+              <Button small className="ghost danger-text" disabled={busy} onClick={() => save(null)}>
+                Remove
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+    </section>
   );
 }

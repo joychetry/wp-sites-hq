@@ -173,6 +173,7 @@ impl Core {
             wporg: tokio::sync::Mutex::new(()),
             _lock: lock,
         });
+        core.load_folders();
         let socket = ipc::bind(&core.home, Arc::downgrade(&core)).await?;
         *core.socket.lock().unwrap() = Some(socket);
         Ok(core)

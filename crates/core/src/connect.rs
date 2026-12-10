@@ -82,11 +82,25 @@ impl From<oauth::OAuthError> for SiteError {
     }
 }
 
-/// A Basic mode secret, sealed in the vault as JSON.
+/// A Basic mode secret or a folder password, sealed in the vault as JSON.
 #[derive(Serialize, Deserialize)]
-pub(crate) struct AppPassword {
-    pub(crate) username: String,
-    pub(crate) password: String,
+pub struct AppPassword {
+    pub username: String,
+    pub password: String,
+}
+
+/// A folder password as typed: the username trimmed, both required.
+fn folder_input(f: &AppPassword) -> Result<AppPassword, SiteError> {
+    let username = f.username.trim();
+    if username.is_empty() || f.password.is_empty() {
+        return Err(plain(
+            "Enter both the username and the password of the folder password.",
+        ));
+    }
+    Ok(AppPassword {
+        username: username.to_string(),
+        password: f.password.clone(),
+    })
 }
 
 /// What removing a site did on the site itself.
@@ -99,6 +113,14 @@ pub struct Removed {
 fn secret_name(id: i64) -> String {
     Grant::Operator.secret(id)
 }
+
+/// The hosting's folder password for a site, sealed like an application password.
+fn folder_name(id: i64) -> String {
+    format!("site:{id}:folder")
+}
+
+const NEEDS_PLUGIN: &str =
+    "Sites with a folder password need the WP Sites HQ plugin (free) or Classic Monks on the site.";
 
 /// Which of a site's two Classic Monks grants: the app's own (operator), or the
 /// one AI agents use, where the site's approvals still apply (plan 5.6).
@@ -239,12 +261,88 @@ impl Core {
     }
 
     pub fn sites(&self) -> Result<Vec<Site>, SiteError> {
-        self.db(sites::list)
+        let mut all = self.db(sites::list)?;
+        for s in &mut all {
+            s.folder_user = self.limits.folders.username(&s.url);
+        }
+        Ok(all)
     }
 
     pub fn site(&self, id: i64) -> Result<Site, SiteError> {
-        self.db(|c| sites::get(c, id))?
-            .ok_or_else(|| plain("That site isn't in WP Sites HQ any more."))
+        let mut s = self
+            .db(|c| sites::get(c, id))?
+            .ok_or_else(|| plain("That site isn't in WP Sites HQ any more."))?;
+        s.folder_user = self.limits.folders.username(&s.url);
+        Ok(s)
+    }
+
+    /// Saved folder passwords, so requests to those sites carry them. The vault
+    /// (and the keychain) is opened only when a site has one.
+    pub(crate) fn load_folders(&self) {
+        let Ok(all) = self.db(sites::list) else {
+            return;
+        };
+        for site in all {
+            let name = folder_name(site.id);
+            let saved = self.db(|c| {
+                c.query_row("SELECT 1 FROM credentials WHERE name = ?1", [&name], |_| {
+                    Ok(())
+                })
+            });
+            if saved.is_ok()
+                && let Ok(Some(f)) = self.open_named::<AppPassword>(&name)
+            {
+                self.limits.folders.set(&site.url, &f.username, &f.password);
+            }
+        }
+    }
+
+    /// Set or (with `None`) remove the hosting's folder password for a site.
+    pub fn set_folder_password(
+        &self,
+        id: i64,
+        folder: Option<&AppPassword>,
+    ) -> Result<Site, SiteError> {
+        let site = self.site(id)?;
+        match folder {
+            Some(f) => {
+                let f = folder_input(f)?;
+                self.save_named(&folder_name(id), &f)?;
+                self.limits.folders.set(&site.url, &f.username, &f.password);
+            }
+            None => {
+                self.db(|c| self.delete_named(c, &folder_name(id)))?;
+                self.limits.folders.remove(&site.url);
+            }
+        }
+        self.notify();
+        self.site(id)
+    }
+
+    /// Add a site with its folder password in use from the first request, and
+    /// saved once the site is added.
+    async fn with_folder(
+        &self,
+        input: &str,
+        folder: Option<AppPassword>,
+        add: impl Future<Output = Result<Site, SiteError>>,
+    ) -> Result<Site, SiteError> {
+        let Some(f) = folder else {
+            return add.await;
+        };
+        let f = folder_input(&f)?;
+        let url = sites::url_string(&sites::normalize_url(input).map_err(plain)?);
+        if self.db(|c| sites::find_by_url(c, &url))?.is_some() {
+            return Err(plain("This site is already in WP Sites HQ."));
+        }
+        self.limits.folders.set(&url, &f.username, &f.password);
+        match add.await {
+            Ok(site) => self.set_folder_password(site.id, Some(&f)),
+            Err(e) => {
+                self.limits.folders.remove(&url);
+                Err(e)
+            }
+        }
     }
 
     pub fn groups(&self) -> Result<Vec<String>, SiteError> {
@@ -328,6 +426,17 @@ impl Core {
         open: impl FnOnce(&str) -> std::io::Result<()>,
     ) -> Result<Site, SiteError> {
         self.connect_oauth(input, None, open).await
+    }
+
+    /// `add_site_oauth` for a site behind the hosting's folder password.
+    pub async fn add_site_oauth_folder(
+        &self,
+        input: &str,
+        folder: Option<AppPassword>,
+        open: impl FnOnce(&str) -> std::io::Result<()>,
+    ) -> Result<Site, SiteError> {
+        self.with_folder(input, folder, self.connect_oauth(input, None, open))
+            .await
     }
 
     /// Sign a site in again, keeping its group, tags and notes.
@@ -836,6 +945,18 @@ impl Core {
         self.connect_basic(input, None, username, password).await
     }
 
+    /// `add_site_basic` for a site behind the hosting's folder password.
+    pub async fn add_site_basic_folder(
+        &self,
+        input: &str,
+        username: &str,
+        password: &str,
+        folder: Option<AppPassword>,
+    ) -> Result<Site, SiteError> {
+        let add = self.connect_basic(input, None, username, password);
+        self.with_folder(input, folder, add).await
+    }
+
     pub async fn sign_in_again_basic(
         &self,
         id: i64,
@@ -864,6 +985,10 @@ impl Core {
         let url = self.start_add(input, existing).await?;
         let key = url.as_str();
         let root = self.rest_root(&url).await?;
+        // WordPress itself reads only Authorization, which the folder password takes.
+        if self.limits.folders.header(&url).is_some() && !self.has_connector(key, &root).await? {
+            return Err(plain(NEEDS_PLUGIN));
+        }
         let secret = AppPassword {
             username: username.to_string(),
             password: password.to_string(),
@@ -877,6 +1002,9 @@ impl Core {
                 &secret,
             )
             .await?;
+        if net::blocked(&me) {
+            return Err(plain(net::FIREWALL));
+        }
         if me.status == 401 || me.status == 403 {
             return Err(plain(
                 "WordPress didn't accept this user name and application password. Check them. If they are right, the host may be removing the Authorization header, which Basic mode needs: ask the host to pass it through, or install Classic Monks.",
@@ -947,6 +1075,28 @@ impl Core {
         Ok(from_link.unwrap_or_else(|| format!("{home}/wp-json/")))
     }
 
+    /// Whether the REST index lists the WP Sites HQ plugin or Classic Monks. An
+    /// unreadable index doesn't stop the add: the sign-in check says what's wrong,
+    /// unless the plugin is too old for a folder password.
+    async fn has_connector(&self, key: &str, root: &str) -> Result<bool, SiteError> {
+        let index = match net::send(&self.limits, key, Retry::ReadOnly, || {
+            self.http.get(rest_url(root, "/"))
+        })
+        .await
+        {
+            Ok(index) => index,
+            Err(e) if e.message == net::FOLDER_OLD_PLUGIN => return Err(e.into()),
+            Err(_) => return Ok(true),
+        };
+        let Some(Value::Array(ns)) = index.json::<Value>().map(|mut v| v["namespaces"].take())
+        else {
+            return Ok(true);
+        };
+        Ok(ns
+            .iter()
+            .any(|n| n == "wp-sites-hq/v1" || n == "classic-monks/v1"))
+    }
+
     pub(crate) async fn rest_get(
         &self,
         key: &str,
@@ -997,6 +1147,8 @@ impl Core {
         .await;
         let took = started.elapsed();
         match home {
+            // The hosting's folder password said no: the site is up.
+            Err(e) if e.source.is_none() => return (Health::Warning, e.message.to_string()),
             Err(e) => return (Health::Down, e.message.to_string()),
             Ok(r) if r.status >= 500 => {
                 return (
@@ -1010,7 +1162,10 @@ impl Core {
             Ok(r) if r.status >= 400 => {
                 return (
                     Health::Warning,
-                    format!("The home page answered {}.", r.status),
+                    net::explain_status(&r).map_or_else(
+                        || format!("The home page answered {}.", r.status),
+                        String::from,
+                    ),
                 );
             }
             Ok(_) => {}
@@ -1079,6 +1234,7 @@ impl Core {
                     .await?;
                 match me.status {
                     200 => Ok(()),
+                    403 if net::blocked(&me) => Err(plain(net::FIREWALL)),
                     401 | 403 => {
                         self.mark_sign_in_again(site.id)?;
                         Err(plain(
@@ -1162,8 +1318,10 @@ impl Core {
         self.db(|c| {
             self.delete_named(c, &secret_name(id))?;
             self.delete_named(c, &Grant::Agent.secret(id))?;
+            self.delete_named(c, &folder_name(id))?;
             sites::delete(c, id)
         })?;
+        self.limits.folders.remove(&site.url);
         self.forget_icon(id);
         self.refresh_locks
             .lock()
@@ -1852,6 +2010,207 @@ mod tests {
         assert!(s.sign_in_again);
         let removed = core.remove_site(s.id).await.unwrap();
         assert!(!removed.signed_out);
+    }
+
+    fn folder(user: &str, pass: &str) -> AppPassword {
+        AppPassword {
+            username: user.into(),
+            password: pass.into(),
+        }
+    }
+
+    /// The browser on a site behind a folder password: the person types it into the browser's prompt.
+    fn browser_behind(url: &str) -> std::io::Result<()> {
+        let url = url.to_string();
+        tokio::spawn(async move {
+            reqwest::Client::new()
+                .get(url)
+                .basic_auth("staging", Some("let me in"))
+                .send()
+                .await
+        });
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_site_behind_a_folder_password_is_added_with_it() {
+        let (_h, core) = core().await;
+        let site = TestSite::start().await;
+        site.state().folder_password = Some(("staging".into(), "let me in".into()));
+
+        let err = core.add_site_oauth(&site.url, browser).await.unwrap_err();
+        assert_eq!(err.to_string(), net::FOLDER_NEEDED);
+        assert!(core.sites().unwrap().is_empty());
+
+        let s = core
+            .add_site_oauth_folder(
+                &site.url,
+                Some(folder(" staging ", "let me in")),
+                browser_behind,
+            )
+            .await
+            .unwrap();
+        assert_eq!(s.health, Health::Ok, "{}", s.health_detail);
+        assert_eq!(s.folder_user.as_deref(), Some("staging"));
+        core.call_ability(s.id, "get-posts", json!({}))
+            .await
+            .unwrap();
+        // Saved sealed, and read back at start.
+        core.limits.folders.remove(&s.url);
+        core.load_folders();
+        assert_eq!(
+            core.site(s.id).unwrap().folder_user.as_deref(),
+            Some("staging")
+        );
+        core.call_ability(s.id, "get-posts", json!({}))
+            .await
+            .unwrap();
+
+        // The host changes the folder password: the app says so, the sign-in stays.
+        site.state().folder_password = Some(("staging".into(), "new one".into()));
+        core.check_site(s.id).await;
+        let after = core.site(s.id).unwrap();
+        assert_eq!(after.health, Health::Warning);
+        assert_eq!(after.health_detail, net::FOLDER_WRONG);
+        assert!(!after.sign_in_again);
+        let err = core
+            .call_ability(s.id, "get-posts", json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), net::FOLDER_WRONG);
+        expire(&core, s.id);
+        let err = core
+            .call_ability(s.id, "get-posts", json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), net::FOLDER_WRONG);
+        assert!(
+            !core.site(s.id).unwrap().sign_in_again,
+            "a renewal stopped by the folder password keeps the sign-in"
+        );
+
+        let s = core
+            .set_folder_password(s.id, Some(&folder("staging", "new one")))
+            .unwrap();
+        core.check_site(s.id).await;
+        assert_eq!(core.site(s.id).unwrap().health, Health::Ok);
+
+        let err = core
+            .set_folder_password(s.id, Some(&folder("staging", "")))
+            .unwrap_err();
+        assert!(err.to_string().contains("Enter both"), "{err}");
+        let s = core.set_folder_password(s.id, None).unwrap();
+        assert_eq!(s.folder_user, None);
+        let err = core
+            .call_ability(s.id, "get-posts", json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), net::FOLDER_NEEDED);
+
+        core.set_folder_password(s.id, Some(&folder("staging", "new one")))
+            .unwrap();
+        core.remove_site(s.id).await.unwrap();
+        let left: i64 = core
+            .db(|c| c.query_row("SELECT COUNT(*) FROM credentials", [], |r| r.get(0)))
+            .unwrap();
+        assert_eq!(left, 0, "removing the site deletes its folder password");
+        assert!(core.limits.folders.username(&s.url).is_none());
+    }
+
+    /// A security plugin checks the user early: only the folder password in a REST
+    /// request is tried as an application password, unless X-CM-Authorization is sent.
+    #[tokio::test]
+    async fn a_site_behind_a_folder_password_with_an_early_user_check_is_added() {
+        let (_h, core) = core().await;
+        let site = TestSite::start().await;
+        {
+            let mut s = site.state();
+            s.folder_password = Some(("staging".into(), "let me in".into()));
+            s.early_user_check = true;
+        }
+        let bare = reqwest::Client::new()
+            .get(format!("{}/wp-json/", site.url))
+            .basic_auth("staging", Some("let me in"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bare.status(), 401);
+        assert!(bare.text().await.unwrap().contains("invalid_username"));
+
+        site.state().namespaces = vec!["wp-sites-hq/v1"];
+        let pw = "abcd efgh ijkl mnop qrst uvwx";
+        let s = core
+            .add_site_basic_folder(&site.url, "admin", pw, Some(folder("staging", "let me in")))
+            .await
+            .unwrap();
+        assert_eq!(s.health, Health::Ok, "{}", s.health_detail);
+        assert_eq!(site.state().folder_refused, 0);
+    }
+
+    #[tokio::test]
+    async fn a_wrong_folder_password_at_add_is_named() {
+        let (_h, core) = core().await;
+        let site = TestSite::start().await;
+        site.state().folder_password = Some(("staging".into(), "let me in".into()));
+        let err = core
+            .add_site_oauth_folder(&site.url, Some(folder("staging", "nope")), browser_behind)
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), net::FOLDER_WRONG);
+        assert!(core.sites().unwrap().is_empty());
+        assert!(core.limits.folders.username(&site.url).is_none());
+    }
+
+    #[tokio::test]
+    async fn basic_mode_behind_a_folder_password_needs_a_plugin() {
+        let (_h, core) = core().await;
+        let site = TestSite::start().await;
+        site.state().folder_password = Some(("staging".into(), "let me in".into()));
+        let pw = "abcd efgh ijkl mnop qrst uvwx";
+        let err = core
+            .add_site_basic(&site.url, "admin", pw)
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), net::FOLDER_NEEDED);
+        let err = core
+            .add_site_basic_folder(&site.url, "admin", pw, Some(folder("staging", "let me in")))
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), NEEDS_PLUGIN);
+
+        site.state().namespaces = vec!["wp-sites-hq/v1"];
+        let s = core
+            .add_site_basic_folder(&site.url, "admin", pw, Some(folder("staging", "let me in")))
+            .await
+            .unwrap();
+        assert_eq!(s.mode, Mode::Basic);
+        assert_eq!(s.health, Health::Ok, "{}", s.health_detail);
+        assert_eq!(s.folder_user.as_deref(), Some("staging"));
+    }
+
+    #[tokio::test]
+    async fn a_firewall_403_names_the_usual_causes() {
+        let (_h, core) = core().await;
+        let site = TestSite::start().await;
+        site.state().firewall = true;
+        let err = core.add_site_oauth(&site.url, browser).await.unwrap_err();
+        assert_eq!(err.to_string(), net::FIREWALL);
+        let err = core
+            .add_site_basic(&site.url, "admin", "abcd efgh ijkl mnop qrst uvwx")
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), net::FIREWALL);
+
+        site.state().firewall = false;
+        let s = core
+            .add_site_basic(&site.url, "admin", "abcd efgh ijkl mnop qrst uvwx")
+            .await
+            .unwrap();
+        site.state().firewall = true;
+        core.check_site(s.id).await;
+        let s = core.site(s.id).unwrap();
+        assert_eq!(s.health_detail, net::FIREWALL);
+        assert!(!s.sign_in_again, "a firewall isn't a lost sign-in");
     }
 
     #[tokio::test]

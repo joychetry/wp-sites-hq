@@ -877,6 +877,7 @@ impl Core {
                         200 => r.json().ok_or_else(|| {
                             plain("The site sent a plugin list WP Sites HQ couldn't read.")
                         }),
+                        403 if net::blocked(r) => Err(plain(net::FIREWALL)),
                         401 | 403 => Err(plain(
                             "This application password's user can't manage plugins. Use an administrator's application password.",
                         )),
@@ -1365,7 +1366,7 @@ impl Core {
     /// What shows the update broke the site, from outside: the home page as a
     /// visitor gets it, and new fatal errors from the plugin in the error log.
     async fn broken_after_update(&self, site: &Site, plugin: &str, mark: &Value) -> Option<String> {
-        if let Ok(home) = self.http.get(&site.url).send().await {
+        if let Ok(home) = self.limits.execute(self.http.get(&site.url)).await {
             let status = home.status().as_u16();
             let body = home.text().await.unwrap_or_default();
             if status >= 500 || body.contains(CRITICAL_ERROR) {

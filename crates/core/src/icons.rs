@@ -115,7 +115,11 @@ impl Core {
         cap: usize,
     ) -> Option<(HeaderMap, Vec<u8>)> {
         let _permits = self.limits.acquire(key).await;
-        let mut resp = self.http.get(url).timeout(WAIT).send().await.ok()?;
+        let mut resp = self
+            .limits
+            .execute(self.http.get(url).timeout(WAIT))
+            .await
+            .ok()?;
         if resp.status() != reqwest::StatusCode::OK {
             return None;
         }

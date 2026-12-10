@@ -101,6 +101,8 @@ pub struct Site {
     pub client: Option<String>,
     /// Changes when the cached icon does; None: no icon.
     pub icon: Option<String>,
+    /// The username of the hosting's folder password, when the site has one.
+    pub folder_user: Option<String>,
 }
 
 /// What a connect step learned about a site.
@@ -214,6 +216,7 @@ fn from_row(r: &Row) -> rusqlite::Result<Site> {
         client_id: r.get(18)?,
         client: r.get(19)?,
         icon: r.get(20)?,
+        folder_user: None,
     })
 }
 

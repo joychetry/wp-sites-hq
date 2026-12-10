@@ -10,7 +10,7 @@ use std::error::Error as _;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use reqwest::header::HeaderMap;
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use rustls::CertificateError;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -63,27 +63,130 @@ pub fn probe() -> reqwest::Result<reqwest::Client> {
         .build()
 }
 
-/// A request failure in plain words. The cause stays in `source`.
+/// A request failure in plain words. The cause stays in `source`; none when the
+/// hosting's folder password stopped the request before WordPress saw it.
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub struct NetError {
     pub message: &'static str,
     #[source]
-    pub source: reqwest::Error,
+    pub source: Option<reqwest::Error>,
 }
 
 impl NetError {
     /// The request never reached the site, so the site can't have acted on it.
     pub fn never_sent(&self) -> bool {
-        self.source.is_connect() && rustls_error(&self.source).is_none()
+        self.source
+            .as_ref()
+            .is_none_or(|s| s.is_connect() && rustls_error(s).is_none())
     }
 }
 
-/// Per-site and global request limits. Waiting callers queue in turn.
+pub const FOLDER_NEEDED: &str = "This site is behind a folder password set on the hosting. Enter that username and password under Folder password, then try again.";
+pub const FOLDER_WRONG: &str = "The hosting didn't accept the folder password for this site. Check the username and password under Folder password, then try again.";
+pub const FOLDER_OLD_PLUGIN: &str = "Update the WP Sites HQ plugin or Classic Monks on the site. Older versions can't sign in behind a folder password.";
+/// Sent in X-CM-Authorization when a request behind a folder password carries no
+/// credential of the app's own, so the plugin never tries the folder password as one.
+const NO_CREDENTIAL: &str = "Anonymous";
+
+/// Folder passwords: HTTP Basic auth the hosting puts in front of a site (.htpasswd).
+/// Keyed by the site's address without its scheme, so http and https share one.
+#[derive(Default)]
+pub struct Folders(std::sync::RwLock<Vec<(String, String, HeaderValue)>>);
+
+fn folder_key(url: &reqwest::Url) -> String {
+    let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    format!("{host}{port}{}", url.path().trim_end_matches('/'))
+}
+
+impl Folders {
+    pub fn set(&self, site: &str, username: &str, password: &str) {
+        use base64::Engine;
+        let Ok(url) = reqwest::Url::parse(site) else {
+            return;
+        };
+        let token =
+            base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"));
+        let Ok(mut header) = HeaderValue::from_str(&format!("Basic {token}")) else {
+            return;
+        };
+        header.set_sensitive(true);
+        let key = folder_key(&url);
+        let mut all = self.0.write().unwrap();
+        all.retain(|(k, ..)| *k != key);
+        all.push((key, username.to_string(), header));
+    }
+
+    pub fn remove(&self, site: &str) {
+        if let Ok(url) = reqwest::Url::parse(site) {
+            let key = folder_key(&url);
+            self.0.write().unwrap().retain(|(k, ..)| *k != key);
+        }
+    }
+
+    /// The folder username saved for exactly this site.
+    pub fn username(&self, site: &str) -> Option<String> {
+        let key = folder_key(&reqwest::Url::parse(site).ok()?);
+        let all = self.0.read().unwrap();
+        all.iter()
+            .find(|(k, ..)| *k == key)
+            .map(|(_, u, _)| u.clone())
+    }
+
+    /// The `Authorization` value for a request to `url`: the folder password of the
+    /// site it falls under (the deepest one, when sites nest).
+    pub fn header(&self, url: &reqwest::Url) -> Option<HeaderValue> {
+        let want = folder_key(url);
+        let all = self.0.read().unwrap();
+        all.iter()
+            .filter(|(k, ..)| {
+                want == *k
+                    || want
+                        .strip_prefix(k.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .max_by_key(|(k, ..)| k.len())
+            .map(|(_, _, h)| h.clone())
+    }
+}
+
+/// The hosting's own password prompt (Basic auth with a page or nothing), not WordPress's JSON.
+fn folder_refused(reply: &Reply) -> bool {
+    reply.status == 401
+        && reply
+            .headers
+            .get_all(reqwest::header::WWW_AUTHENTICATE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .any(|v| v.trim_start().to_ascii_lowercase().starts_with("basic"))
+        && reply.json::<serde_json::Value>().is_none()
+}
+
+/// WordPress refused a request behind a folder password the hosting accepted, in a
+/// way the WP Sites HQ plugin 1.0.6 never does: it tried the folder password as an
+/// application password (no credential of ours sent), or ignored ours (Basic).
+fn plugin_too_old(reply: &Reply, own: Option<&str>) -> bool {
+    let code = match reply.json::<serde_json::Value>() {
+        Some(v) if reply.status == 401 => v["code"].as_str().unwrap_or_default().to_string(),
+        _ => return false,
+    };
+    match own {
+        None => matches!(
+            code.as_str(),
+            "invalid_username" | "invalid_email" | "incorrect_password"
+        ),
+        Some(own) => own.starts_with("Basic ") && code == "rest_not_logged_in",
+    }
+}
+
+/// Per-site and global request limits. Waiting callers queue in turn. Every
+/// request to a site goes through here, so it also carries the folder passwords.
 pub struct Limits {
     global: Arc<Semaphore>,
     per_site: Mutex<HashMap<String, Arc<Semaphore>>>,
     site_max: usize,
+    pub folders: Folders,
 }
 
 impl Default for Limits {
@@ -98,7 +201,28 @@ impl Limits {
             global: Arc::new(Semaphore::new(global)),
             per_site: Mutex::new(HashMap::new()),
             site_max: per_site,
+            folders: Folders::default(),
         }
+    }
+
+    /// Send one request. To a site with a folder password, `Authorization` carries
+    /// that password and the app's own credential moves to `X-CM-Authorization`,
+    /// where the WP Sites HQ plugin (1.0.6 and newer) reads it.
+    pub async fn execute(
+        &self,
+        req: reqwest::RequestBuilder,
+    ) -> reqwest::Result<reqwest::Response> {
+        let (client, req) = req.build_split();
+        let mut req = req?;
+        if let Some(folder) = self.folders.header(req.url()) {
+            let headers = req.headers_mut();
+            let own = headers
+                .remove(AUTHORIZATION)
+                .unwrap_or(HeaderValue::from_static(NO_CREDENTIAL));
+            headers.insert("x-cm-authorization", own);
+            headers.insert(AUTHORIZATION, folder);
+        }
+        client.execute(req).await
     }
 
     /// Site first, then global: a site at its limit never holds a global slot.
@@ -177,15 +301,44 @@ pub async fn send(
     loop {
         let outcome = {
             let _permits = limits.acquire(site).await;
-            match with_wait(build(), retry).send().await {
+            let (client, req) = with_wait(build(), retry).build_split();
+            let own = req.as_ref().ok().and_then(|r| {
+                let own = r.headers().get(AUTHORIZATION)?.to_str().ok()?;
+                Some(own.to_string())
+            });
+            let req = reqwest::RequestBuilder::from_parts(client, req?);
+            match limits.execute(req).await {
                 Ok(resp) => {
+                    let had_folder = limits.folders.header(resp.url()).is_some();
                     let status = resp.status().as_u16();
                     let headers = resp.headers().clone();
-                    resp.bytes().await.map(|body| Reply {
+                    let reply = resp.bytes().await.map(|body| Reply {
                         status,
                         headers,
                         body: body.to_vec(),
-                    })
+                    });
+                    if let Ok(r) = &reply
+                        && folder_refused(r)
+                    {
+                        return Err(NetError {
+                            message: if had_folder {
+                                FOLDER_WRONG
+                            } else {
+                                FOLDER_NEEDED
+                            },
+                            source: None,
+                        });
+                    }
+                    if let Ok(r) = &reply
+                        && had_folder
+                        && plugin_too_old(r, own.as_deref())
+                    {
+                        return Err(NetError {
+                            message: FOLDER_OLD_PLUGIN,
+                            source: None,
+                        });
+                    }
+                    reply
                 }
                 Err(e) => Err(e),
             }
@@ -233,6 +386,17 @@ fn retry_after(headers: &HeaderMap) -> Option<Duration> {
     Some(Duration::from_secs(secs).min(MAX_WAIT))
 }
 
+pub const FIREWALL: &str = "A security or firewall plugin on the site (for example BBQ Firewall, Wordfence or All In One WP Security) or the host's firewall may be blocking WP Sites HQ. Allow it there, or turn the firewall off while you add the site.";
+
+/// A 403 from the web server or a security plugin: anything but WordPress's
+/// own error (`code`) or an OAuth or JSON-RPC one (`error`).
+pub fn blocked(reply: &Reply) -> bool {
+    reply.status == 403
+        && !reply
+            .json::<serde_json::Value>()
+            .is_some_and(|v| v["code"].is_string() || v.get("error").is_some())
+}
+
 /// A refusal in plain words: rate limits, firewalls, sign-in. None for others.
 pub fn explain_status(reply: &Reply) -> Option<&'static str> {
     let html = reply
@@ -244,7 +408,8 @@ pub fn explain_status(reply: &Reply) -> Option<&'static str> {
         429 => Some(
             "The site is limiting requests right now. WP Sites HQ slowed down; try again in a minute.",
         ),
-        403 | 503 if html => Some(
+        403 if blocked(reply) => Some(FIREWALL),
+        503 if html => Some(
             "A firewall or security check in front of the site blocked the request. Allow WP Sites HQ in it, or try again later.",
         ),
         500..=599 => Some("The site had an error answering. Try again in a minute."),
@@ -256,7 +421,7 @@ impl From<reqwest::Error> for NetError {
     fn from(source: reqwest::Error) -> Self {
         Self {
             message: explain(&source),
-            source,
+            source: Some(source),
         }
     }
 }
@@ -561,8 +726,240 @@ mod tests {
                 .unwrap()
                 .contains("firewall")
         );
-        assert!(explain_status(&reply(403, "application/json")).is_none());
         assert!(explain_status(&reply(200, "text/html")).is_none());
+    }
+
+    #[test]
+    fn a_403_from_a_firewall_names_the_usual_causes_and_our_own_stay_as_they_are() {
+        let reply = |ct: &str, body: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(reqwest::header::CONTENT_TYPE, ct.parse().unwrap());
+            Reply {
+                status: 403,
+                headers,
+                body: body.as_bytes().to_vec(),
+            }
+        };
+        for firewall in [
+            reply("text/html", "<h1>Forbidden</h1>"),
+            reply("text/plain", ""),
+            reply("application/json", r#"{"blocked":true,"reason":"bad bot"}"#),
+        ] {
+            assert_eq!(explain_status(&firewall), Some(FIREWALL));
+        }
+        for ours in [
+            reply(
+                "application/json",
+                r#"{"code":"rest_forbidden","message":"Sorry, you are not allowed to do that."}"#,
+            ),
+            reply(
+                "application/json",
+                r#"{"code":"cm_scope_denied","message":"This connection can't change plugins."}"#,
+            ),
+            reply("application/json", r#"{"error":"access_denied"}"#),
+        ] {
+            assert!(!blocked(&ours));
+            assert_eq!(explain_status(&ours), None);
+        }
+    }
+
+    #[test]
+    fn a_folder_password_belongs_to_its_site_and_below() {
+        let f = Folders::default();
+        f.set("http://a.test/staging", "u", "p");
+        let at = |u: &str| f.header(&reqwest::Url::parse(u).unwrap()).is_some();
+        assert!(at("https://a.test/staging"));
+        assert!(at("https://A.test/staging/wp-json/x?y=1"));
+        assert!(!at("https://a.test/stagingx"));
+        assert!(!at("https://a.test/"));
+        assert!(!at("https://a.test:8080/staging"));
+        assert!(!at("https://b.test/staging"));
+        assert_eq!(f.username("https://a.test/staging").as_deref(), Some("u"));
+        f.remove("https://a.test/staging");
+        assert!(!at("https://a.test/staging"));
+    }
+
+    /// A site behind a folder password that echoes both headers, and can send a
+    /// request on to another host, which records any Authorization it gets.
+    #[tokio::test]
+    async fn the_folder_password_goes_in_authorization_and_never_to_another_host() {
+        use axum::{Router, http::HeaderMap, response::Redirect, routing::get};
+        use std::future::IntoFuture;
+        let other = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let away = format!("http://localhost:{}/", other.local_addr().unwrap().port());
+        let leaked = Arc::new(Mutex::new(Vec::<String>::new()));
+        let l = leaked.clone();
+        tokio::spawn(
+            axum::serve(
+                other,
+                Router::new().route(
+                    "/",
+                    get(move |h: HeaderMap| async move {
+                        for name in ["authorization", "x-cm-authorization"] {
+                            if let Some(v) = h.get(name) {
+                                l.lock().unwrap().push(v.to_str().unwrap().to_string());
+                            }
+                        }
+                        "away"
+                    }),
+                ),
+            )
+            .into_future(),
+        );
+        let site = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", site.local_addr().unwrap());
+        let echo = |h: HeaderMap| async move {
+            let get = |n| h.get(n).map_or("-", |v| v.to_str().unwrap()).to_string();
+            format!("{} | {}", get("authorization"), get("x-cm-authorization"))
+        };
+        tokio::spawn(
+            axum::serve(
+                site,
+                Router::new().route("/echo", get(echo)).route(
+                    "/away",
+                    get(move || async move { Redirect::temporary(&away) }),
+                ),
+            )
+            .into_future(),
+        );
+        let limits = Limits::default();
+        limits.folders.set(&base, "staging", "let me in");
+        let folder = "Basic c3RhZ2luZzpsZXQgbWUgaW4=";
+        let http = client().unwrap();
+        let said = |rb| async { limits.execute(rb).await.unwrap().text().await.unwrap() };
+
+        let url = format!("{base}/echo");
+        assert_eq!(said(http.get(&url)).await, format!("{folder} | Anonymous"));
+        assert_eq!(
+            said(http.get(&url).bearer_auth("tok")).await,
+            format!("{folder} | Bearer tok")
+        );
+        assert_eq!(
+            said(http.get(&url).basic_auth("admin", Some("app pw"))).await,
+            format!("{folder} | Basic YWRtaW46YXBwIHB3")
+        );
+        // Without a folder password nothing moves.
+        limits.folders.remove(&base);
+        assert_eq!(
+            said(http.get(&url).bearer_auth("tok")).await,
+            "Bearer tok | -"
+        );
+        limits.folders.set(&base, "staging", "let me in");
+
+        // The visitor client follows a redirect to another host; the site client doesn't.
+        let away = format!("{base}/away");
+        assert_eq!(said(probe().unwrap().get(&away)).await, "away");
+        let r = limits
+            .execute(http.get(&away).bearer_auth("tok"))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 307);
+        // The no-credential marker may follow a redirect; it isn't a secret.
+        assert!(
+            leaked.lock().unwrap().iter().all(|v| v == NO_CREDENTIAL),
+            "{:?}",
+            leaked.lock().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_folder_prompt_is_told_apart_from_wordpress() {
+        use axum::{Router, http::StatusCode, routing::get};
+        use std::future::IntoFuture;
+        let site = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", site.local_addr().unwrap());
+        let prompt = [("www-authenticate", "Basic realm=\"Staging\"")];
+        tokio::spawn(
+            axum::serve(
+                site,
+                Router::new()
+                    .route("/page", get(move || async move { (StatusCode::UNAUTHORIZED, prompt, "<h1>401</h1>") }))
+                    .route("/empty", get(move || async move { (StatusCode::UNAUTHORIZED, prompt) }))
+                    .route("/wp", get(move || async move {
+                        (StatusCode::UNAUTHORIZED, prompt, r#"{"code":"rest_not_logged_in"}"#)
+                    })),
+            )
+            .into_future(),
+        );
+        let (limits, http) = (Limits::default(), client().unwrap());
+        let get = |path: &str| {
+            let url = format!("{base}{path}");
+            let (l, h) = (&limits, &http);
+            async move { send(l, "a", Retry::ReadOnly, || h.get(&url)).await }
+        };
+        let err = get("/page").await.unwrap_err();
+        assert_eq!(err.message, FOLDER_NEEDED);
+        assert!(err.never_sent());
+        assert_eq!(get("/empty").await.unwrap_err().message, FOLDER_NEEDED);
+        assert_eq!(get("/wp").await.unwrap().status, 401);
+        limits.folders.set(&base, "staging", "wrong");
+        assert_eq!(get("/page").await.unwrap_err().message, FOLDER_WRONG);
+    }
+
+    /// A plugin older than 1.0.6 behind a folder password: WordPress tries the folder
+    /// password as an application password, or ignores the app's own in X-CM-Authorization.
+    #[tokio::test]
+    async fn an_old_plugin_behind_a_folder_password_is_named() {
+        use axum::{Router, http::HeaderMap, http::StatusCode, routing::get};
+        use std::future::IntoFuture;
+        let site = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", site.local_addr().unwrap());
+        let refuse = |code: &'static str| {
+            move |h: HeaderMap| async move {
+                let x = h
+                    .get("x-cm-authorization")
+                    .map_or("-", |v| v.to_str().unwrap())
+                    .to_string();
+                (
+                    StatusCode::UNAUTHORIZED,
+                    format!(r#"{{"code":"{code}","x":"{x}"}}"#),
+                )
+            }
+        };
+        tokio::spawn(
+            axum::serve(
+                site,
+                Router::new()
+                    .route("/user", get(refuse("invalid_username")))
+                    .route("/out", get(refuse("rest_not_logged_in"))),
+            )
+            .into_future(),
+        );
+        let (limits, http) = (Limits::default(), client().unwrap());
+        limits.folders.set(&base, "staging", "let me in");
+        let get = |path: &str, auth: Option<&'static str>| {
+            let url = format!("{base}{path}");
+            let (l, h) = (&limits, &http);
+            async move {
+                send(l, "a", Retry::ReadOnly, || {
+                    let rb = h.get(&url);
+                    match auth {
+                        Some(a) => rb.header(AUTHORIZATION, a),
+                        None => rb,
+                    }
+                })
+                .await
+            }
+        };
+        let old = |r: Result<Reply, NetError>| r.unwrap_err().message == FOLDER_OLD_PLUGIN;
+        // No credential of ours (X-CM-Authorization: Anonymous), yet an application password was tried.
+        assert!(old(get("/user", None).await));
+        // Our application password was ignored.
+        assert!(old(get("/out", Some("Basic YTpi")).await));
+        // A wrong application password, or a signed-out route, is WordPress's own answer.
+        let r = get("/user", Some("Basic YTpi")).await.unwrap();
+        assert_eq!(
+            (
+                r.status,
+                r.json::<serde_json::Value>().unwrap()["x"].clone()
+            ),
+            (401, "Basic YTpi".into())
+        );
+        assert_eq!(get("/out", None).await.unwrap().status, 401);
+        assert_eq!(get("/out", Some("Bearer t")).await.unwrap().status, 401);
+        // Without a folder password nothing is reworded.
+        limits.folders.remove(&base);
+        assert!(get("/out", Some("Basic YTpi")).await.is_ok());
     }
 
     #[tokio::test]

@@ -193,7 +193,7 @@ impl Core {
         let started = Instant::now();
         let answer = {
             let _permits = self.limits.acquire(&site.url).await;
-            match self.probe.get(&site.url).send().await {
+            match self.limits.execute(self.probe.get(&site.url)).await {
                 // The start of the page: a PHP fatal error with status 200 is printed there.
                 Ok(mut r) => {
                     let mut head = Vec::new();

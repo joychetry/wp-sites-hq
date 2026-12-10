@@ -62,6 +62,18 @@ pub struct State {
     pub operator: bool,
     /// The host drops the Authorization header.
     pub strip_authorization: bool,
+    /// The hosting's folder password (user, password): every address asks for it
+    /// in Authorization, and the connector then reads the app's own credential
+    /// from X-CM-Authorization only.
+    pub folder_password: Option<(String, String)>,
+    /// Requests the folder password turned away.
+    pub folder_refused: usize,
+    /// A security plugin that checks the user early: behind the folder password, a
+    /// REST request without X-CM-Authorization has the folder password tried as an
+    /// application password, and fails with 401 invalid_username.
+    pub early_user_check: bool,
+    /// A firewall plugin (BBQ Firewall) answers every request with its own 403 page.
+    pub firewall: bool,
     pub home_status: u16,
     /// PHP prints a fatal error on every page and still answers 200 (display_errors on).
     pub php_fatal: bool,
@@ -182,6 +194,10 @@ impl Default for State {
             mcp_listed: false,
             operator: true,
             strip_authorization: false,
+            folder_password: None,
+            folder_refused: 0,
+            early_user_check: false,
+            firewall: false,
             home_status: 200,
             php_fatal: false,
             app_password: "abcd efgh ijkl mnop qrst uvwx".into(),
@@ -453,7 +469,58 @@ const PHP_FATAL: &str = "<br />\n<b>Fatal error</b>:  Failed opening required '/
 /// What the web server does before WordPress sees the request.
 async fn host(Ax(s): Ax<Shared>, mut req: Request, next: Next) -> Response {
     let (blocks, plain) = {
-        let s = s.lock().unwrap();
+        let mut s = s.lock().unwrap();
+        if let Some((user, pass)) = s.folder_password.clone() {
+            let want = format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"))
+            );
+            let h = req.headers_mut();
+            if h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) != Some(&want) {
+                s.folder_refused += 1;
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    [
+                        (header::WWW_AUTHENTICATE, "Basic realm=\"Staging\""),
+                        (header::CONTENT_TYPE, "text/html"),
+                    ],
+                    "<h1>401 Authorization Required</h1>",
+                )
+                    .into_response();
+            }
+            h.remove(header::AUTHORIZATION);
+            let rest = req.uri().path().starts_with("/wp-json/")
+                || req.uri().query().is_some_and(|q| q.contains("rest_route="));
+            let h = req.headers_mut();
+            if s.early_user_check && rest && !h.contains_key("x-cm-authorization") {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({ "code": "invalid_username", "message": "Unknown username. Check again or try your email address.", "data": { "status": 401 } })),
+                )
+                    .into_response();
+            }
+            // The connector (MCP, or a plugin namespace for Basic mode) hands WordPress
+            // the credential from X-CM-Authorization; WordPress alone never reads it.
+            let plugin = s
+                .namespaces
+                .iter()
+                .any(|n| *n == "wp-sites-hq/v1" || *n == "classic-monks/v1");
+            if let Some(own) = h.remove("x-cm-authorization")
+                && own
+                    .to_str()
+                    .is_ok_and(|v| v.starts_with("Bearer ") || (plugin && v.starts_with("Basic ")))
+            {
+                h.insert(header::AUTHORIZATION, own);
+            }
+        }
+        if s.firewall {
+            return (
+                StatusCode::FORBIDDEN,
+                [(header::CONTENT_TYPE, "text/html")],
+                "<h1>403 Forbidden</h1>",
+            )
+                .into_response();
+        }
         (s.host_blocks_dots, s.plain_permalinks)
     };
     let page = |status| {
