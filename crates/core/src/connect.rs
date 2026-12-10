@@ -986,7 +986,7 @@ impl Core {
         let key = url.as_str();
         let root = self.rest_root(&url).await?;
         // WordPress itself reads only Authorization, which the folder password takes.
-        if self.limits.folders.header(&url).is_some() && !self.has_connector(key, &root).await {
+        if self.limits.folders.header(&url).is_some() && !self.has_connector(key, &root).await? {
             return Err(plain(NEEDS_PLUGIN));
         }
         let secret = AppPassword {
@@ -1076,21 +1076,25 @@ impl Core {
     }
 
     /// Whether the REST index lists the WP Sites HQ plugin or Classic Monks. An
-    /// unreadable index doesn't stop the add: the sign-in check says what's wrong.
-    async fn has_connector(&self, key: &str, root: &str) -> bool {
-        let Ok(index) = net::send(&self.limits, key, Retry::ReadOnly, || {
+    /// unreadable index doesn't stop the add: the sign-in check says what's wrong,
+    /// unless the plugin is too old for a folder password.
+    async fn has_connector(&self, key: &str, root: &str) -> Result<bool, SiteError> {
+        let index = match net::send(&self.limits, key, Retry::ReadOnly, || {
             self.http.get(rest_url(root, "/"))
         })
         .await
-        else {
-            return true;
+        {
+            Ok(index) => index,
+            Err(e) if e.message == net::FOLDER_OLD_PLUGIN => return Err(e.into()),
+            Err(_) => return Ok(true),
         };
         let Some(Value::Array(ns)) = index.json::<Value>().map(|mut v| v["namespaces"].take())
         else {
-            return true;
+            return Ok(true);
         };
-        ns.iter()
-            .any(|n| n == "wp-sites-hq/v1" || n == "classic-monks/v1")
+        Ok(ns
+            .iter()
+            .any(|n| n == "wp-sites-hq/v1" || n == "classic-monks/v1"))
     }
 
     pub(crate) async fn rest_get(
@@ -2111,6 +2115,36 @@ mod tests {
             .unwrap();
         assert_eq!(left, 0, "removing the site deletes its folder password");
         assert!(core.limits.folders.username(&s.url).is_none());
+    }
+
+    /// A security plugin checks the user early: only the folder password in a REST
+    /// request is tried as an application password, unless X-CM-Authorization is sent.
+    #[tokio::test]
+    async fn a_site_behind_a_folder_password_with_an_early_user_check_is_added() {
+        let (_h, core) = core().await;
+        let site = TestSite::start().await;
+        {
+            let mut s = site.state();
+            s.folder_password = Some(("staging".into(), "let me in".into()));
+            s.early_user_check = true;
+        }
+        let bare = reqwest::Client::new()
+            .get(format!("{}/wp-json/", site.url))
+            .basic_auth("staging", Some("let me in"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bare.status(), 401);
+        assert!(bare.text().await.unwrap().contains("invalid_username"));
+
+        site.state().namespaces = vec!["wp-sites-hq/v1"];
+        let pw = "abcd efgh ijkl mnop qrst uvwx";
+        let s = core
+            .add_site_basic_folder(&site.url, "admin", pw, Some(folder("staging", "let me in")))
+            .await
+            .unwrap();
+        assert_eq!(s.health, Health::Ok, "{}", s.health_detail);
+        assert_eq!(site.state().folder_refused, 0);
     }
 
     #[tokio::test]

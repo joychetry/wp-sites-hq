@@ -84,6 +84,10 @@ impl NetError {
 
 pub const FOLDER_NEEDED: &str = "This site is behind a folder password set on the hosting. Enter that username and password under Folder password, then try again.";
 pub const FOLDER_WRONG: &str = "The hosting didn't accept the folder password for this site. Check the username and password under Folder password, then try again.";
+pub const FOLDER_OLD_PLUGIN: &str = "Update the WP Sites HQ plugin or Classic Monks on the site. Older versions can't sign in behind a folder password.";
+/// Sent in X-CM-Authorization when a request behind a folder password carries no
+/// credential of the app's own, so the plugin never tries the folder password as one.
+const NO_CREDENTIAL: &str = "Anonymous";
 
 /// Folder passwords: HTTP Basic auth the hosting puts in front of a site (.htpasswd).
 /// Keyed by the site's address without its scheme, so http and https share one.
@@ -159,6 +163,23 @@ fn folder_refused(reply: &Reply) -> bool {
         && reply.json::<serde_json::Value>().is_none()
 }
 
+/// WordPress refused a request behind a folder password the hosting accepted, in a
+/// way the WP Sites HQ plugin 1.0.6 never does: it tried the folder password as an
+/// application password (no credential of ours sent), or ignored ours (Basic).
+fn plugin_too_old(reply: &Reply, own: Option<&str>) -> bool {
+    let code = match reply.json::<serde_json::Value>() {
+        Some(v) if reply.status == 401 => v["code"].as_str().unwrap_or_default().to_string(),
+        _ => return false,
+    };
+    match own {
+        None => matches!(
+            code.as_str(),
+            "invalid_username" | "invalid_email" | "incorrect_password"
+        ),
+        Some(own) => own.starts_with("Basic ") && code == "rest_not_logged_in",
+    }
+}
+
 /// Per-site and global request limits. Waiting callers queue in turn. Every
 /// request to a site goes through here, so it also carries the folder passwords.
 pub struct Limits {
@@ -186,7 +207,7 @@ impl Limits {
 
     /// Send one request. To a site with a folder password, `Authorization` carries
     /// that password and the app's own credential moves to `X-CM-Authorization`,
-    /// where the WP Sites HQ plugin and Classic Monks read it.
+    /// where the WP Sites HQ plugin (1.0.6 and newer) reads it.
     pub async fn execute(
         &self,
         req: reqwest::RequestBuilder,
@@ -195,9 +216,10 @@ impl Limits {
         let mut req = req?;
         if let Some(folder) = self.folders.header(req.url()) {
             let headers = req.headers_mut();
-            if let Some(own) = headers.remove(AUTHORIZATION) {
-                headers.insert("x-cm-authorization", own);
-            }
+            let own = headers
+                .remove(AUTHORIZATION)
+                .unwrap_or(HeaderValue::from_static(NO_CREDENTIAL));
+            headers.insert("x-cm-authorization", own);
             headers.insert(AUTHORIZATION, folder);
         }
         client.execute(req).await
@@ -279,7 +301,13 @@ pub async fn send(
     loop {
         let outcome = {
             let _permits = limits.acquire(site).await;
-            match limits.execute(with_wait(build(), retry)).await {
+            let (client, req) = with_wait(build(), retry).build_split();
+            let own = req.as_ref().ok().and_then(|r| {
+                let own = r.headers().get(AUTHORIZATION)?.to_str().ok()?;
+                Some(own.to_string())
+            });
+            let req = reqwest::RequestBuilder::from_parts(client, req?);
+            match limits.execute(req).await {
                 Ok(resp) => {
                     let had_folder = limits.folders.header(resp.url()).is_some();
                     let status = resp.status().as_u16();
@@ -298,6 +326,15 @@ pub async fn send(
                             } else {
                                 FOLDER_NEEDED
                             },
+                            source: None,
+                        });
+                    }
+                    if let Ok(r) = &reply
+                        && had_folder
+                        && plugin_too_old(r, own.as_deref())
+                    {
+                        return Err(NetError {
+                            message: FOLDER_OLD_PLUGIN,
                             source: None,
                         });
                     }
@@ -792,7 +829,7 @@ mod tests {
         let said = |rb| async { limits.execute(rb).await.unwrap().text().await.unwrap() };
 
         let url = format!("{base}/echo");
-        assert_eq!(said(http.get(&url)).await, format!("{folder} | -"));
+        assert_eq!(said(http.get(&url)).await, format!("{folder} | Anonymous"));
         assert_eq!(
             said(http.get(&url).bearer_auth("tok")).await,
             format!("{folder} | Bearer tok")
@@ -817,8 +854,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r.status(), 307);
+        // The no-credential marker may follow a redirect; it isn't a secret.
         assert!(
-            leaked.lock().unwrap().is_empty(),
+            leaked.lock().unwrap().iter().all(|v| v == NO_CREDENTIAL),
             "{:?}",
             leaked.lock().unwrap()
         );
@@ -856,6 +894,72 @@ mod tests {
         assert_eq!(get("/wp").await.unwrap().status, 401);
         limits.folders.set(&base, "staging", "wrong");
         assert_eq!(get("/page").await.unwrap_err().message, FOLDER_WRONG);
+    }
+
+    /// A plugin older than 1.0.6 behind a folder password: WordPress tries the folder
+    /// password as an application password, or ignores the app's own in X-CM-Authorization.
+    #[tokio::test]
+    async fn an_old_plugin_behind_a_folder_password_is_named() {
+        use axum::{Router, http::HeaderMap, http::StatusCode, routing::get};
+        use std::future::IntoFuture;
+        let site = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", site.local_addr().unwrap());
+        let refuse = |code: &'static str| {
+            move |h: HeaderMap| async move {
+                let x = h
+                    .get("x-cm-authorization")
+                    .map_or("-", |v| v.to_str().unwrap())
+                    .to_string();
+                (
+                    StatusCode::UNAUTHORIZED,
+                    format!(r#"{{"code":"{code}","x":"{x}"}}"#),
+                )
+            }
+        };
+        tokio::spawn(
+            axum::serve(
+                site,
+                Router::new()
+                    .route("/user", get(refuse("invalid_username")))
+                    .route("/out", get(refuse("rest_not_logged_in"))),
+            )
+            .into_future(),
+        );
+        let (limits, http) = (Limits::default(), client().unwrap());
+        limits.folders.set(&base, "staging", "let me in");
+        let get = |path: &str, auth: Option<&'static str>| {
+            let url = format!("{base}{path}");
+            let (l, h) = (&limits, &http);
+            async move {
+                send(l, "a", Retry::ReadOnly, || {
+                    let rb = h.get(&url);
+                    match auth {
+                        Some(a) => rb.header(AUTHORIZATION, a),
+                        None => rb,
+                    }
+                })
+                .await
+            }
+        };
+        let old = |r: Result<Reply, NetError>| r.unwrap_err().message == FOLDER_OLD_PLUGIN;
+        // No credential of ours (X-CM-Authorization: Anonymous), yet an application password was tried.
+        assert!(old(get("/user", None).await));
+        // Our application password was ignored.
+        assert!(old(get("/out", Some("Basic YTpi")).await));
+        // A wrong application password, or a signed-out route, is WordPress's own answer.
+        let r = get("/user", Some("Basic YTpi")).await.unwrap();
+        assert_eq!(
+            (
+                r.status,
+                r.json::<serde_json::Value>().unwrap()["x"].clone()
+            ),
+            (401, "Basic YTpi".into())
+        );
+        assert_eq!(get("/out", None).await.unwrap().status, 401);
+        assert_eq!(get("/out", Some("Bearer t")).await.unwrap().status, 401);
+        // Without a folder password nothing is reworded.
+        limits.folders.remove(&base);
+        assert!(get("/out", Some("Basic YTpi")).await.is_ok());
     }
 
     #[tokio::test]
