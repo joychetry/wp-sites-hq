@@ -24,6 +24,16 @@ afterEach(() => mockInvoke.mockReset());
 const TOOLS = ["get-users", "create-user", "update-user", "delete-user", "send-password-reset", "get-comments", "moderate-comment", "reply-to-comment", "get-features", "update-features", "get-settings-schema", "get-settings", "update-settings", "list-ai-activity", "undo-operation", "list-pending-approvals"];
 const CM = site({ id: 1, name: "Alpha", capabilities: { operator: true, abilities: TOOLS } });
 const BASIC = site({ id: 2, name: "Beta", mode: "basic", capabilities: {} });
+// A Basic mode site's own plugin list, with the WP Sites HQ plugin on it.
+const hasHq = (active: boolean) => ({
+  wordpress: "7.1",
+  wordpress_update: null,
+  plugins: [{ id: "wp-sites-hq/wp-sites-hq.php", name: "WP Sites HQ", version: "0.3.1", active, auto_update: null, update: null }],
+  themes: [],
+  translations: 0,
+  updates_known: false,
+  needs_credentials: false,
+});
 const OLD = site({ id: 3, name: "Older", capabilities: { operator: true, abilities: ["get-posts"] } });
 
 const user = (id: number, username: string, role: string): User => ({ id, username, email: `${username}@x.test`, name: username.toUpperCase(), role, registered: "" });
@@ -444,7 +454,23 @@ describe("Classic Monks", () => {
     expect(screen.getByRole("button", { name: "Get the WP Sites HQ plugin" })).toBeInTheDocument();
   });
 
+  it("a Basic mode site that has the plugin connects through it instead of getting it again", async () => {
+    const calls = core({
+      inventory_list: () => [{ site_id: 2, fetched_at: 0, inventory: hasHq(true) }],
+      site_connect_plugin: () => Promise.reject("The connection is switched off in the WP Sites HQ plugin."),
+    });
+    render(<ClassicMonks sites={[BASIC]} />);
+    expect(await screen.findByText("This site has the WP Sites HQ plugin, but it was added in Basic mode. Connect through the plugin to manage it here.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Get the WP Sites HQ plugin" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Connect through the plugin" }));
+    expect(calls).toContainEqual(["site_connect_plugin", { id: 2 }]);
+    // The core's reason is shown as it is.
+    expect(await screen.findByText("The connection is switched off in the WP Sites HQ plugin.")).toBeInTheDocument();
+  });
+
   it("names tools and blocks plainly", () => {
+    expect(cmBlocked(BASIC)).toBe("This site doesn't have Classic Monks. It's connected in Basic mode.");
+    expect(cmBlocked(BASIC, hasHq(false))).toBe("The WP Sites HQ plugin is installed on this site but turned off. Turn it on in the WordPress dashboard, then connect through the plugin.");
     expect(toolLabel("classic-monks/update-features")).toBe("Update features");
     const ask = { id: 1, tool: "update-user", who: "", time: "", expires_in: 60 };
     expect(targetOf({ ...ask, preview: { display_name: "Sam" } })).toBe("“Sam”");

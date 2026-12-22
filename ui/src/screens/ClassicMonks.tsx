@@ -3,7 +3,8 @@
 // feature's switch and its values together, and one Save for every change. Activity and the changes
 // waiting for approval open as sheets; the reports sit under Core, Logs, as in the plugin.
 import "../styles/screens/classic-monks.css";
-import { Blocked, Empty as EmptyState, Skeleton, toast } from "../components/feedback";
+import { Empty as EmptyState, Skeleton, toast } from "../components/feedback";
+import { Blocked } from "../components/blocked";
 import { Page, Toolbar } from "../components/page";
 import { Select, NumberInput, Tabs, SearchInput } from "../components/controls";
 import { Sheet } from "../components/Sheet";
@@ -74,12 +75,12 @@ export function ClassicMonks({ sites, onAi }: { sites: Site[]; onAi?: () => void
   }, []);
   const [siteId, setSiteId] = useState<number | null>(() => initial ?? firstCm(sites));
   const site = sites.find((s) => s.id === siteId) ?? sites.find((s) => s.id === firstCm(sites)) ?? null;
-  const blocked = site ? cmBlocked(site) : null;
+  const { inventory } = useInventory();
+  const blocked = site ? cmBlocked(site, inventory?.get(site.id)?.inventory) : null;
   const [open, setOpen] = useState<Open>(initial != null ? "approvals" : null);
   // Bumped after an undo so the controls read the site again.
   const [round, setRound] = useState(0);
   const [logged, setLogged] = useState(0);
-  const { inventory } = useInventory();
   // The waiting changes, read once for the button's count and the sheet.
   const canWait = !!site && !blocked && hasTool(site, "list-pending-approvals");
   const waiting = useRead<Approval[]>(() => (canWait ? api.approvals(site!.id) : Promise.resolve([])), [site?.id, canWait]);

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // One comment inbox for every site shown: approve, unapprove, spam, trash and reply (plan Phase 4).
 import "../styles/screens/comments.css";
-import { Blocked, SignInNotes, Empty, Skeleton, toast } from "../components/feedback";
+import { SignInNotes, Empty, Skeleton, toast } from "../components/feedback";
+import { Blocked } from "../components/blocked";
 import { Page, Toolbar } from "../components/page";
 import { Menu, Segmented } from "../components/controls";
 import { useCallback, useEffect, useRef, useState } from "react";

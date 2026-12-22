@@ -219,6 +219,24 @@ test("Basic mode: Download the WP Sites HQ plugin saves the checked zip, opens t
   await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("site_connect_plugin", { id: 2 }));
 });
 
+test("Basic mode with the plugin already on the site: connect through it, nothing to download", async () => {
+  const plugins = [{ id: "classic-monks/classic-monks.php", name: "Classic Monks", version: "2.7.2", active: true, auto_update: null, update: null }];
+  mockInvoke.mockImplementation(async (c) =>
+    c === "inventory_list"
+      ? [{ site_id: 2, fetched_at: 0, inventory: { wordpress: "7.1", wordpress_update: null, plugins, themes: [], translations: 0, updates_known: false, needs_credentials: false } }]
+      : c === "site_connect_plugin"
+        ? new Promise(() => {})
+        : [],
+  );
+  render(<Sites sites={SITES} groups={[]} focusId={2} setFocusId={vi.fn()} onAdd={vi.fn()} onSignInAgain={vi.fn()} />);
+  const insp = screen.getByRole("complementary", { name: "Beta details" });
+  await waitFor(() => expect(insp).toHaveTextContent("This site has the Classic Monks plugin, but it was added in Basic mode."));
+  expect(within(insp).queryByRole("button", { name: "Download the WP Sites HQ plugin" })).toBeNull();
+  fireEvent.click(within(insp).getByRole("button", { name: "Connect through the plugin" }));
+  expect(await within(insp).findByText("Waiting for you in the browser")).toBeInTheDocument();
+  expect(mockInvoke).toHaveBeenCalledWith("site_connect_plugin", { id: 2 });
+});
+
 test("the plugin shows under the name the site gives, also mid-move with two on the site", () => {
   const old = site({ cm_version: "0.1.3", capabilities: { plugin: { name: "Old Connector", version: "0.1.3" }, connector: { version: "1.1.0" } } });
   expect(pluginName(old)).toBe("Old Connector");

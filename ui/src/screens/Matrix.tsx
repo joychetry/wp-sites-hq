@@ -3,7 +3,7 @@
 // inspector for the cell in focus. Arrow keys move between cells.
 import "../styles/screens/matrix.css";
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { api, blocked, can, type Action, type Change, type Item, type PluginVersions, type SecurityReport, type Site, type SiteInventory, type Vulnerability } from "../api";
+import { api, blocked, can, isConnector, type Action, type Change, type Item, type PluginVersions, type SecurityReport, type Site, type SiteInventory, type Vulnerability } from "../api";
 import { Button, Details, Glyph, HeadActions, Icon } from "../components/ui";
 import { Menu, SearchInput } from "../components/controls";
 import { Sheet } from "../components/Sheet";
@@ -64,7 +64,7 @@ export const affected = (version: string, advisories: Vulnerability[]) =>
   advisories.some((v) => (v.fixed_in ? below(version, v.fixed_in) : !below(v.installed, version)));
 
 /** The plugin WP Sites HQ reaches the site through: turning it off or deleting it cuts the site off. */
-export const isConnector = (id: string) => /^(classic-monks(-pro)?|wp-sites-hq)$/.test(slugOf(id));
+export { isConnector };
 
 type Tone = "up" | "on" | "idle" | "none" | "vuln";
 
