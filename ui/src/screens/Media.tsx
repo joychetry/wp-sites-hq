@@ -3,7 +3,8 @@
 // upload files picked on this computer, change an item's details, replace its file, move items to the trash.
 import "../styles/screens/media.css";
 import { DateInput, FilePicker, SearchInput, Select } from "../components/controls";
-import { Blocked, Empty, Progress, Skeleton, toast } from "../components/feedback";
+import { Empty, Progress, Skeleton, toast } from "../components/feedback";
+import { Blocked } from "../components/blocked";
 import { Page, SidePanel, Toolbar } from "../components/page";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { fileSize, kind, limitOf, Pic, refusal, uploadKey, useProgress } from "../components/MediaPicker";

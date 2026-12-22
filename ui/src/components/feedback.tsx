@@ -252,29 +252,6 @@ export function SignInNotes({ sites, reason, what }: { sites: Site[]; reason: (s
 export const askOpenSite = (siteId: number) => window.dispatchEvent(new CustomEvent("wpshq:open-site", { detail: siteId }));
 
 /**
- * A site this page can't work with yet, and the one step that fixes it: never a sentence alone.
- * Sign in again when the sign-in expired or allows too little; otherwise open the site in Sites
- * (Basic mode, where the WP Sites HQ plugin is got, or an older plugin to update). `extra` is a second action.
- */
-export function Blocked({ site, reason, title, extra, small }: { site: { id: number; sign_in_again?: boolean; mode: string }; reason: string; title?: string; extra?: ReactNode; small?: boolean }) {
-  const signIn = site.sign_in_again || /sign in again/i.test(reason);
-  const action = signIn ? (
-    <Button arrow kind="primary" onClick={() => askSignIn(site.id)}>
-      Sign in again
-    </Button>
-  ) : (
-    <Button arrow kind="primary" onClick={() => askOpenSite(site.id)}>
-      {site.mode === "basic" ? "Get the WP Sites HQ plugin" : "Open in Sites"}
-    </Button>
-  );
-  return (
-    <Empty picture="lock" title={title ?? (site.sign_in_again ? "Sign-in expired" : "Not available on this site")} small={small} action={<>{action}{extra}</>}>
-      <p>{reason}</p>
-    </Empty>
-  );
-}
-
-/**
  * Catches a screen's render error so the sidebar and top bar stay usable. App.tsx keys it by page, so going to
  * another page clears it; Reload this page draws the screen again.
  */

@@ -16,8 +16,9 @@ use tokio::net::TcpListener;
 
 use crate::net::{self, Limits, Reply, Retry};
 
-/// Registered once per site; the loopback port is ignored by the server (RFC 8252 7.3).
-pub const REDIRECT_URI: &str = "http://127.0.0.1/callback";
+/// Registered on every sign-in; the loopback port is ignored by the server (RFC 8252 7.3).
+/// `[::1]` comes first: firewalls such as 8G block any query that mentions 127.0.0.1.
+pub const REDIRECT_URIS: [&str; 2] = ["http://[::1]/callback", "http://127.0.0.1/callback"];
 pub const CLIENT_NAME: &str = "WP Sites HQ";
 /// The grant AI agents use: not the operator, so the site's approvals apply.
 pub const AGENT_CLIENT_NAME: &str = "WP Sites HQ (AI agents)";
@@ -423,7 +424,7 @@ pub async fn register(
         .ok_or_else(|| site_err("The site doesn't let new apps register. Update Classic Monks."))?;
     let body = serde_json::json!({
         "client_name": client_name,
-        "redirect_uris": [REDIRECT_URI],
+        "redirect_uris": REDIRECT_URIS,
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
         "token_endpoint_auth_method": "none",
@@ -485,7 +486,8 @@ pub fn authorize_url(
     Ok(url.into())
 }
 
-/// The browser comes back to `http://127.0.0.1:<port>/callback`.
+/// The browser comes back to `http://[::1]:<port>/callback`, or to
+/// `http://127.0.0.1:<port>/callback` when IPv6 is off.
 pub struct Loopback {
     listener: TcpListener,
     pub redirect_uri: String,
@@ -493,6 +495,20 @@ pub struct Loopback {
 
 impl Loopback {
     pub async fn bind() -> std::io::Result<Self> {
+        let listener = match TcpListener::bind("[::1]:0").await {
+            Ok(l) => l,
+            Err(_) => TcpListener::bind("127.0.0.1:0").await?,
+        };
+        let addr = listener.local_addr()?;
+        Ok(Self {
+            listener,
+            // SocketAddr prints IPv6 in brackets, so this is `[::1]:<port>` or `127.0.0.1:<port>`.
+            redirect_uri: format!("http://{addr}/callback"),
+        })
+    }
+
+    /// Always `http://127.0.0.1:<port>/callback`: for Google, which isn't behind 8G.
+    pub async fn bind_ipv4() -> std::io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
         Ok(Self {
@@ -522,6 +538,7 @@ impl Loopback {
             .await;
             let head = String::from_utf8_lossy(&buf[..len]);
             let target = head.split_whitespace().nth(1).unwrap_or("");
+            // Only the path and query are read, so any host does for parsing.
             let Ok(url) = Url::parse(&format!("http://127.0.0.1{target}")) else {
                 continue;
             };
@@ -960,10 +977,8 @@ mod tests {
         let lb = Loopback::bind().await.unwrap();
         let base = lb.redirect_uri.clone();
         let browser = tokio::spawn(async move {
-            let port = base.split(':').nth(2).unwrap().split('/').next().unwrap();
-            let _idle = tokio::net::TcpStream::connect(format!("127.0.0.1:{port}"))
-                .await
-                .unwrap();
+            let addr = Url::parse(&base).unwrap().socket_addrs(|| None).unwrap()[0];
+            let _idle = tokio::net::TcpStream::connect(addr).await.unwrap();
             let stranger = reqwest::get(format!("{base}?code=x&state=other"))
                 .await
                 .unwrap()
@@ -1055,6 +1070,36 @@ mod tests {
             "https://{host}/wp-json/classic-monks/v1/oauth/token"
         ));
         assert!(discover(&http, &Limits::default(), &url).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn sign_in_address_does_not_mention_127_0_0_1_for_firewalls() {
+        let lb = Loopback::bind().await.unwrap();
+        if lb.redirect_uri.starts_with("http://127.0.0.1:") {
+            eprintln!("IPv6 is off here, so the 127.0.0.1 fallback was used");
+            return;
+        }
+        assert!(
+            lb.redirect_uri.starts_with("http://[::1]:"),
+            "{}",
+            lb.redirect_uri
+        );
+        let d = Discovery {
+            resource: "https://site.test/wp-json/classic-monks/v1/mcp".into(),
+            resource_name: None,
+            issuer: "https://site.test".into(),
+            authorization_endpoint:
+                "https://site.test/?rest_route=/classic-monks/v1/oauth/authorize".into(),
+            token_endpoint: "https://site.test/token".into(),
+            registration_endpoint: None,
+            revocation_endpoint: None,
+        };
+        let auth = authorize_url(&d, "c", &lb.redirect_uri, "s", "x").unwrap();
+        // 8G: (localhost|127(\.|%2e)0(\.|%2e)0(\.|%2e)1) in the query string.
+        let query = Url::parse(&auth).unwrap().query().unwrap().to_lowercase();
+        for bad in ["127.0.0.1", "127%2e0", "localhost"] {
+            assert!(!query.contains(bad), "{bad} in {query}");
+        }
     }
 
     #[test]

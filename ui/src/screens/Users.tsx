@@ -2,7 +2,8 @@
 // Users on every site shown: find, add, change a role, delete with a new owner
 // for their content, and email a password reset (plan Phase 4).
 import "../styles/screens/users.css";
-import { Blocked, SignInNotes, Empty, Skeleton, toast } from "../components/feedback";
+import { SignInNotes, Empty, Skeleton, toast } from "../components/feedback";
+import { Blocked } from "../components/blocked";
 import { Page, Toolbar } from "../components/page";
 import { Menu, Select, SearchInput } from "../components/controls";
 import { useCallback, useEffect, useRef, useState } from "react";

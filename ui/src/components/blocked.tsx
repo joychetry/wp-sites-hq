@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A page's "not on this site" state, and connecting a Basic mode site through the plugin on it.
+// Kept apart from feedback.tsx, which the tests load before the core is mocked.
+import { useState, type ReactNode } from "react";
+import { Button } from "./ui";
+import { Empty, askOpenSite, askSignIn, toast } from "./feedback";
+import { api } from "../api";
+
+/**
+ * Switch a Basic mode site to the plugin on it, through the browser sign-in. While the browser is open,
+ * `waiting` is what to show instead of the button. The core's error is shown as it is: it names the cause.
+ */
+export function useConnectPlugin(siteId: number) {
+  const [busy, setBusy] = useState(false);
+  const connect = async () => {
+    setBusy(true);
+    try {
+      const site = await api.connectPlugin(siteId);
+      toast(`${site.name} is connected through its plugin.`);
+    } catch (e) {
+      toast(String(e), { tone: "danger" });
+      setBusy(false);
+    }
+  };
+  const waiting = busy ? (
+    <div className="row">
+      <span className="sum waiting" role="status">
+        Waiting for you in the browser
+      </span>
+      <Button small onClick={() => api.cancelSignIn()}>
+        Cancel the sign-in
+      </Button>
+    </div>
+  ) : null;
+  return { connect, waiting };
+}
+
+/**
+ * A site this page can't work with yet, and the one step that fixes it: never a sentence alone.
+ * Sign in again when the sign-in expired or allows too little; connect through the plugin when a Basic mode
+ * site already has one; otherwise open the site in Sites (Basic mode, where the WP Sites HQ plugin is got,
+ * or an older plugin to update). `extra` is a second action.
+ */
+export function Blocked({ site, reason, title, extra, small }: { site: { id: number; sign_in_again?: boolean; mode: string }; reason: string; title?: string; extra?: ReactNode; small?: boolean }) {
+  const signIn = site.sign_in_again || /sign in again/i.test(reason);
+  const { connect, waiting } = useConnectPlugin(site.id);
+  const action = waiting ?? (signIn ? (
+    <Button arrow kind="primary" onClick={() => askSignIn(site.id)}>
+      Sign in again
+    </Button>
+  ) : site.mode === "basic" && /connect through the plugin/i.test(reason) ? (
+    <Button arrow kind="primary" onClick={connect}>
+      Connect through the plugin
+    </Button>
+  ) : (
+    <Button arrow kind="primary" onClick={() => askOpenSite(site.id)}>
+      {site.mode === "basic" ? "Get the WP Sites HQ plugin" : "Open in Sites"}
+    </Button>
+  ));
+  return (
+    <Empty picture="lock" title={title ?? (site.sign_in_again ? "Sign-in expired" : "Not available on this site")} small={small} action={<>{action}{extra}</>}>
+      <p>{reason}</p>
+    </Empty>
+  );
+}

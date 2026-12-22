@@ -612,9 +612,26 @@ export function peopleBlocked(s: Site, tool: string): string | null {
   return null;
 }
 
-/** Why Classic Monks itself can't be managed on this site, or null. */
-export function cmBlocked(s: Site): string | null {
-  if (s.mode === "basic") return "This site doesn't have Classic Monks. It's connected in Basic mode.";
+/** A plugin WP Sites HQ connects through: Classic Monks, Classic Monks Pro or the WP Sites HQ plugin. */
+export const isConnector = (id: string) => /^(classic-monks(-pro)?|wp-sites-hq)$/.test(id.split("/")[0].replace(/\.php$/, ""));
+
+/** The connector plugin in a site's plugin list, the active one first. Basic mode sites list it too. */
+export function connectorOf(inv?: Inventory | null): Item | undefined {
+  const found = inv?.plugins.filter((p) => isConnector(p.id)) ?? [];
+  return found.find((p) => p.active) ?? found[0];
+}
+
+/** For a Basic mode site that already has a connector plugin: what to do to use it, or null. */
+export function basicPluginNote(p?: Item): string | null {
+  if (!p) return null;
+  return p.active
+    ? `This site has the ${p.name} plugin, but it was added in Basic mode. Connect through the plugin to manage it here.`
+    : `The ${p.name} plugin is installed on this site but turned off. Turn it on in the WordPress dashboard, then connect through the plugin.`;
+}
+
+/** Why Classic Monks itself can't be managed on this site, or null. `inv` is the site's inventory. */
+export function cmBlocked(s: Site, inv?: Inventory | null): string | null {
+  if (s.mode === "basic") return basicPluginNote(connectorOf(inv)) ?? "This site doesn't have Classic Monks. It's connected in Basic mode.";
   if (s.sign_in_again) return "The sign-in for this site expired. Sign in again to work on it here.";
   if (noTools(s)) return "WP Sites HQ was given no permissions on this site. Sign in again and allow what it may do.";
   if (!hasTool(s, "get-features")) return "WP Sites HQ isn't allowed to change Classic Monks here. Sign in again and allow it.";

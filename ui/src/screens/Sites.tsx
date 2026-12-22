@@ -2,9 +2,10 @@
 // Sites: a dense keyboard table, a selection bar and an inspector for the
 // focused site.
 import { dismiss, Empty, toast } from "../components/feedback";
+import { useConnectPlugin } from "../components/blocked";
 import { Combobox, SearchInput, Select, TagInput } from "../components/controls";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ago, api, connectionLabel, connectorInfo, hasTool, NO_TOOLS, noTools, siteStatus, slow, useInventory, type Folder, type PluginZip, type Site } from "../api";
+import { ago, api, basicPluginNote, connectionLabel, connectorInfo, connectorOf, hasTool, NO_TOOLS, noTools, siteStatus, slow, useInventory, type Folder, type Item, type PluginZip, type Site } from "../api";
 import { AddSiteButton, Button, Glyph, HeadActions, Icon, Kbd, Logo, Status } from "../components/ui";
 import { SiteTile } from "../components/SiteTile";
 import { Page, SidePanel, Toolbar } from "../components/page";
@@ -152,6 +153,7 @@ export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain
           groups={groups}
           allTags={[...new Set(sites.flatMap((x) => x.tags))].sort()}
           updates={updatesOf(focus, inventory?.get(focus.id))}
+          connector={connectorOf(inventory?.get(focus.id)?.inventory)}
           onCheck={() => check([focus.id])}
           onSignInAgain={() => onSignInAgain(focus)}
           onUpdates={onUpdates}
@@ -438,6 +440,8 @@ type InspectorProps = {
   groups: string[];
   allTags: string[];
   updates: { kind: string }[];
+  /** The connector plugin in the site's plugin list, if any. */
+  connector?: Item;
   onCheck: () => void;
   onSignInAgain: () => void;
   onUpdates?: () => void;
@@ -456,45 +460,26 @@ function waitingWords(updates: { kind: string }[]) {
 /** Module slugs as people say them. */
 const MODULE: Record<string, string> = { ai: "AI", woocommerce: "WooCommerce", seo: "SEO", acf: "ACF" };
 
-/** Basic mode: get the WP Sites HQ plugin onto the site, then connect through it. */
-function GetPlugin({ site: s }: { site: Site }) {
-  const [busy, setBusy] = useState<null | "download" | "browser">(null);
+/** Basic mode: get the WP Sites HQ plugin onto the site, then connect through it. `has`: a connector plugin is on it already. */
+function GetPlugin({ site: s, has }: { site: Site; has: boolean }) {
+  const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<PluginZip | null>(null);
+  const { connect, waiting } = useConnectPlugin(s.id);
   const upload = `${s.url}/wp-admin/plugin-install.php?tab=upload`;
   const fail = (e: unknown) => toast(String(e), { tone: "danger" });
 
   const download = async () => {
-    setBusy("download");
+    setBusy(true);
     try {
       setSaved(await api.downloadPlugin(s.id));
       await api.openLink(upload, s.id).catch(fail);
     } catch (e) {
       fail(e);
     }
-    setBusy(null);
-  };
-  const connect = async () => {
-    setBusy("browser");
-    try {
-      const site = await api.connectPlugin(s.id);
-      toast(`${site.name} is connected through its plugin.`);
-    } catch (e) {
-      fail(e);
-      setBusy(null);
-    }
+    setBusy(false);
   };
 
-  if (busy === "browser")
-    return (
-      <div className="row">
-        <span className="sum waiting" role="status">
-          Waiting for you in the browser
-        </span>
-        <Button small onClick={() => api.cancelSignIn()}>
-          Cancel the sign-in
-        </Button>
-      </div>
-    );
+  if (waiting) return waiting;
   return (
     <>
       {saved ? (
@@ -515,18 +500,18 @@ function GetPlugin({ site: s }: { site: Site }) {
         </div>
       ) : null}
       <div className="btn-grid one">
-        {saved ? (
+        {has ? null : saved ? (
           <Button small onClick={() => api.openLink(upload, s.id).catch(fail)}>
             Open the upload page
             <Glyph name="external" />
           </Button>
         ) : (
-          <Button small disabled={busy !== null} onClick={download}>
-            {busy === "download" ? "Downloading…" : "Download the WP Sites HQ plugin"}
+          <Button small disabled={busy} onClick={download}>
+            {busy ? "Downloading…" : "Download the WP Sites HQ plugin"}
             <Glyph name="download" />
           </Button>
         )}
-        <Button arrow small kind={saved ? "primary" : undefined} disabled={busy !== null} onClick={connect}>
+        <Button arrow small kind={saved || has ? "primary" : undefined} disabled={busy} onClick={connect}>
           Connect through the plugin
         </Button>
       </div>
@@ -534,7 +519,7 @@ function GetPlugin({ site: s }: { site: Site }) {
   );
 }
 
-function Inspector({ site: s, groups, allTags, updates, onCheck, onSignInAgain, onUpdates, onRemoved }: InspectorProps) {
+function Inspector({ site: s, groups, allTags, updates, connector, onCheck, onSignInAgain, onUpdates, onRemoved }: InspectorProps) {
   const [group, setGroup] = useState(s.group ?? "");
   const [note, setNote] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -668,9 +653,9 @@ function Inspector({ site: s, groups, allTags, updates, onCheck, onSignInAgain, 
           <>
             <p className="dim-2">
               Content, users, comments and the plugin list through WordPress itself. Updates, one-click login and the rest
-              need a plugin on the site. {ANY_PLUGIN}
+              need a plugin on the site. {basicPluginNote(connector) ?? ANY_PLUGIN}
             </p>
-            <GetPlugin site={s} />
+            <GetPlugin site={s} has={!!connector} />
           </>
         ) : noTools(s) ? (
           <p className="callout warning">

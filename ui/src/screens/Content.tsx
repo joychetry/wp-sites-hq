@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Posts, pages and every post type a site lets us edit: list, filter, open, create (plan Phase 3).
 import "../styles/screens/content.css";
-import { Blocked, Empty, Skeleton, toast } from "../components/feedback";
+import { Empty, Skeleton, toast } from "../components/feedback";
+import { Blocked } from "../components/blocked";
 import { Page, Toolbar } from "../components/page";
 import { SearchInput, Segmented, Select } from "../components/controls";
 import { useCallback, useEffect, useRef, useState } from "react";

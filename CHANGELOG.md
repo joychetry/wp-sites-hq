@@ -6,6 +6,11 @@ All notable changes to WP Sites HQ. The format follows
 
 ## [Unreleased]
 
+### Fixes
+- Sites protected by the 8G Firewall, or another firewall with the same rule, blocked adding the site because the sign-in address mentioned 127.0.0.1. The app now comes back to this computer over [::1] instead (#46). Reported by denisgomesfranco.
+- After updating a plugin or theme whose own updater keeps offering the version you already have (seen with Admin and Site Enhancements Pro), Updates kept listing it as "9.5.3 → 9.5.3". An update is now only shown when the offered version is newer (#48). Reported by kwsim539.
+- A site added in Basic mode that already has Classic Monks or the WP Sites HQ plugin no longer says the plugin is missing. It offers "Connect through the plugin" instead, and says so when the plugin is installed but turned off (#22). Reported by Davi-Gray.
+
 ## [0.6.0] - 2026-12-10
 
 Add staging sites behind a folder password, and clearer help when a firewall or a switched-off connection blocks a site.
@@ -321,7 +326,8 @@ The first public beta. Unsigned installers for macOS, Windows and Linux.
   before it installs.
 - The `monks` command line is installed with the app.
 
-[Unreleased]: https://github.com/joychetry/wp-sites-hq/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/joychetry/wp-sites-hq/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/joychetry/wp-sites-hq/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/joychetry/wp-sites-hq/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/joychetry/wp-sites-hq/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/joychetry/wp-sites-hq/compare/v0.5.0...v0.5.1
