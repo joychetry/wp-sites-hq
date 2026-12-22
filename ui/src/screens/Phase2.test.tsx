@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Updates, the Plugins and Themes matrix, Install and the job sheet.
-import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { fixes, planTitle, Updates, updatesOf } from "./Updates";
 import { Matrix, affected, cellOf, isConnector, olderStable, vulnOf } from "./Matrix";
@@ -415,4 +415,85 @@ test("a finished job's outcome never leads with a zero", () => {
   expect(outcome(1, 1, 0)).toBe("1 change done, 1 failed");
   expect(outcome(0, 0, 1)).toBe("1 change was rolled back");
   expect(outcome(0, 2, 1)).toBe("2 changes failed, 1 rolled back");
+});
+
+describe("the matrix grouped views", () => {
+  const MANY = Array.from({ length: 9 }, (_, i) => site({ id: 10 + i, name: `Site ${i + 1}`, capabilities: { operator: true, abilities: TOOLS } }));
+  const MANY_INV = new Map(MANY.map((s) => [s.id, inv(s.id)]));
+  // Beta has Akismet too, inactive and up to date.
+  const EXTRA = new Map(INV);
+  EXTRA.set(2, inv(2, { plugins: [item(), item({ id: "akismet/akismet.php", name: "Akismet", version: "5.3", update: null, active: false })] }));
+  const head = (name: RegExp) => screen.getByRole("button", { name });
+  afterEach(() => localStorage.removeItem("mc-matrix-view-plugins"));
+
+  test("opens as the grid with a few sites, and grouped by plugin with more than 8", () => {
+    matrix();
+    expect(screen.getByRole("grid", { name: "Plugins on every site" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Grid" })).toHaveAttribute("aria-pressed", "true");
+    cleanup();
+    matrix({ sites: MANY, inventory: MANY_INV });
+    expect(screen.queryByRole("grid")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "By plugin" })).toHaveAttribute("aria-pressed", "true");
+    const woo = head(/^WooCommerce woocommerce On 9 of 9 sites · 9 updates/);
+    expect(woo).toHaveAttribute("aria-expanded", "false");
+    // Closed: none of its 9 site rows are in the page.
+    expect(screen.queryByRole("button", { name: /^WooCommerce on Site/ })).not.toBeInTheDocument();
+    fireEvent.click(woo);
+    expect(screen.getAllByRole("button", { name: /^WooCommerce on Site/ })).toHaveLength(9);
+    expect(document.getElementById(woo.getAttribute("aria-controls")!)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    expect(screen.queryByRole("button", { name: /^WooCommerce on Site/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+    expect(screen.getAllByRole("button", { name: /^WooCommerce on Site/ })).toHaveLength(9);
+  });
+
+  test("remembers the view picked, over the default", () => {
+    matrix();
+    fireEvent.click(screen.getByRole("button", { name: "By site" }));
+    expect(screen.queryByRole("grid")).not.toBeInTheDocument();
+    expect(head(/^Alpha .* 1 plugin · 1 update$/)).toBeInTheDocument();
+    cleanup();
+    matrix();
+    expect(screen.getByRole("button", { name: "By site" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Grid" }));
+    expect(screen.getByRole("grid")).toBeInTheDocument();
+    cleanup();
+    // A remembered grid wins even with many sites.
+    matrix({ sites: MANY, inventory: MANY_INV });
+    expect(screen.getByRole("grid")).toBeInTheDocument();
+    expect(localStorage.getItem("mc-matrix-view-plugins")).toBe("grid");
+  });
+
+  test("by plugin: a summary per plugin, a row per site that has it, and the row opens the inspector", () => {
+    localStorage.setItem("mc-matrix-view-plugins", "item");
+    matrix({ inventory: EXTRA });
+    expect(head(/^WooCommerce woocommerce On 3 of 3 sites · 2 updates$/)).toBeInTheDocument();
+    const aki = head(/^Akismet akismet On 1 of 3 sites · 1 inactive$/);
+    fireEvent.click(aki);
+    expect(aki).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Not on 2 sites")).toBeInTheDocument();
+    const row = screen.getByRole("button", { name: "Akismet on Beta: 5.3, Inactive" });
+    fireEvent.click(row);
+    expect(row).toHaveAttribute("aria-pressed", "true");
+    const insp = screen.getByRole("complementary", { name: "Akismet on Beta" });
+    expect(within(insp).getByRole("button", { name: "Activate" })).toBeInTheDocument();
+  });
+
+  test("search and status filter the grouped views", () => {
+    localStorage.setItem("mc-matrix-view-plugins", "item");
+    matrix({ inventory: EXTRA });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Find a plugin" }), { target: { value: "akis" } });
+    expect(screen.queryByRole("button", { name: /^WooCommerce woocommerce/ })).not.toBeInTheDocument();
+    expect(head(/^Akismet akismet/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Find a plugin" }), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Status: Any" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Update ready" }));
+    expect(screen.queryByRole("button", { name: /^Akismet akismet/ })).not.toBeInTheDocument();
+    // By site, the status applies to each row: Beta keeps WooCommerce (update ready), not Akismet; Basic has no update.
+    fireEvent.click(screen.getByRole("button", { name: "By site" }));
+    expect(screen.queryByRole("button", { name: /^Basic / })).not.toBeInTheDocument();
+    fireEvent.click(head(/^Beta .* 1 plugin · 1 update$/));
+    expect(screen.getByRole("button", { name: /^WooCommerce on Beta: 10.2.0, Update to 10.3.0/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Akismet on Beta/ })).not.toBeInTheDocument();
+  });
 });

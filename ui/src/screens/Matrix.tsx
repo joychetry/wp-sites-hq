@@ -78,6 +78,12 @@ export function cellOf(kind: Kind, it: Item | undefined, vuln?: Vulnerability): 
   return { tone: "idle", word: plugin ? "Inactive" : "Installed" };
 }
 
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+type View = "grid" | "item" | "site";
+/** Up to this many sites the grid fits; past it the screen opens grouped by plugin or theme. */
+const GRID_MAX = 8;
+
 const STATUS = ["Any", "Update ready", "Inactive", "Known vulnerability", "Not on every site"] as const;
 type StatusFilter = (typeof STATUS)[number];
 
@@ -88,6 +94,11 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
   const [cursor, setCursor] = useState<[number, number]>([0, 0]);
   const [sel, setSel] = useState<{ site: number; item: string } | null>(null);
   const [reports, setReports] = useState<SecurityReport[]>([]);
+  const viewKey = `mc-matrix-view-${kind}`;
+  const [picked, setPicked] = useState(() => localStorage.getItem(viewKey) as View | null);
+  // Open groups, as "item:<id>" or "site:<id>", so each grouped view keeps its own.
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const gid = useId();
   const grid = useRef<HTMLTableElement>(null);
   const plugin = kind === "plugins";
   const noun = plugin ? "plugin" : "theme";
@@ -116,22 +127,67 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
       }
     return [...m.values()].sort((a, b) => b.sites - a.sites || byName(a, b));
   }, [read, inventory, kind]);
-  const shown = read.filter((s) => !onlyUpdates || itemsOf(kind, inventory.get(s.id)).some((i) => i.update));
-  const ready = shown.filter((s) => !blocked(s, inventory.get(s.id)));
-  const notReady = shown.filter((s) => blocked(s, inventory.get(s.id)));
+  const [ready, notReady] = useMemo(() => {
+    const shown = read.filter((s) => !onlyUpdates || itemsOf(kind, inventory.get(s.id)).some((i) => i.update));
+    return [shown.filter((s) => !blocked(s, inventory.get(s.id))), shown.filter((s) => blocked(s, inventory.get(s.id)))];
+  }, [read, onlyUpdates, inventory, kind]);
   const items = useMemo(() => new Map(read.map((s) => [s.id, new Map(itemsOf(kind, inventory.get(s.id)).map((i) => [i.id, i]))])), [read, inventory, kind]);
   const itemAt = (site: number, id: string) => items.get(site)?.get(id);
+  const readable = useMemo(() => read.filter((s) => !blocked(s, inventory.get(s.id))).length, [read, inventory]);
+  // A view picked before always wins; otherwise the grid, until it has too many columns to read.
+  const view: View = picked === "grid" || picked === "item" || picked === "site" ? picked : readable > GRID_MAX ? "item" : "grid";
+  const pick = (v: View) => {
+    setPicked(v);
+    localStorage.setItem(viewKey, v);
+  };
 
   const q = query.trim().toLowerCase();
-  const rows = cols.filter((c) => {
-    if (q && !c.name.toLowerCase().includes(q) && !c.id.toLowerCase().includes(q)) return false;
-    const on = ready.map((s) => itemAt(s.id, c.id));
-    if (status === "Update ready") return on.some((i) => i?.update);
-    if (status === "Inactive") return on.some((i) => i && !i.active);
-    if (status === "Known vulnerability") return ready.some((s) => vulnOf(reports, kind, itemAt(s.id, c.id)));
-    if (status === "Not on every site") return on.some((i) => !i);
-    return true;
-  });
+  const rows = useMemo(
+    () =>
+      cols.filter((c) => {
+        if (q && !c.name.toLowerCase().includes(q) && !c.id.toLowerCase().includes(q)) return false;
+        const on = ready.map((s) => items.get(s.id)?.get(c.id));
+        if (status === "Update ready") return on.some((i) => i?.update);
+        if (status === "Inactive") return on.some((i) => i && !i.active);
+        if (status === "Known vulnerability") return on.some((i) => vulnOf(reports, kind, i));
+        if (status === "Not on every site") return on.some((i) => !i);
+        return true;
+      }),
+    [cols, q, ready, items, status, reports, kind],
+  );
+
+  // The grouped views: each group's rows and its summary, worked out once per change, not on every render.
+  const groups = useMemo(() => {
+    if (view === "grid") return [];
+    const tally = (its: Item[]) => {
+      const up = its.filter((i) => i.update).length;
+      const idle = plugin ? its.filter((i) => !i.active).length : 0;
+      const vuln = its.filter((i) => vulnOf(reports, kind, i)).length;
+      return [up && plural(up, "update"), idle && `${idle} inactive`, vuln && `${vuln} vulnerable`].filter(Boolean) as string[];
+    };
+    if (view === "item")
+      return rows.map((c) => {
+        const kids = ready.flatMap((s) => {
+          const it = items.get(s.id)?.get(c.id);
+          return it ? [{ site: s, col: c, it }] : [];
+        });
+        const sum = [`On ${kids.length} of ${plural(ready.length, "site")}`, ...tally(kids.map((k) => k.it))].join(" · ");
+        return { key: `item:${c.id}`, col: c as Col | undefined, site: undefined as Site | undefined, sum, kids, missing: ready.length - kids.length };
+      });
+    // By site, each row is one cell, so the status filter applies to that cell.
+    const fits = (it: Item) =>
+      status === "Update ready" ? !!it.update : status === "Inactive" ? !it.active : status === "Known vulnerability" ? !!vulnOf(reports, kind, it) : true;
+    return ready.flatMap((s) => {
+      const kids = rows.flatMap((c) => {
+        const it = items.get(s.id)?.get(c.id);
+        return it && fits(it) ? [{ site: s, col: c, it }] : [];
+      });
+      if (!kids.length) return [];
+      const sum = [plural(kids.length, noun), ...tally(kids.map((k) => k.it))].join(" · ");
+      return [{ key: `site:${s.id}`, col: undefined as Col | undefined, site: s as Site | undefined, sum, kids, missing: 0 }];
+    });
+  }, [view, rows, ready, items, status, reports, kind, plugin, noun]);
+  const allOpen = groups.length > 0 && groups.every((g) => open.has(g.key));
   // Filters can shrink the grid under the cursor; the grid keeps one Tab stop.
   const cur: [number, number] = [Math.min(cursor[0], rows.length - 1), Math.min(cursor[1], ready.length - 1)];
 
@@ -277,6 +333,18 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
                 Status: <b>{status}</b>
               </Menu>
             )}
+            <div className="segmented inline end" role="group" aria-label="View">
+              {(["grid", "item", "site"] as const).map((v) => (
+                <button key={v} type="button" aria-pressed={view === v} onClick={() => pick(v)}>
+                  {v === "grid" ? "Grid" : v === "item" ? `By ${noun}` : "By site"}
+                </button>
+              ))}
+            </div>
+            {view !== "grid" && groups.length > 0 && (
+              <Button small onClick={() => setOpen(allOpen ? new Set() : new Set(groups.map((g) => g.key)))}>
+                {allOpen ? "Collapse all" : "Expand all"}
+              </Button>
+            )}
           </Toolbar>
           <section className="card" aria-label={`${Noun}s by site`}>
             {cols.length === 0 ? (
@@ -305,6 +373,77 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
                   </Button>
                 }
               />
+            ) : view !== "grid" ? (
+              <ul className="mx-groups" aria-label={view === "item" ? `${Noun}s, one group per ${noun}` : `${Noun}s, one group per site`}>
+                {groups.map((g, i) => {
+                  const isOpen = open.has(g.key);
+                  const id = `${gid}-g${i}`;
+                  return (
+                    <li key={g.key}>
+                      <button
+                        type="button"
+                        className="mx-ghead"
+                        aria-expanded={isOpen}
+                        aria-controls={id}
+                        onClick={() =>
+                          setOpen((o) => {
+                            const n = new Set(o);
+                            if (isOpen) n.delete(g.key);
+                            else n.add(g.key);
+                            return n;
+                          })
+                        }
+                      >
+                        <span className="mx-plug">
+                          {g.col ? <Tile kind={kind} id={g.col.id} name={g.col.name} /> : <SiteTile site={g.site!} />}
+                          <span>
+                            <b>{g.col ? g.col.name : g.site!.name}</b>{" "}
+                            <small>{g.col ? (plugin ? slugOf(g.col.id) : g.col.id) : g.site!.url}</small>
+                          </span>
+                        </span>{" "}
+                        <span className="dim">{g.sum}</span>
+                        <Glyph name="chevron-down" />
+                      </button>
+                      {/* Closed groups render nothing inside, so 200 sites stay quick. */}
+                      {isOpen && (
+                        <ul id={id} className="mx-kids">
+                          {g.kids.map(({ site: s, col, it }) => {
+                            const { tone, word } = cellOf(kind, it, vulnOf(reports, kind, it));
+                            return (
+                              <li key={g.col ? s.id : col.id}>
+                                <button
+                                  type="button"
+                                  className={`cell ${tone} mx-kid`}
+                                  aria-pressed={sel?.site === s.id && sel.item === col.id}
+                                  onClick={() => setSel({ site: s.id, item: col.id })}
+                                >
+                                  <span className="mx-plug">
+                                    {g.col ? <SiteTile site={s} size="sm" /> : <Tile kind={kind} id={col.id} name={col.name} />}
+                                    {g.col ? (
+                                      <span>
+                                        <span className="sr-only">{col.name} on</span>{" "}
+                                        <b>{s.name}</b>
+                                      </span>
+                                    ) : (
+                                      <span>
+                                        <b>{col.name}</b>
+                                        {" "}<span className="sr-only">on {s.name}</span>
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className="sr-only">:</span> <span className="v">{it.version || "version not known"}</span>
+                                  <span className="sr-only">,</span> <span className="w">{word}</span>
+                                </button>
+                              </li>
+                            );
+                          })}
+                          {g.missing > 0 && <li className="dim mx-missing">Not on {plural(g.missing, "site")}</li>}
+                        </ul>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
             ) : (
               <div className="mx-box">
                 <table
@@ -381,7 +520,7 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
                 </table>
               </div>
             )}
-            {ready.length > 0 && rows.length > 0 && (
+            {view === "grid" && ready.length > 0 && rows.length > 0 && (
               <ul className="mx-legend" id={`${kind}-legend`} aria-label="What the cells mean">
                 <li>
                   <span className="cell up" aria-hidden="true" />
