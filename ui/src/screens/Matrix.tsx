@@ -2,7 +2,7 @@
 // Plugins and Themes: one row per plugin or theme, one column per site, and an
 // inspector for the cell in focus. Arrow keys move between cells.
 import "../styles/screens/matrix.css";
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { api, blocked, can, isConnector, type Action, type Change, type Item, type PluginVersions, type SecurityReport, type Site, type SiteInventory, type Vulnerability } from "../api";
 import { Button, Details, Glyph, HeadActions, Icon } from "../components/ui";
 import { Menu, SearchInput } from "../components/controls";
@@ -30,6 +30,8 @@ type Props = {
   onInstall?: () => void;
   /** Opens already filtered to this name (a plugin or theme picked in the palette). */
   filter?: string;
+  /** Told the view on show and on every switch, so the page line under the title can match it. */
+  onView?: (view: View) => void;
 };
 
 /** A stable release older than the installed one: rolling back never upgrades, and never lands on a beta. */
@@ -80,14 +82,14 @@ export function cellOf(kind: Kind, it: Item | undefined, vuln?: Vulnerability): 
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-type View = "grid" | "item" | "site";
+export type View = "grid" | "item" | "site";
 /** Up to this many sites the grid fits; past it the screen opens grouped by plugin or theme. */
 const GRID_MAX = 8;
 
 const STATUS = ["Any", "Update ready", "Inactive", "Known vulnerability", "Not on every site"] as const;
 type StatusFilter = (typeof STATUS)[number];
 
-export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filter }: Props) {
+export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filter, onView }: Props) {
   const [onlyUpdates, setOnlyUpdates] = useState(false);
   const [query, setQuery] = useState(filter ?? "");
   const [status, setStatus] = useState<StatusFilter>("Any");
@@ -136,6 +138,8 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
   const readable = useMemo(() => read.filter((s) => !blocked(s, inventory.get(s.id))).length, [read, inventory]);
   // A view picked before always wins; otherwise the grid, until it has too many columns to read.
   const view: View = picked === "grid" || picked === "item" || picked === "site" ? picked : readable > GRID_MAX ? "item" : "grid";
+  // Before paint, so the page line never flashes the grid's wording.
+  useLayoutEffect(() => onView?.(view), [view, onView]);
   const pick = (v: View) => {
     setPicked(v);
     localStorage.setItem(viewKey, v);
@@ -171,8 +175,11 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
           const it = items.get(s.id)?.get(c.id);
           return it ? [{ site: s, col: c, it }] : [];
         });
-        const sum = [`On ${kids.length} of ${plural(ready.length, "site")}`, ...tally(kids.map((k) => k.it))].join(" · ");
-        return { key: `item:${c.id}`, col: c as Col | undefined, site: undefined as Site | undefined, sum, kids, missing: ready.length - kids.length };
+        // On no site shown here (only on blocked or hidden sites): nothing to open.
+        const sum = kids.length
+          ? [`On ${kids.length} of ${plural(ready.length, "site")}`, ...tally(kids.map((k) => k.it))].join(" · ")
+          : "Only on sites not in this list";
+        return { key: `item:${c.id}`, col: c as Col | undefined, site: undefined as Site | undefined, sum, kids, missing: kids.length ? ready.length - kids.length : 0 };
       });
     // By site, each row is one cell, so the status filter applies to that cell.
     const fits = (it: Item) =>
@@ -187,7 +194,8 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
       return [{ key: `site:${s.id}`, col: undefined as Col | undefined, site: s as Site | undefined, sum, kids, missing: 0 }];
     });
   }, [view, rows, ready, items, status, reports, kind, plugin, noun]);
-  const allOpen = groups.length > 0 && groups.every((g) => open.has(g.key));
+  const openable = groups.filter((g) => g.kids.length);
+  const allOpen = openable.length > 0 && openable.every((g) => open.has(g.key));
   // Filters can shrink the grid under the cursor; the grid keeps one Tab stop.
   const cur: [number, number] = [Math.min(cursor[0], rows.length - 1), Math.min(cursor[1], ready.length - 1)];
 
@@ -240,7 +248,9 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
     <SidePanel
       className="mx-insp"
       label={selSite && selCol ? `${itemAt(selSite.id, selCol.id)?.name || selCol.name} on ${selSite.name}` : themesAside ? "Active theme on each site" : `${Noun} details`}
-      empty={`Pick a cell to manage that ${noun} on that site.`}
+      empty={
+        view === "item" ? `Pick a site to manage this ${noun} there.` : view === "site" ? `Pick a ${noun} to manage it on that site.` : `Pick a cell to manage that ${noun} on that site.`
+      }
     >
       {selSite && selCol ? (
         <Inspector
@@ -340,8 +350,8 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
                 </button>
               ))}
             </div>
-            {view !== "grid" && groups.length > 0 && (
-              <Button small onClick={() => setOpen(allOpen ? new Set() : new Set(groups.map((g) => g.key)))}>
+            {view !== "grid" && openable.length > 0 && (
+              <Button small onClick={() => setOpen(allOpen ? new Set() : new Set(openable.map((g) => g.key)))}>
                 {allOpen ? "Collapse all" : "Expand all"}
               </Button>
             )}
@@ -378,32 +388,43 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
                 {groups.map((g, i) => {
                   const isOpen = open.has(g.key);
                   const id = `${gid}-g${i}`;
+                  const head = (
+                    <>
+                      <span className="mx-plug">
+                        {g.col ? <Tile kind={kind} id={g.col.id} name={g.col.name} /> : <SiteTile site={g.site!} />}
+                        <span>
+                          <b>{g.col ? g.col.name : g.site!.name}</b>{" "}
+                          <small>{g.col ? (plugin ? slugOf(g.col.id) : g.col.id) : g.site!.url}</small>
+                        </span>
+                      </span>{" "}
+                      <span className="dim">{g.sum}</span>
+                    </>
+                  );
                   return (
                     <li key={g.key}>
-                      <button
-                        type="button"
-                        className="mx-ghead"
-                        aria-expanded={isOpen}
-                        aria-controls={id}
-                        onClick={() =>
-                          setOpen((o) => {
-                            const n = new Set(o);
-                            if (isOpen) n.delete(g.key);
-                            else n.add(g.key);
-                            return n;
-                          })
-                        }
-                      >
-                        <span className="mx-plug">
-                          {g.col ? <Tile kind={kind} id={g.col.id} name={g.col.name} /> : <SiteTile site={g.site!} />}
-                          <span>
-                            <b>{g.col ? g.col.name : g.site!.name}</b>{" "}
-                            <small>{g.col ? (plugin ? slugOf(g.col.id) : g.col.id) : g.site!.url}</small>
-                          </span>
-                        </span>{" "}
-                        <span className="dim">{g.sum}</span>
-                        <Glyph name="chevron-down" />
-                      </button>
+                      {g.kids.length === 0 ? (
+                        <div className="mx-ghead">
+                          {head}
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="mx-ghead"
+                          aria-expanded={isOpen}
+                          aria-controls={id}
+                          onClick={() =>
+                            setOpen((o) => {
+                              const n = new Set(o);
+                              if (isOpen) n.delete(g.key);
+                              else n.add(g.key);
+                              return n;
+                            })
+                          }
+                        >
+                          {head}
+                          <Glyph name="chevron-down" />
+                        </button>
+                      )}
                       {/* Closed groups render nothing inside, so 200 sites stay quick. */}
                       {isOpen && (
                         <ul id={id} className="mx-kids">

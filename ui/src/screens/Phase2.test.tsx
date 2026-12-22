@@ -479,6 +479,35 @@ describe("the matrix grouped views", () => {
     expect(within(insp).getByRole("button", { name: "Activate" })).toBeInTheDocument();
   });
 
+  test("the empty inspector says what to pick in each view", () => {
+    matrix();
+    expect(screen.getByText("Pick a cell to manage that plugin on that site")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "By plugin" }));
+    expect(screen.getByText("Pick a site to manage this plugin there")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "By site" }));
+    expect(screen.getByText("Pick a plugin to manage it on that site")).toBeInTheDocument();
+  });
+
+  test("tells the page which view it shows", () => {
+    const onView = vi.fn();
+    matrix({ onView });
+    expect(onView).toHaveBeenLastCalledWith("grid");
+    fireEvent.click(screen.getByRole("button", { name: "By site" }));
+    expect(onView).toHaveBeenLastCalledWith("site");
+  });
+
+  test("by plugin: a plugin only on sites that can't be read says so, with nothing to open", () => {
+    localStorage.setItem("mc-matrix-view-plugins", "item");
+    const only = new Map(INV);
+    only.set(4, inv(4, { plugins: [item({ id: "only/only.php", name: "Only Here", update: null })] }));
+    matrix({ sites: [A, B, DOWN], inventory: only });
+    expect(screen.queryByRole("button", { name: /^Only Here/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Only on sites not in this list")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+    expect(screen.getByRole("button", { name: "Collapse all" })).toBeInTheDocument();
+    expect(screen.queryByText(/Not on/)).not.toBeInTheDocument();
+  });
+
   test("search and status filter the grouped views", () => {
     localStorage.setItem("mc-matrix-view-plugins", "item");
     matrix({ inventory: EXTRA });

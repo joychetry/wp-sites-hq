@@ -211,6 +211,13 @@ test("a plugin found in the palette opens Plugins filtered to it, a client opens
   fireEvent.change(screen.getByRole("combobox", { name: "Search or run a command" }), { target: { value: "woo" } });
   fireEvent.click(await screen.findByRole("option", { name: /^WooCommerce On MC A/ }));
   expect(await screen.findByRole("searchbox", { name: "Find a plugin" })).toHaveValue("WooCommerce");
+  // The line under the title follows the view.
+  expect(screen.getByText("Every plugin on every site in one grid. Open a cell to manage that plugin on that site.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "By plugin" }));
+  expect(screen.getByText("Every plugin on every site, one at a time. Open a site to manage that plugin there.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "By site" }));
+  expect(screen.getByText("Every site and its plugins. Open a plugin to manage it on that site.")).toBeInTheDocument();
+  localStorage.removeItem("mc-matrix-view-plugins");
   fireEvent.keyDown(document, { key: "k", ctrlKey: true });
   fireEvent.change(screen.getByRole("combobox", { name: "Search or run a command" }), { target: { value: "rosa@" } });
   fireEvent.click(await screen.findByRole("option", { name: /^Rosa/ }));

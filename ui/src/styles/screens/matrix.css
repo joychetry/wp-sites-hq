@@ -89,8 +89,9 @@
    Closed groups render no rows at all. */
 .mx-groups, .mx-kids { margin: 0; padding: 0; list-style: none; }
 .mx-groups > li + li { border-top: 1px solid var(--line); }
-.mx-ghead { display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: 64px; padding: var(--sp-2) var(--pad); border: 0; background: none; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
-.mx-ghead:hover { background: var(--panel); }
+.mx-ghead { display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: 64px; padding: var(--sp-2) var(--pad); border: 0; background: none; color: var(--text); text-align: left; font: inherit; }
+button.mx-ghead { cursor: pointer; }
+button.mx-ghead:hover { background: var(--panel); }
 .mx-ghead .mx-plug { min-width: 0; }
 .mx-ghead > .dim { margin-left: auto; font-size: var(--fs-sm); text-align: right; }
 .mx-ghead > .glyph { flex: none; width: 16px; height: 16px; color: var(--text-3); }
