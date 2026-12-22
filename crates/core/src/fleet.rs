@@ -454,6 +454,25 @@ fn version_or_none(v: &Value) -> Option<String> {
     v.as_str().filter(|s| !s.is_empty()).map(String::from)
 }
 
+/// An offered update counts only when it is newer than what's installed: some premium
+/// updaters offer the installed version again (#48). Versions that aren't plain dotted
+/// numbers can't be ordered safely, so those offers are dropped only when they match.
+fn newer(offer: Option<String>, installed: &str) -> Option<String> {
+    let numeric = |v: &str| {
+        v.split('.')
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let installed = installed.trim();
+    offer.filter(|o| {
+        let o = o.trim();
+        if numeric(o) && numeric(installed) {
+            crate::security::version_cmp(o, installed).is_gt()
+        } else {
+            o != installed
+        }
+    })
+}
+
 /// From Classic Monks' `get-site-snapshot` (M4).
 pub fn from_snapshot(s: &Value) -> Inventory {
     let items = |list: &Value, id: &str| -> Vec<Item> {
@@ -466,13 +485,17 @@ pub fn from_snapshot(s: &Value) -> Inventory {
                 version: text(&p["version"]),
                 active: p["active"] == true,
                 auto_update: p["auto_update"].as_bool(),
-                update: version_or_none(&p["update"]),
+                update: newer(version_or_none(&p["update"]), &text(&p["version"])),
             })
             .collect()
     };
+    let wordpress = version_or_none(&s["core"]["version"]);
     Inventory {
-        wordpress: version_or_none(&s["core"]["version"]),
-        wordpress_update: version_or_none(&s["core"]["update"]),
+        wordpress_update: newer(
+            version_or_none(&s["core"]["update"]),
+            wordpress.as_deref().unwrap_or_default(),
+        ),
+        wordpress,
         plugins: items(&s["plugins"], "plugin"),
         themes: items(&s["themes"], "stylesheet"),
         translations: s["updates"]["translations"].as_array().map_or(0, Vec::len),
@@ -494,9 +517,12 @@ pub fn from_older(plugins: &Value, themes: &Value) -> Inventory {
                 version: text(&p["version"]),
                 active: p["active"] == true,
                 auto_update: None,
-                update: (p["update_available"] == true)
-                    .then(|| version_or_none(&p["available_version"]))
-                    .flatten(),
+                update: newer(
+                    (p["update_available"] == true)
+                        .then(|| version_or_none(&p["available_version"]))
+                        .flatten(),
+                    &text(&p["version"]),
+                ),
             })
             .collect(),
         themes: themes["themes"]
@@ -509,7 +535,7 @@ pub fn from_older(plugins: &Value, themes: &Value) -> Inventory {
                 version: text(&t["version"]),
                 active: t["active"] == true,
                 auto_update: t["auto_update"].as_bool(),
-                update: version_or_none(&t["update_version"]),
+                update: newer(version_or_none(&t["update_version"]), &text(&t["version"])),
             })
             .collect(),
         updates_known: true,
@@ -1735,6 +1761,42 @@ mod tests {
         assert_eq!(rest.themes[0].name, "Twenty Twenty-Five");
         assert!(!rest.updates_known);
         assert_eq!(rest_plugin(&woo()), "woocommerce/woocommerce");
+    }
+
+    #[test]
+    fn only_newer_versions_are_offered_as_updates() {
+        let n = |offer: &str, installed: &str| newer(Some(offer.into()), installed);
+        assert_eq!(n("9.5.3", "9.5.3"), None, "same version");
+        assert_eq!(n("9.5.2", "9.5.3"), None, "older");
+        assert_eq!(n("1.0", "1.0.0"), None, "1.0 is 1.0.0");
+        assert_eq!(n("9.5.4", "9.5.3").as_deref(), Some("9.5.4"));
+        assert_eq!(n("9.5.10", "9.5.9").as_deref(), Some("9.5.10"));
+        assert_eq!(n("2.1.0-beta", " 2.1.0-beta "), None, "same text");
+        assert_eq!(n("2.1.0-beta", "2.0.9").as_deref(), Some("2.1.0-beta"));
+        assert_eq!(
+            n("1.2a", "1.2").as_deref(),
+            Some("1.2a"),
+            "can't order, kept"
+        );
+        assert_eq!(newer(None, "1.0"), None);
+
+        // ASE Pro offers the installed version again (#48).
+        let snap = json!({
+            "core": { "version": "7.1.4", "update": "7.1.4" },
+            "plugins": [{ "plugin": "ase/ase.php", "name": "ASE Pro", "version": "9.5.3", "active": true, "update": "9.5.3" }],
+            "themes": [{ "stylesheet": "t", "name": "T", "version": "2.0", "active": true, "update": "1.9" }],
+        });
+        let inv = from_snapshot(&snap);
+        assert_eq!(inv.wordpress_update, None);
+        assert_eq!(inv.plugins[0].update, None);
+        assert_eq!(inv.themes[0].update, None);
+
+        let older = from_older(
+            &json!({ "plugins": [{ "file": "ase/ase.php", "name": "ASE Pro", "version": "9.5.3", "active": true, "update_available": true, "available_version": "9.5.3" }] }),
+            &json!({ "themes": [{ "stylesheet": "t", "name": "T", "version": "2.0", "active": true, "update_version": "2.0" }] }),
+        );
+        assert_eq!(older.plugins[0].update, None);
+        assert_eq!(older.themes[0].update, None);
     }
 
     #[test]
