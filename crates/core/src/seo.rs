@@ -210,7 +210,7 @@ impl Core {
         let client: GoogleClient = self
             .open_named(CLIENT)?
             .ok_or_else(|| plain(GSC_NO_CLIENT))?;
-        let back = Loopback::bind()
+        let back = Loopback::bind_ipv4()
             .await
             .map_err(|e| plain(format!("Couldn't open the sign-in return address: {e}")))?;
         let redirect_uri = back.redirect_uri.clone();
@@ -432,6 +432,7 @@ mod tests {
     #[derive(Default)]
     struct Google {
         challenge: String,
+        redirect_uri: String,
         refreshes: usize,
         bodies: Vec<(String, Value)>,
     }
@@ -440,7 +441,10 @@ mod tests {
     async fn auth(Ax(g): Ax<G>, Query(q): Query<HashMap<String, String>>) -> Redirect {
         assert_eq!(q["scope"], SCOPE);
         assert_eq!(q["code_challenge_method"], "S256");
-        g.lock().unwrap().challenge = q["code_challenge"].clone();
+        let mut gg = g.lock().unwrap();
+        gg.challenge = q["code_challenge"].clone();
+        gg.redirect_uri = q["redirect_uri"].clone();
+        drop(gg);
         Redirect::to(&format!(
             "{}?code=c0de&state={}",
             q["redirect_uri"], q["state"]
@@ -588,6 +592,12 @@ mod tests {
         {
             let g = g.lock().unwrap();
             assert_eq!(g.refreshes, 1);
+            // Google keeps the IPv4 return address; only site sign-in prefers [::1].
+            assert!(
+                g.redirect_uri.starts_with("http://127.0.0.1:"),
+                "{}",
+                g.redirect_uri
+            );
             // The address property first, then the domain; two queries there.
             assert_eq!(g.bodies.len(), 3);
             assert!(g.bodies[0].0.starts_with("http://127.0.0.1"));

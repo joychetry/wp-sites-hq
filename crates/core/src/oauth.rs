@@ -507,6 +507,16 @@ impl Loopback {
         })
     }
 
+    /// Always `http://127.0.0.1:<port>/callback`: for Google, which isn't behind 8G.
+    pub async fn bind_ipv4() -> std::io::Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        Ok(Self {
+            listener,
+            redirect_uri: format!("http://127.0.0.1:{port}/callback"),
+        })
+    }
+
     /// Wait for the redirect with our `state`, check `iss` (RFC 9207), and
     /// return the code. Other requests (a favicon) are answered and ignored.
     pub async fn wait(self, state: &str, issuer: &str) -> Result<String, OAuthError> {
