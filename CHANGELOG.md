@@ -6,6 +6,9 @@ All notable changes to WP Sites HQ. The format follows
 
 ## [Unreleased]
 
+### Fixes
+- Sites protected by the 8G Firewall, or another firewall with the same rule, blocked adding the site because the sign-in address mentioned 127.0.0.1. The app now comes back to this computer over [::1] instead (#46). Reported by denisgomesfranco.
+
 ## [0.6.0] - 2026-12-10
 
 Add staging sites behind a folder password, and clearer help when a firewall or a switched-off connection blocks a site.

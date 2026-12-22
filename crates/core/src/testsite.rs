@@ -658,7 +658,7 @@ fn our_server_metadata(s: &State) -> Response {
 
 /// A new client for every sign-in, as dynamic client registration does.
 async fn register(Ax(s): Ax<Shared>, Json(body): Json<serde_json::Value>) -> Response {
-    assert_eq!(body["redirect_uris"][0], crate::oauth::REDIRECT_URI);
+    assert_eq!(body["redirect_uris"], json!(crate::oauth::REDIRECT_URIS));
     let mut s = s.lock().unwrap();
     s.clients += 1;
     let id = format!("cmc_test_{}", s.clients);
@@ -679,6 +679,13 @@ async fn authorize(Ax(s): Ax<Shared>, Query(q): Query<HashMap<String, String>>) 
         (q["code_challenge"].clone(), q["client_id"].clone()),
     );
     let mut back = reqwest::Url::parse(&q["redirect_uri"]).unwrap();
+    // As the connector does: a loopback return matches a registered one whatever its port.
+    let mut bare = back.clone();
+    bare.set_port(None).unwrap();
+    assert!(
+        crate::oauth::REDIRECT_URIS.contains(&bare.as_str()),
+        "unregistered return address {back}"
+    );
     back.query_pairs_mut()
         .append_pair("code", &code)
         .append_pair("state", &q["state"])
