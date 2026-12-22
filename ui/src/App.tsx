@@ -14,6 +14,7 @@ import { Install, type InstallStart } from "./screens/Install";
 import { attention, leaveGuard, planTitle, summary, toFix, updatesOf, vulnerablePlugins } from "./fleet";
 import { preload, prefetchIdle, SCREENS as S } from "./preload";
 import { JobSheet, type PlanRow, type SheetState } from "./components/JobSheet";
+import type { View } from "./screens/Matrix";
 
 export type { CoreStatus };
 
@@ -72,6 +73,11 @@ const ABOUT: Record<Section, string> = {
   AI: "Confirm what AI agents plan to change, and decide which sites they can reach. Nothing runs without your OK.",
   Settings: "How the app looks, how your reports are branded, where numbers come from, and your data.",
 };
+// Plugins and Themes read differently when grouped; the grid keeps ABOUT's line.
+const GROUPED_ABOUT = (noun: string, view: Exclude<View, "grid">) =>
+  view === "item"
+    ? `Every ${noun} on every site, one at a time. Open a site to manage that ${noun} there.`
+    : `Every site and its ${noun}s. Open a ${noun} to manage it on that site.`;
 const CHECK_EVERY = 15 * 60;
 
 const THEME_NEXT: Record<ThemeChoice, ThemeChoice> = { system: "light", light: "dark", dark: "system" };
@@ -83,6 +89,8 @@ const THEMES: [ThemeChoice, GlyphName, string][] = [
 
 export default function App() {
   const [section, setSectionNow] = useState<Section>("Overview");
+  // The Plugins or Themes view, told by the screen, for the line under the title.
+  const [mxView, setMxView] = useState<View>("grid");
   // Anything that would close the editor asks first while it has unsaved changes.
   const guarded = (go: () => void) => (leaveGuard.ask ? leaveGuard.ask(go) : go());
   // What a palette find opens its page on; any other way onto a page clears it.
@@ -457,6 +465,7 @@ export default function App() {
         onPlan={plan}
         onRun={runNow}
         onInstall={() => setInstalling(section === "Themes" ? { theme: true } : true)}
+        onView={setMxView}
       />
     );
   } else if (section === "Content") {
@@ -616,7 +625,13 @@ export default function App() {
             <div className={section === "Classic Monks" ? "marked" : undefined}>
               {section === "Classic Monks" && <CmLogo />}
               <h1>{section}</h1>
-              <p>{section === "Overview" && all.length > 0 && live ? sentence : ABOUT[section]}</p>
+              <p>
+                {section === "Overview" && all.length > 0 && live
+                  ? sentence
+                  : (section === "Plugins" || section === "Themes") && mxView !== "grid"
+                    ? GROUPED_ABOUT(section === "Plugins" ? "plugin" : "theme", mxView)
+                    : ABOUT[section]}
+              </p>
             </div>
             <div className="phead-acts" ref={setHeadSlot}>
               {section === "Overview" && all.length > 0 && live && <AddSiteButton onClick={() => setAdding({})} />}

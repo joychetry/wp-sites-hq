@@ -6,6 +6,9 @@ All notable changes to WP Sites HQ. The format follows
 
 ## [Unreleased]
 
+### New
+- Plugins and Themes can now be grouped by plugin or by site, so long lists of sites stay readable without scrolling sideways. Pick Grid, By plugin or By site above the list; with more than 8 sites the screen opens grouped by plugin. (#47) Requested by denisgomesfranco.
+
 ### Fixes
 - Sites protected by the 8G Firewall, or another firewall with the same rule, blocked adding the site because the sign-in address mentioned 127.0.0.1. The app now comes back to this computer over [::1] instead (#46). Reported by denisgomesfranco.
 - After updating a plugin or theme whose own updater keeps offering the version you already have (seen with Admin and Site Enhancements Pro), Updates kept listing it as "9.5.3 → 9.5.3". An update is now only shown when the offered version is newer (#48). Reported by kwsim539.

@@ -84,3 +84,19 @@
 .mx-vers .st { margin-left: auto; font-size: var(--fs-sm); }
 /* Where and what state, in words: mono is for versions only. */
 .mx-insp .ihead small { font-family: var(--sans); }
+
+/* By plugin (or theme) and By site: a head per group, then its rows as wide cells in the same tones as the grid.
+   Closed groups render no rows at all. */
+.mx-groups, .mx-kids { margin: 0; padding: 0; list-style: none; }
+.mx-groups > li + li { border-top: 1px solid var(--line); }
+.mx-ghead { display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: 64px; padding: var(--sp-2) var(--pad); border: 0; background: none; color: var(--text); text-align: left; font: inherit; }
+button.mx-ghead { cursor: pointer; }
+button.mx-ghead:hover { background: var(--panel); }
+.mx-ghead .mx-plug { min-width: 0; }
+.mx-ghead > .dim { margin-left: auto; font-size: var(--fs-sm); text-align: right; }
+.mx-ghead > .glyph { flex: none; width: 16px; height: 16px; color: var(--text-3); }
+.mx-ghead[aria-expanded="true"] > .glyph { transform: rotate(180deg); }
+.mx-kids { display: grid; gap: var(--sp-2); padding: 0 var(--pad) var(--sp-3); }
+.mx .mx-kid { grid-template-columns: minmax(0, 1fr) 8rem 12rem; align-items: center; gap: var(--sp-3); }
+.mx-kid .mx-plug b { font-weight: 500; -webkit-line-clamp: 1; }
+.mx-missing { padding: var(--sp-1) 0; font-size: var(--fs-sm); }
