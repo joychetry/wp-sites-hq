@@ -6,13 +6,17 @@ All notable changes to WP Sites HQ. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-23
+
+Group Plugins and Themes by plugin or by site for large fleets, add sites behind the 8G Firewall, and stop listing updates to the version a site already has.
+
 ### New
 - Plugins and Themes can now be grouped by plugin or by site, so long lists of sites stay readable without scrolling sideways. Pick Grid, By plugin or By site above the list; with more than 8 sites the screen opens grouped by plugin. (#47) Requested by denisgomesfranco.
 
 ### Fixes
 - Sites protected by the 8G Firewall, or another firewall with the same rule, blocked adding the site because the sign-in address mentioned 127.0.0.1. The app now comes back to this computer over [::1] instead (#46). Reported by denisgomesfranco.
 - After updating a plugin or theme whose own updater keeps offering the version you already have (seen with Admin and Site Enhancements Pro), Updates kept listing it as "9.5.3 → 9.5.3". An update is now only shown when the offered version is newer (#48). Reported by kwsim539.
-- A site added in Basic mode that already has Classic Monks or the WP Sites HQ plugin no longer says the plugin is missing. It offers "Connect through the plugin" instead, and says so when the plugin is installed but turned off (#22). Reported by Davi-Gray.
+- A site added in Basic mode that already has Classic Monks or the WP Sites HQ plugin no longer says the plugin is missing. It offers "Connect through the plugin" instead, and says so when the plugin is installed but turned off (wp-sites-hq-plugin#22). Reported by Davi-Gray.
 
 ## [0.6.0] - 2026-12-10
 
@@ -329,7 +333,8 @@ The first public beta. Unsigned installers for macOS, Windows and Linux.
   before it installs.
 - The `monks` command line is installed with the app.
 
-[Unreleased]: https://github.com/joychetry/wp-sites-hq/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/joychetry/wp-sites-hq/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/joychetry/wp-sites-hq/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/joychetry/wp-sites-hq/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/joychetry/wp-sites-hq/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/joychetry/wp-sites-hq/compare/v0.5.1...v0.5.2
