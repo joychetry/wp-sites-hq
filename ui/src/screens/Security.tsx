@@ -296,7 +296,7 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
             Known vulnerabilities
           </h2>
           {cards.length === 0 && (scanned.length === 0 || partly > 0) ? (
-            <p className="callout">
+            <div className="callout with-act">
               <Glyph name="shield" />
               <span>
                 {scanned.length === 0 ? (
@@ -309,7 +309,10 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
                   </>
                 )}
               </span>
-            </p>
+              <Button small disabled={scanning} onClick={scan}>
+                {scanning ? "Scanning…" : scanned.length === 0 ? "Scan now" : "Scan again"}
+              </Button>
+            </div>
           ) : cards.length === 0 ? (
             <p className="callout ok">
               <Glyph name="shield" />
