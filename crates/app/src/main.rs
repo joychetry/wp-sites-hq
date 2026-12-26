@@ -11,6 +11,7 @@ use std::sync::Arc;
 use monks_core::activity::{Actor, Entry};
 use monks_core::alerts::{Alert, Notice};
 use monks_core::business::{AppSettings, Client, Cost, Imported};
+use monks_core::changes::Changes;
 use monks_core::check;
 use monks_core::connect::{AppPassword, Removed, SiteError};
 use monks_core::content::{
@@ -24,6 +25,7 @@ use monks_core::monitor::{Monitor, PageSpeed};
 use monks_core::onboarding::{Line, Onboarding};
 use monks_core::packages::{Bundle, PluginZip, Staged};
 use monks_core::people::{Comments, NewUser, User, Users};
+use monks_core::rules::{AllRules, Rule, Window};
 use monks_core::safe_update::CheckPages;
 use monks_core::security::{Advisory, Report};
 use monks_core::seo::GscStatus;
@@ -382,6 +384,61 @@ async fn plugin_versions(state: State<'_, AppCore>, id: i64, plugin: String) -> 
 async fn plugin_search(state: State<'_, AppCore>, query: String) -> Res<Vec<Found>> {
     let core = core(&state)?;
     core.search_plugins(&query).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rules_list(state: State<'_, AppCore>) -> Res<AllRules> {
+    core(&state)?.rules_list().map_err(|e| e.to_string())
+}
+
+/// The person ignores an update, or lets a version through without its wait.
+#[tauri::command]
+fn rule_add(state: State<'_, AppCore>, rule: Rule) -> Res<AllRules> {
+    core(&state)?.rule_add(&rule).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rule_remove(state: State<'_, AppCore>, id: i64) -> Res<AllRules> {
+    core(&state)?.rule_remove(id).map_err(|e| e.to_string())
+}
+
+/// One site's own wait and update window; none is as in Settings.
+#[tauri::command]
+fn site_set_rules(
+    state: State<'_, AppCore>,
+    id: i64,
+    wait: Option<u32>,
+    window: Option<Window>,
+) -> Res<Site> {
+    core(&state)?
+        .set_site_rules(id, wait, window.as_ref())
+        .map_err(|e| e.to_string())
+}
+
+/// What changed between two versions, as plain text.
+#[tauri::command]
+async fn package_changes(
+    state: State<'_, AppCore>,
+    kind: String,
+    package: String,
+    from: String,
+    to: String,
+) -> Res<Changes> {
+    core(&state)?
+        .package_changes(&kind, &package, &from, &to)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The person runs a queued job outside the update window.
+#[tauri::command]
+async fn job_run_now(state: State<'_, AppCore>, id: i64) -> Res<Job> {
+    core(&state)?.job_run_now(id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn job_cancel(state: State<'_, AppCore>, id: i64) -> Res<Job> {
+    core(&state)?.job_cancel(id).map_err(|e| e.to_string())
 }
 
 /// The human confirmed these changes in the window: run them.
@@ -1792,6 +1849,13 @@ fn main() {
             plugin_versions,
             plugin_search,
             job_start,
+            job_run_now,
+            job_cancel,
+            rules_list,
+            rule_add,
+            rule_remove,
+            site_set_rules,
+            package_changes,
             job_get,
             jobs_list,
             content_types,
