@@ -26,7 +26,7 @@ Your sites need WordPress 7.1 or newer.
 
 ## macOS
 
-1. Open the `.dmg` and drag **WP Sites HQ** into **Applications**.
+1. Open the `.dmg` and drag **WP Sites HQ** onto the **Applications** folder beside it.
 2. Open WP Sites HQ from Applications. macOS says it can't check the app for
    malicious software and offers **Done** or **Move to Trash**. Choose **Done**.
 3. Open **System Settings > Privacy & Security**. Scroll down to **Security**.

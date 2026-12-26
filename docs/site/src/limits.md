@@ -27,6 +27,10 @@ Honest limits of a desktop app, and of this first beta:
 - **Known vulnerabilities are the ones WPVulnerability lists.** Many have no rating,
   and the app then says "Not rated" instead of guessing. A version it doesn't know,
   such as a beta, can't be compared: Security says so and doesn't call the site clear.
+- **The demo sites are only a look around.** Nothing can be run on them, and Content,
+  Media, Users, Comments, Classic Monks, Store, Reports and Settings need a real site.
+- **An imported list has no sign-ins.** The app never reads passwords or keys from the
+  file, so you sign in to each site once.
 - **Reports are in English**, with the client's own names and words in any
   language. Letters no font on your computer has are shown as boxes, and the app
   tells you which.

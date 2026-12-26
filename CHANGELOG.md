@@ -7,6 +7,12 @@ All notable changes to WP Sites HQ. The format follows
 ## [Unreleased]
 
 ### New
+- **First steps.** A new installation opens on a welcome, not an empty table: add one site, watch it being read for the first time, see what needs you, and choose how the app keeps watch and what your reports look like. The app looks at the address first and shows the one way to connect that fits. Every step can be skipped, and closing the window loses nothing: the next start carries on there.
+- **Demo sites.** Look around with five made-up sites before adding your own. They are marked on every page, are never saved, and send nothing anywhere.
+- **Import a list of sites** from a CSV file or a MainWP export. Only addresses, names, tags and clients are read; you then sign in to each site.
+- A short setup list on Overview, ticked by what is really done, and one sentence on the first visit to Updates, Reports and AI. Hide the list there, or bring it back in Settings.
+- **What's new in version 1**: one page, once, for people who update.
+- The installers for macOS and Windows carry the app's own artwork. On Linux, software centres show a proper description, and searching for "WordPress" finds the app.
 - **Connection check.** When adding a site fails, **Find out why** tries each step a connection needs, from this computer to the site's sign-in page, and stops where it fails. It says what to do and has the button for it: use the address the site really uses, fill in the folder password, download the plugin, use Basic mode, or copy a message for your host. It is also on a connected site that needs a look, in Settings under **Help**, and in the search box as "Check a connection".
 - **Copy the report** of a connection check to send it to your host or with a bug report. It has the site's address and no passwords, and you can read it first.
 - **Alerts.** The bell at the top lists what needs you until it is fixed: a site that is down, a known vulnerability, a certificate or domain close to its end, a site that needs a new sign-in. Each has one button to the place that fixes it.
@@ -26,6 +32,8 @@ All notable changes to WP Sites HQ. The format follows
 - If WP Sites HQ closes during a job, the next start says which changes were never sent, and looks at the site to say what a half-finished one left behind.
 
 ### Changes
+- A site from a list that was never signed in says "Sign in", not "Sign in again".
+- The first window fits a 1280 by 720 screen.
 - `wpshq doctor <address>` now also checks WordPress, the REST API, the plugin and its sign-in page, and fails when the address isn't a WordPress site it can connect.
 - Monitoring marks a certificate from 14 days before its end (was 30) and as urgent from 3 (was 7), as the alerts do. Domains stay at 30 and 7.
 - When you remove or update a plugin with a known vulnerability, Security shows it as gone at once instead of after the next scan.
