@@ -343,7 +343,7 @@ impl Core {
             checked_at: now(),
             ..Default::default()
         };
-        self.look_up(&inv, &mut report).await;
+        let missed = self.look_up(&inv, &mut report).await;
         report.checksums = self.checksums(&site, &inv, &mut report.notes).await;
         let json = serde_json::to_string(&report).expect("plain data");
         self.db(|c| {
@@ -351,14 +351,23 @@ impl Core {
                 "INSERT INTO security (site_id, checked_at, report) VALUES (?1, ?2, ?3)
                  ON CONFLICT (site_id) DO UPDATE SET checked_at = excluded.checked_at, report = excluded.report",
                 params![id, report.checked_at, json],
-            )
+            )?;
+            crate::history::scanned(c, &report, &missed, |kind, item| {
+                let of = |all: &[Item]| all.iter().find(|i| i.id == item).map(|i| i.version.clone());
+                match kind {
+                    "wordpress" => inv.wordpress.clone(),
+                    "plugin" => of(&inv.plugins),
+                    _ => of(&inv.themes),
+                }
+            })
         })?;
         let _ = self.changed.send(Changed::Security);
         Ok(report)
     }
 
-    async fn look_up(&self, inv: &Inventory, report: &mut Report) {
-        let mut missed = 0;
+    /// Returns the (kind, id) of what got no answer.
+    async fn look_up(&self, inv: &Inventory, report: &mut Report) -> Vec<(String, String)> {
+        let mut missed = vec![];
         let wordpress = inv.wordpress.as_ref().map(|v| Item {
             name: "WordPress".into(),
             version: v.clone(),
@@ -385,14 +394,16 @@ impl Core {
                             .extend(abandoned(item, &data, report.checked_at));
                     }
                 }
-                Err(_) => missed += 1,
+                Err(_) => missed.push((kind.to_string(), item.id.clone())),
             }
         }
-        if missed > 0 {
+        if !missed.is_empty() {
             report.notes.push(format!(
-                "WPVulnerability didn't answer for {missed} of the things this site runs. Scan again later."
+                "WPVulnerability didn't answer for {} of the things this site runs. Scan again later.",
+                missed.len()
             ));
         }
+        missed
     }
 
     async fn checksums(

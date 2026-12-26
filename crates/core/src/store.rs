@@ -20,6 +20,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0011_plan_agent_app.sql"),
     include_str!("../migrations/0012_uptime_failed_at.sql"),
     include_str!("../migrations/0013_check_pages.sql"),
+    include_str!("../migrations/0014_report_history.sql"),
 ];
 
 /// Schema version this build writes.
@@ -252,6 +253,69 @@ mod tests {
             .unwrap();
         assert_eq!(n, 1);
         assert!(c.execute("INSERT INTO job_items (job_id, site_name, action, label) VALUES (99, 'x', '{}', 'x')", []).is_err());
+    }
+
+    #[test]
+    fn history_from_version_13_is_kept_for_reports() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("monks.db");
+        let conn = Connection::open(&path).unwrap();
+        for sql in &MIGRATIONS[..13] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 13).unwrap();
+        // Noon, 40 days ago: in one day whatever the time zone, and still kept.
+        let t: i64 = conn
+            .query_row(
+                "SELECT unixepoch('now', '-40 days', 'start of day') + 43200",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        conn.execute_batch(&format!(
+            r#"INSERT INTO sites (id, url, name, mode, api_url) VALUES (1, 'https://a.test', 'A', 'basic', 'x'), (2, 'https://b.test', 'B', 'basic', 'x');
+             INSERT INTO uptime (site_id, at, up, status, ms, error, failed_at)
+             VALUES (1, {t}, 1, 200, 40, '', NULL), (1, {t} + 300, 0, 503, 9, 'It broke.', {t} + 240), (1, {t} + 600, 1, 200, 60, '', NULL);
+             INSERT INTO jobs (id, title, finished_at) VALUES (7, 'Update', 5000);
+             INSERT INTO job_items (job_id, site_id, site_name, action, label, state)
+             VALUES (7, 1, 'A', '{{}}', 'x', 'done'), (7, 1, 'A', '{{}}', 'x', 'skipped');
+             INSERT INTO security VALUES (1, {t} - 100, '{{"vulnerabilities":[{{"kind":"plugin","id":"a/a.php","name":"A","installed":"1.0","title":"Hole","severity":null,"fixed_in":"1.1","link":null}}]}}'),
+             (2, {t}, 'damaged');
+             INSERT INTO clients (id, name) VALUES (3, 'C');"#
+        ))
+        .unwrap();
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        let c = store.conn();
+        use crate::history;
+        let d = history::downs(c, 1, 0, t + 9999).unwrap();
+        assert_eq!(
+            (d[0].started, d[0].ended, d[0].reason.as_str()),
+            (t + 240, Some(t + 600), "It broke.")
+        );
+        history::close_days(c, 1).unwrap();
+        let day: (i64, i64, i64) = c
+            .query_row(
+                "SELECT sum(checks), sum(up), sum(ms) FROM site_days",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(day, (3, 2, 100));
+        let f = history::found(c, 1, 0, t + 9999).unwrap();
+        assert_eq!((f.len(), f[0].is_new, f[0].found_at), (1, false, t - 100));
+        let done: Vec<Option<i64>> = c
+            .prepare("SELECT done_at FROM job_items ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(done, [Some(5000), None]);
+        let chosen: String = c
+            .query_row("SELECT report FROM clients", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(chosen, "{}");
     }
 
     #[test]

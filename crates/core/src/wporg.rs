@@ -123,21 +123,6 @@ impl Core {
             .filter(|s| !s.is_empty())
     }
 
-    /// The picture of the plugin or theme a sentence names ("Update WooCommerce"),
-    /// longest name first, from what the site runs.
-    pub(crate) fn icon_named(&self, inv: &Inventory, text: &str) -> Option<String> {
-        let plugins = inv
-            .plugins
-            .iter()
-            .map(|p| (Kind::Plugin, plugin_slug(&p.id), &p.name));
-        let themes = inv.themes.iter().map(|t| (Kind::Theme, &*t.id, &t.name));
-        let (kind, slug, _) = plugins
-            .chain(themes)
-            .filter(|(_, _, name)| name.len() > 2 && text.contains(name.as_str()))
-            .max_by_key(|(_, _, name)| name.len())?;
-        self.package_icon(kind, slug)
-    }
-
     /// Every cached image, `plugin/akismet` to when it was saved, so the
     /// window reads each one again only when it changed.
     pub fn package_icons(&self) -> BTreeMap<String, i64> {
@@ -574,13 +559,6 @@ mod tests {
                 "theme/twentytwentyfour",
             ]
         );
-
-        // A sentence naming one (the reports' work rows); the longest name wins.
-        let named = |t| core.icon_named(&inv, t).unwrap_or_default();
-        assert!(named("Update woocommerce").starts_with("data:image/svg+xml"));
-        assert!(named("Update elementor/elementor.php").starts_with("data:image/gif"));
-        assert_eq!(core.icon_named(&inv, "Update bricks/bricks.php"), None);
-        assert_eq!(core.icon_named(&inv, "Turned on AI agent access"), None);
 
         // Within the week nothing is asked again, misses included.
         core.refresh_package_icons().await;
