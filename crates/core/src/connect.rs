@@ -1112,13 +1112,10 @@ impl Core {
             Err(e) if e.message == net::FOLDER_OLD_PLUGIN => return Err(e.into()),
             Err(_) => return Ok(true),
         };
-        let Some(Value::Array(ns)) = index.json::<Value>().map(|mut v| v["namespaces"].take())
-        else {
+        let Some(index) = index.json::<Value>().filter(|v| v["namespaces"].is_array()) else {
             return Ok(true);
         };
-        Ok(ns
-            .iter()
-            .any(|n| n == "wp-sites-hq/v1" || n == "classic-monks/v1"))
+        Ok(oauth::has_hq(&index) || oauth::has_namespace(&index, "classic-monks/v1"))
     }
 
     pub(crate) async fn rest_get(

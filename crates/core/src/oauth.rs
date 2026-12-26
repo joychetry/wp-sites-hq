@@ -132,11 +132,16 @@ pub(crate) fn switch_off(index: &Value) -> Option<&'static str> {
         None
     } else if has_namespace(index, "classic-monks/v1") {
         Some(CM_OFF)
-    } else if has_namespace(index, "wp-sites-hq/v1") {
+    } else if has_hq(index) {
         Some(HQ_OFF)
     } else {
         None
     }
+}
+
+/// The WP Sites HQ plugin is on the site. Up to 0.2.0 it still used its earlier name here.
+pub(crate) fn has_hq(index: &Value) -> bool {
+    has_namespace(index, "wp-sites-hq/v1") || has_namespace(index, "monks-central/v1")
 }
 
 pub(crate) fn has_namespace(index: &Value, name: &str) -> bool {

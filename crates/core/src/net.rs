@@ -30,6 +30,11 @@ const WRITE_WAIT: Duration = Duration::from_secs(300);
 /// `Authorization` on another host but not `X-CM-Authorization`, and a 307 replays a
 /// token request's body. Requests with no credentials use [`probe`].
 pub fn client() -> reqwest::Result<reqwest::Client> {
+    client_builder().build()
+}
+
+/// [`client`], for a caller that already looked the site's name up.
+pub(crate) fn client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .user_agent(concat!("WPSitesHQ/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
@@ -46,7 +51,6 @@ pub fn client() -> reqwest::Result<reqwest::Client> {
                 a.stop()
             }
         }))
-        .build()
 }
 
 /// For monitoring: a visitor's request, which also hands back the certificate.

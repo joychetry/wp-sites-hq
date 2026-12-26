@@ -2,7 +2,7 @@
 //! The connection check: each thing a connection needs, tried in order, in plain words.
 //! The window, onboarding and `wpshq doctor` show the same steps. Nothing on a site is changed.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -432,7 +432,7 @@ fn data_said(home: &Path, shown: &str) -> Said {
 
 fn database_said(version: Result<u32, String>) -> Said {
     match version {
-        Ok(v) => ok(format!("schema {v}")),
+        Ok(v) => ok(format!("It opens (version {v}).")),
         Err(e) => problem(
             format!("The database couldn't be read: {e}"),
             fix(
@@ -464,7 +464,7 @@ fn round_trip(conn: &Connection, vault: &Vault) -> Said {
         .put(conn, name, b"monks doctor")
         .and_then(|()| vault.delete(conn, name));
     match done {
-        Ok(_) => ok("master key read back; vault write, read back and delete ok"),
+        Ok(_) => ok("It keeps a secret and gives it back."),
         Err(e) => keychain_refused(&e.to_string()),
     }
 }
@@ -482,7 +482,7 @@ fn certificates_said() -> Said {
 
 fn certificates(set: &[&str]) -> Said {
     if set.is_empty() {
-        return ok("no TLS environment variables; using the OS trust store");
+        return ok("This computer's own list is used.");
     }
     note(
         format!(
@@ -541,7 +541,8 @@ fn keychain_alone(
         (Err(e), _) => keychain_refused(&e.to_string()),
         (Ok(_), None) => (
             Level::Note,
-            "master key read back; vault not checked (no database)".into(),
+            "It answers. Nothing was saved to test it, because the database couldn't be read."
+                .into(),
             None,
         ),
         (Ok(key), Some(store)) => round_trip(store.conn(), &Vault::new(&key)),
@@ -559,8 +560,8 @@ pub async fn site_alone(url: &str) -> Result<Check, String> {
         url: Some(url.into()),
         ..Ask::default()
     };
-    let with = With {
-        http: &http,
+    let mut with = With {
+        http,
         limits: Limits::once(net::Folders::default()),
         online: crate::security::Feeds::default().online,
         site: None,
@@ -574,7 +575,7 @@ pub async fn site_alone(url: &str) -> Result<Check, String> {
 
 /// What a check of a site works with.
 struct With<'a> {
-    http: &'a reqwest::Client,
+    http: reqwest::Client,
     /// Its own, so a folder password typed for the check is gone with it.
     limits: Limits,
     online: Vec<String>,
@@ -697,7 +698,7 @@ fn folder_fix(connected: bool) -> Fix {
     )
     .act(
         Do::Folder,
-        if connected { "Folder password" } else { "Enter the folder password" },
+        if connected { "Open this site in Sites" } else { "Enter the folder password" },
     )
 }
 
@@ -772,14 +773,14 @@ impl With<'_> {
     }
 
     /// Every step from Internet on. `Err`: the check stopped where it is.
-    async fn check(&self, run: &mut Run<'_>, ask: &Ask) -> Result<(), Halt> {
+    async fn check(&mut self, run: &mut Run<'_>, ask: &Ask) -> Result<(), Halt> {
         let typed = ask.url.as_deref().map(sites::normalize_url);
         let public = match &typed {
             Some(Ok(u)) => public_host(u.as_str()).is_some(),
             _ => true,
         };
         run.begin("internet");
-        let online = match run.wait(any_answers(self.http, &self.online)).await {
+        let online = match run.wait(any_answers(&self.http, &self.online)).await {
             Ok(online) => online,
             Err(Halt) if run.check.state == State::Stopped => return Err(Halt),
             // No answer in time is no internet either.
@@ -842,7 +843,7 @@ impl With<'_> {
 
     /// Name and secure connection, and the home page they were tried with. `None`: no further.
     async fn reach(
-        &self,
+        &mut self,
         run: &mut Run<'_>,
         url: &Url,
     ) -> Result<Option<Result<Reply, NetError>>, Halt> {
@@ -861,10 +862,16 @@ impl With<'_> {
                 .wait(async {
                     tokio::net::lookup_host((host, port))
                         .await
-                        .is_ok_and(|mut all| all.next().is_some())
+                        .map_or_else(|_| Vec::new(), Iterator::collect::<Vec<_>>)
                 })
                 .await?;
-            if found {
+            if !found.is_empty() {
+                // Looked up once. Some systems take 5 seconds for a `.local` name, and with
+                // that on every request a site that is fine would run out of time.
+                let to: Vec<_> = found.iter().map(|a| SocketAddr::new(a.ip(), 0)).collect();
+                if let Ok(http) = net::client_builder().resolve_to_addrs(host, &to).build() {
+                    self.http = http;
+                }
                 run.put(ok("The name leads to a server."));
             } else {
                 // Behind a proxy only the proxy may know names, so the request itself decides.
@@ -1196,7 +1203,7 @@ impl With<'_> {
         let mut v = None;
         if is_wp {
             v = version(
-                run.wait(crate::connect::feed_version(self.http, &self.limits, url))
+                run.wait(crate::connect::feed_version(&self.http, &self.limits, url))
                     .await?
                     .as_deref(),
             );
@@ -1262,7 +1269,7 @@ impl With<'_> {
             if try_plugin {
                 let got = run
                     .wait(oauth::discover_with(
-                        self.http,
+                        &self.http,
                         &self.limits,
                         url,
                         &mut said,
@@ -1309,7 +1316,7 @@ impl With<'_> {
             // Older plugins don't list the address, so ask it before saying it is off.
             let got = run
                 .wait(oauth::discover_with(
-                    self.http,
+                    &self.http,
                     &self.limits,
                     url,
                     &mut said,
@@ -1339,7 +1346,7 @@ impl With<'_> {
             Some(got) => got,
             None => {
                 run.wait(oauth::discover_with(
-                    self.http,
+                    &self.http,
                     &self.limits,
                     url,
                     &mut said,
@@ -1460,7 +1467,7 @@ impl With<'_> {
                 .as_ref()
                 .is_some_and(|i| oauth::has_namespace(i, n))
         };
-        found.plugin = if has("wp-sites-hq/v1") {
+        found.plugin = if index.value.as_ref().is_some_and(oauth::has_hq) {
             Some("WP Sites HQ plugin")
         } else if has("classic-monks/v1") {
             Some("Classic Monks")
@@ -1940,8 +1947,8 @@ impl Core {
                 .url
                 .as_deref()
                 .map(|u| sites::normalize_url(u).map_or_else(|_| "The site".into(), |u| bare(&u)));
-            let with = With {
-                http: &core.http,
+            let mut with = With {
+                http: core.http.clone(),
                 limits: Limits::once(folders),
                 online: core.feeds.online.clone(),
                 site: site.as_ref().map(|s| (&core, s)),
@@ -2804,6 +2811,7 @@ mod tests {
         for (ns, words) in [
             (vec!["classic-monks/v1"], "Classic Monks > AI > MCP Server"),
             (vec!["wp-sites-hq/v1"], "Settings > WP Sites HQ"),
+            (vec!["monks-central/v1"], "Settings > WP Sites HQ"),
         ] {
             site.state().namespaces = ns;
             let c = run(&core, at(&site.url)).await;
@@ -3106,8 +3114,8 @@ mod tests {
         let (_keep, stop) = watch::channel(false);
         let steps = steps_for(true, false, false);
         let mut run = Run::new(1, steps, &|_| {}, stop, (STEP, ALL));
-        let with = With {
-            http,
+        let mut with = With {
+            http: http.clone(),
             limits: Limits::once(net::Folders::default()),
             online: vec![online.into()],
             site: None,
