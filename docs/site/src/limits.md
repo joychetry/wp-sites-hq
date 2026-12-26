@@ -45,6 +45,15 @@ Honest limits of a desktop app, and of this first beta:
   a page is put back. WordPress itself isn't: its update can change the
   database. The app says what broke and stops the other WordPress updates in that
   job. Have a backup before you update WordPress.
+- **An update window needs this computer on,** awake and online, with WP Sites HQ running.
+  If it isn't, the updates wait for the next window and Alerts says so. Update windows
+  use this computer's time zone, not the site's.
+- **Update rules hold only what WP Sites HQ does.** WordPress can still update a plugin,
+  a theme or itself, and so can your host or anyone in wp-admin. Where a plugin
+  or theme you hold back has automatic updates on, the app says so. It can turn them off
+  for a plugin; for a theme, do it in wp-admin.
+- **What's new isn't there for everything.** It comes from WordPress.org. Themes have no
+  list of changes there, and paid plugins are not on it.
 - **Only the pages it loads are checked:** the home page, and up to five more you
   add for each site under Sites. They are loaded as a visitor who isn't signed
   in, so a broken form or a broken wp-admin can go unseen.
