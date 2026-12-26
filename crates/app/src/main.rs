@@ -21,7 +21,6 @@ use monks_core::media::{self, Details, Library, Media, MediaQuery, Moved};
 use monks_core::monitor::{Monitor, PageSpeed};
 use monks_core::packages::{Bundle, PluginZip, Staged};
 use monks_core::people::{Comments, NewUser, User, Users};
-use monks_core::report::{ReportAsk, Saved};
 use monks_core::safe_update::CheckPages;
 use monks_core::security::Report;
 use monks_core::seo::GscStatus;
@@ -35,6 +34,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
 
+mod reports;
 mod update;
 
 /// The in-process core, or why it couldn't start (shown in the window).
@@ -93,9 +93,11 @@ fn is_web(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 
-/// A report or export WP Sites HQ saved: right in the Downloads folder.
-fn saved_by_us(p: &std::path::Path) -> bool {
+/// A report or export WP Sites HQ saved: right in the Downloads folder, or in its list
+/// of past reports.
+fn saved_by_us(core: Option<&Core>, p: &std::path::Path) -> bool {
     paths::downloads().is_ok_and(|d| p.parent() == Some(d.as_path()))
+        || core.is_some_and(|c| c.report_files().contains(p))
 }
 
 /// Record a change the person made in the window (plan 5.8), and hand its result on.
@@ -1007,21 +1009,11 @@ fn sites_export(state: State<'_, AppCore>, csv: bool) -> Res<String> {
     save_download(&format!("wp-sites-hq-sites-{today}.{ext}"), text.as_bytes())
 }
 
-/// A monthly report as HTML and PDF, into Downloads.
 #[tauri::command]
-async fn report_make(state: State<'_, AppCore>, ask: ReportAsk) -> Res<Saved> {
-    let core = core(&state)?;
-    let dir = paths::downloads().map_err(|e| e.to_string())?;
-    core.client_report(&ask, &dir)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn file_open(path: String) -> Res<()> {
+fn file_open(state: State<'_, AppCore>, path: String) -> Res<()> {
     let p = std::path::Path::new(&path);
     // Only the reports and exports WP Sites HQ wrote.
-    let ours = saved_by_us(p);
+    let ours = saved_by_us(core(&state).ok().as_deref(), p);
     let kind = p.extension().and_then(|e| e.to_str());
     if !ours || !matches!(kind, Some("html" | "pdf")) {
         return Err("WP Sites HQ only opens the reports it saved.".into());
@@ -1067,9 +1059,9 @@ fn sites_import(state: State<'_, AppCore>, text: String) -> Res<Imported> {
 
 /// Show a saved file in the file manager.
 #[tauri::command]
-fn file_show(path: String) -> Res<()> {
+fn file_show(state: State<'_, AppCore>, path: String) -> Res<()> {
     let p = std::path::Path::new(&path);
-    if !saved_by_us(p) {
+    if !saved_by_us(core(&state).ok().as_deref(), p) {
         return Err("WP Sites HQ only shows the files it saved.".into());
     }
     let folder = p
@@ -1431,6 +1423,7 @@ fn main() {
         )
         .manage(AppCore(core))
         .manage(Sending::default())
+        .manage(reports::OpenReport::default())
         .manage(update::Updates::default())
         .on_window_event(|window, event| {
             // With a tray, closing the window keeps the sites watched.
@@ -1608,7 +1601,14 @@ fn main() {
             cm_undo,
             cm_approvals,
             cm_reports,
-            report_make,
+            reports::report_open,
+            reports::report_draw,
+            reports::report_page,
+            reports::report_save,
+            reports::reports_list,
+            reports::report_own_branding,
+            reports::report_logo,
+            reports::report_example,
             file_open,
             gsc_status,
             gsc_set_client,
@@ -1700,8 +1700,8 @@ mod tests {
         }
         assert!(is_web("https://mc-a.local/wp-admin/") && is_web("http://localhost:8881"));
         let d = paths::downloads().unwrap();
-        assert!(saved_by_us(&d.join("report.pdf")));
-        assert!(!saved_by_us(&d.join("sub").join("report.pdf")));
-        assert!(!saved_by_us(std::path::Path::new("/etc/passwd")));
+        assert!(saved_by_us(None, &d.join("report.pdf")));
+        assert!(!saved_by_us(None, &d.join("sub").join("report.pdf")));
+        assert!(!saved_by_us(None, std::path::Path::new("/etc/passwd")));
     }
 }

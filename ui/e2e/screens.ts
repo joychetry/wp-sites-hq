@@ -21,6 +21,14 @@ const nav = (name: string) => async (page: Page) => {
   await page.locator(".page-loading").waitFor({ state: "detached" });
 };
 
+/** Corner Bakery's report, open on one part of its panel. */
+const report = (part?: string) => async (page: Page) => {
+  await nav("Reports")(page);
+  await page.getByRole("button", { name: "Make the report: Corner Bakery" }).click();
+  await page.locator(".rp-paper").first().waitFor();
+  if (part) await page.getByRole("button", { name: part, exact: true }).click();
+};
+
 export const SCREENS: Screen[] = [
   { name: "overview" },
   { name: "overview-empty", fixture: "empty" },
@@ -117,12 +125,54 @@ export const SCREENS: Screen[] = [
   { name: "palette", open: (page) => page.keyboard.press("Control+k") },
   { name: "settings", open: nav("Settings") },
   { name: "reports", open: nav("Reports") },
+  { name: "reports-past", open: (page) => nav("Reports")(page).then(() => page.getByRole("tab", { name: "Past reports" }).click()) },
+  { name: "reports-past-empty", fixture: "nopast", open: (page) => nav("Reports")(page).then(() => page.getByRole("tab", { name: "Past reports" }).click()) },
+  { name: "reports-no-clients", fixture: "noclients", open: (page) => nav("Reports")(page).then(() => page.locator(".ex img").waitFor()) },
+  { name: "reports-no-sites", fixture: "empty", open: nav("Reports") },
   {
-    name: "reports-made",
+    name: "reports-pick",
     open: async (page) => {
       await nav("Reports")(page);
-      await page.getByRole("button", { name: "Make the report" }).click();
-      await page.getByRole("button", { name: "Open the PDF" }).waitFor();
+      await page.getByRole("button", { name: "Pick sites" }).click();
+      await page.getByRole("checkbox", { name: /^MC A/ }).click();
+    },
+  },
+  { name: "reports-month", open: (page) => nav("Reports")(page).then(() => page.getByRole("button", { name: /^Month: / }).click()) },
+  { name: "reports-reading", fixture: "reading", open: (page) => nav("Reports")(page).then(() => page.getByRole("button", { name: "Make the report: Corner Bakery" }).click()) },
+  { name: "reports-preview", open: report() },
+  {
+    name: "reports-letter",
+    open: async (page) => {
+      await report()(page);
+      await choose(page.getByRole("combobox", { name: "Paper" }), { name: "US Letter" });
+      await page.waitForTimeout(400);
+    },
+  },
+  { name: "reports-words", open: report("Words") },
+  { name: "reports-branding", open: report("Branding") },
+  {
+    name: "reports-branding-client",
+    open: async (page) => {
+      await report("Branding")(page);
+      await page.getByRole("button", { name: "This client" }).click();
+      await page.getByText("Only Corner Bakery gets this.").waitFor();
+      await page.getByRole("button", { name: "Remove the logo" }).click();
+      await page.getByRole("button", { name: "Choose a logo" }).waitFor();
+    },
+  },
+  { name: "reports-branding-pale", fixture: "pale", open: (page) => report("Branding")(page).then(() => page.getByText("This colour is too light").scrollIntoViewIfNeeded()) },
+  { name: "reports-partly", fixture: "partly", open: report() },
+  { name: "reports-differs", fixture: "differs", open: report() },
+  { name: "reports-no-font", fixture: "letters", open: report() },
+  { name: "reports-saved", open: (page) => report()(page).then(() => page.getByRole("button", { name: "Save as PDF" }).click()).then(() => page.getByRole("button", { name: "Open the PDF" }).waitFor()) },
+  { name: "reports-not-saved", fixture: "nosave", open: (page) => report()(page).then(() => page.getByRole("button", { name: "Save as PDF" }).click()).then(() => page.getByRole("button", { name: "Save in Documents" }).waitFor()) },
+  {
+    name: "reports-again",
+    open: async (page) => {
+      await nav("Reports")(page);
+      await page.getByRole("tab", { name: "Past reports" }).click();
+      await page.getByRole("button", { name: /^Make again: Corner Bakery/ }).first().click();
+      await page.locator(".rp-paper").first().waitFor();
     },
   },
   {

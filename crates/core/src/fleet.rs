@@ -862,7 +862,9 @@ fn get_job(conn: &Connection, id: i64) -> rusqlite::Result<Option<Job>> {
 
 fn set_item(conn: &Connection, id: i64, state: ItemState, message: &str) -> rusqlite::Result<()> {
     conn.execute(
-        "UPDATE job_items SET state = ?2, message = ?3 WHERE id = ?1",
+        "UPDATE job_items SET state = ?2, message = ?3,
+         done_at = iif(?2 IN ('done', 'failed', 'rolled_back'), coalesce(done_at, unixepoch()), NULL)
+         WHERE id = ?1",
         params![id, state.as_str(), message],
     )?;
     Ok(())
@@ -1360,7 +1362,8 @@ impl Core {
             // A site's task that panicked left its changes waiting or running.
             c.execute(
                 "UPDATE job_items SET state = iif(state = 'waiting', 'skipped', 'failed'),
-                 message = iif(state = 'waiting', ?3, ?2)
+                 message = iif(state = 'waiting', ?3, ?2),
+                 done_at = iif(state = 'waiting', NULL, unixepoch())
                  WHERE job_id = ?1 AND state IN ('waiting', 'running')",
                 params![job, STOPPED, STOPPED_EARLIER],
             )?;

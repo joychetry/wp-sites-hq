@@ -22,7 +22,7 @@ use crate::{Changed, Core};
 /// How often each home page is loaded.
 pub const UPTIME_EVERY: Duration = Duration::from_secs(5 * 60);
 const DOMAIN_EVERY: i64 = 24 * 3600;
-/// Uptime rows older than this are dropped: two months, so last month's report has all of it.
+/// Uptime rows older than this are dropped. `history` keeps their days in short.
 const KEEP: i64 = 62 * 24 * 3600;
 const LOCAL: &str = "A local address: there's no domain to renew and PageSpeed can't reach it.";
 
@@ -520,6 +520,9 @@ impl Core {
     /// Save a settled check, and the site's health with it, so every screen agrees.
     fn record_home(&self, site: &Site, load: &Load, failed_at: Option<i64>) {
         let health = self.db(|c| {
+            // Before the oldest checks go: their days are kept in short.
+            crate::history::close_days(c, site.id)?;
+            crate::history::checked(c, site.id, now(), load.up, &load.said, failed_at)?;
             c.execute(
                 "INSERT INTO uptime (site_id, up, status, ms, error, failed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![site.id, load.up, load.status, load.ms, load.said, failed_at],

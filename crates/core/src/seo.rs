@@ -28,6 +28,9 @@ pub const GSC_OFF: &str = "Search Console is off. Turn it on in Settings.";
 pub const GSC_NO_CLIENT: &str = "Add your Google OAuth client ID and secret in Settings first.";
 pub const GSC_NOT_CONNECTED: &str = "Connect your Google account in Settings first.";
 
+/// How it says a site isn't in the person's Search Console at all.
+pub(crate) const NO_PROPERTY: &str = "Search Console has no property for";
+
 #[derive(Serialize, Deserialize)]
 struct GoogleClient {
     id: String,
@@ -351,7 +354,7 @@ impl Core {
                 "Your Google account can't read {} in Search Console.",
                 site.url
             ),
-            _ => format!("Search Console has no property for {}.", site.url),
+            _ => format!("{NO_PROPERTY} {}.", site.url),
         }))
     }
 

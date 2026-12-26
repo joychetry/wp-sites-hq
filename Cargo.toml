@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/cli", "crates/app"]
+exclude = ["vendor"]
+members = ["crates/core", "crates/cli", "crates/app", "crates/report"]
 
 [workspace.package]
 version = "0.7.0"
@@ -10,9 +11,72 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/joychetry/wp-sites-hq"
 publish = false
 
+# See vendor/citationberg/Cargo.toml for why.
+[patch.crates-io]
+citationberg = { path = "vendor/citationberg" }
+
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
 dbg_macro = "deny"
 todo = "deny"
+
+# The PDF engine is too slow to test with unoptimized.
+[profile.dev.package]
+typst-eval = { opt-level = 2 }
+typst-layout = { opt-level = 2 }
+typst-library = { opt-level = 2 }
+typst-realize = { opt-level = 2 }
+typst-syntax = { opt-level = 2 }
+typst-pdf = { opt-level = 2 }
+typst-svg = { opt-level = 2 }
+typst-utils = { opt-level = 2 }
+comemo = { opt-level = 2 }
+fontdb = { opt-level = 2 }
+krilla = { opt-level = 2 }
+rustybuzz = { opt-level = 2 }
+ttf-parser = { opt-level = 2 }
+usvg = { opt-level = 2 }
+
+# The PDF engine added 50 MB to the app; without symbol names and built small it adds 23.
+[profile.release]
+strip = "symbols"
+
+[profile.release.package]
+typst-eval = { opt-level = "s" }
+typst-html = { opt-level = "s" }
+typst-layout = { opt-level = "s" }
+typst-library = { opt-level = "s" }
+typst-pdf = { opt-level = "s" }
+typst-realize = { opt-level = "s" }
+typst-svg = { opt-level = "s" }
+typst-syntax = { opt-level = "s" }
+typst-utils = { opt-level = "s" }
+biblatex = { opt-level = "s" }
+ciborium = { opt-level = "s" }
+citationberg = { opt-level = "s" }
+fontdb = { opt-level = "s" }
+hayagriva = { opt-level = "s" }
+hayro = { opt-level = "s" }
+hayro-font = { opt-level = "s" }
+hayro-interpret = { opt-level = "s" }
+hayro-svg = { opt-level = "s" }
+hayro-syntax = { opt-level = "s" }
+hayro-write = { opt-level = "s" }
+image = { opt-level = "s" }
+krilla = { opt-level = "s" }
+krilla-svg = { opt-level = "s" }
+"moxcms@0.7.11" = { opt-level = "s" }
+"moxcms@0.8.2" = { opt-level = "s" }
+"pxfm@0.1.30" = { opt-level = "s" }
+"pxfm@0.2.4" = { opt-level = "s" }
+resvg = { opt-level = "s" }
+rustybuzz = { opt-level = "s" }
+serde_yaml = { opt-level = "s" }
+subsetter = { opt-level = "s" }
+syntect = { opt-level = "s" }
+usvg = { opt-level = "s" }
+wasmi = { opt-level = "s" }
+wasmparser = { opt-level = "s" }
+write-fonts = { opt-level = "s" }

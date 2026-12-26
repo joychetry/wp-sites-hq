@@ -11,8 +11,6 @@ for (const s of SCREENS) {
       test(`axe: ${s.name}, ${theme}, ${density}`, async ({ page }) => {
         await show(page, s, theme, density);
         const { violations } = await new AxeBuilder({ page })
-          // The report preview runs no scripts, so axe can't go inside it.
-          .exclude("iframe.preview")
           .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
           .analyze();
         const bad = violations
@@ -350,15 +348,39 @@ test("a product's stock is changed from the keyboard, ending at its result", asy
   await expect(page.getByText("Product changed.").first()).toBeVisible();
 });
 
-test("a monthly report is made and opened from the keyboard", async ({ page }) => {
+test("a client report is made, changed and saved from the keyboard, and the pages stay where they are", async ({ page }) => {
   await show(page, SCREENS.find((s) => s.name === "reports")!, "light");
-  await page.getByRole("button", { name: "Make the report" }).focus();
+  await page.getByRole("button", { name: "Make the report: Corner Bakery" }).focus();
   await page.keyboard.press("Enter");
-  const pdf = page.getByRole("button", { name: "Open the PDF" });
-  await expect(pdf).toBeVisible();
-  await pdf.focus();
+  const pages = page.getByRole("region", { name: "The report, as it will be saved" });
+  await expect(pages.locator("img")).toHaveCount(6);
+  await expect(page.getByRole("heading", { level: 1, name: "Corner Bakery" })).toBeFocused();
+  // Read on to page 3, then change the paper's parts and words: the pages under the eye stay put.
+  await page.getByRole("button", { name: "Next page" }).focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByTitle("Report preview")).toBeVisible();
+  await expect(page.getByText("Page 2 of 6")).toBeVisible();
+  await page.waitForTimeout(400);
+  const top = await pages.evaluate((e) => e.scrollTop);
+  expect(top).toBeGreaterThan(100);
+  const first = pages.locator("img").first();
+  const was = await first.getAttribute("src");
+  await page.getByRole("button", { name: "Words", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("textbox", { name: "Your note" }).focus();
+  await page.keyboard.type("Hello. ");
+  await expect(first).not.toHaveAttribute("src", was!);
+  expect(await pages.evaluate((e) => e.scrollTop)).toBe(top);
+  // Moving a part keeps the focus on it, all the way up.
+  await page.getByRole("button", { name: "Contents", exact: true }).click();
+  await page.getByRole("button", { name: "Move Speed up" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Move Speed down" })).toBeFocused();
+  await page.getByRole("button", { name: "Save as PDF" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Open the PDF" })).toBeVisible();
+  await page.getByRole("button", { name: "Back to all reports" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Make again: Corner Bakery" })).toBeFocused();
 });
 
 test("AI agent access is turned on from the keyboard", async ({ page }) => {
@@ -404,7 +426,7 @@ test("Tab stays inside the Add a user sheet, and Esc gives focus back", async ({
 
 test.describe("200% zoom", () => {
   test.use({ viewport: { width: 720, height: 450 }, deviceScaleFactor: 2 });
-  for (const name of ["overview", "sites", "settings", "add-site", "updates", "plugins", "updates-plan", "install", "content", "content-editor", "content-classic", "content-acf", "media", "users", "users-add", "comments", "classic-monks", "classic-monks-settings", "classic-monks-search", "classic-monks-activity", "classic-monks-approvals", "ai", "ai-access", "ai-activity", "ai-connect", "security", "updates-progress", "monitoring", "content-history", "content-bulk", "publish-many", "clients", "client-edit", "cost-add", "settings-exported", "install-zip", "install-bundle-edit", "palette-search", "store", "store-change", "classic-monks-reports", "reports", "reports-made", "settings-search-console"]) {
+  for (const name of ["overview", "sites", "settings", "add-site", "updates", "plugins", "updates-plan", "install", "content", "content-editor", "content-classic", "content-acf", "media", "users", "users-add", "comments", "classic-monks", "classic-monks-settings", "classic-monks-search", "classic-monks-activity", "classic-monks-approvals", "ai", "ai-access", "ai-activity", "ai-connect", "security", "updates-progress", "monitoring", "content-history", "content-bulk", "publish-many", "clients", "client-edit", "cost-add", "settings-exported", "install-zip", "install-bundle-edit", "palette-search", "store", "store-change", "classic-monks-reports", "reports", "reports-past", "reports-no-clients", "reports-preview", "reports-words", "reports-branding", "reports-partly", "settings-search-console"]) {
     test(`${name} loses nothing sideways`, async ({ page }) => {
       await show(page, SCREENS.find((s) => s.name === name)!, "light");
       const wide = await page.evaluate(() => document.documentElement.scrollWidth);

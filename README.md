@@ -133,8 +133,10 @@ Linux notes: `docs/dev-linux.md`.
 - **Store.** A WooCommerce site's revenue, orders and low stock, and its products'
   prices and stock, changed as a job (Classic Monks Pro).
 - **Reports.** Classic Monks' own reports per site (pages not found, searches,
-  unused media, logins, two-factor), and a monthly report per client as HTML and
-  PDF in Downloads, with your name, footer and colour, and white label.
+  unused media, logins, two-factor), and a monthly report per client: a PDF and
+  a web page with uptime, speed, updates, security, posts, shop sales and searches,
+  in plain sentences. See the pages before you save, choose what is in them, add
+  your own words, and use your logo, name and colour (or a client's own).
 - **Search numbers, off by default.** Google Search Console through your own Google
   OAuth client (read-only, kept in the keychain), and AgentedSEO on sites that have
   it. Turn either on in Settings.

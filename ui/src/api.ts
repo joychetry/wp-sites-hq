@@ -138,8 +138,36 @@ export type CmReports = {
   two_factor: { stats: { total_users: number; users_with_2fa: number }; enforcement: { enabled: boolean; roles: string[] }; roles: { role: string; users: number; with_2fa: number; enforced: boolean }[] } | null;
   failed: [string, string][];
 };
-export type ReportAsk = { client_id: number | null; site_ids: number[]; month: string };
-export type SavedReport = { html: string; pdf: string; preview: string; sites: number; notes: string[] };
+/** A client's sites, unless `site_ids` names some. `zone` is this computer's time zone by name. */
+export type ReportAsk = { client_id: number | null; site_ids: number[]; month: string; zone: string };
+/** The parts of a site in a report, in their usual order. */
+export type ReportPart = "uptime" | "speed" | "updates" | "security" | "published" | "store" | "search";
+/** What a person put in a report. `off` can also hold "figures", "note" and "next". */
+export type ReportChoices = { off: string[]; order: string[]; note: string; next: { title: string; why: string }[]; letter: boolean };
+/** `logo.data` is the cleaned file as base64. */
+export type ReportLogo = { ext: "svg" | "png" | "jpg"; data: string };
+export type ReportBranding = { name: string; contact: string; accent: string; white_label: boolean; logo: ReportLogo | null };
+/** A report whose sites were read. `changed`: what the last report of this month said differently. */
+export type OpenReport = {
+  id: number;
+  ask: ReportAsk;
+  client: string | null;
+  sites: string[];
+  parts: { part: ReportPart; live: boolean; why: string }[];
+  misses: { site: string; what: string; why: string }[];
+  changed: [string, string, string][];
+  /** [site, what]: files that differ from WordPress.org's copies. For the agency, not in the report. */
+  differs: [string, string][];
+  choices: ReportChoices;
+  branding: ReportBranding;
+  own: boolean;
+};
+/** Its pages by name: a page that didn't change keeps its name. `darker`: the accent as words use it. */
+export type DrawnReport = { pages: string[]; missing: string; darker: string | null; summary: string[] };
+export type ReportEdits = { choices: ReportChoices; branding: ReportBranding };
+export type SavedReport = { id: number; pdf: string; html: string };
+/** `here`: the PDF is still where it was saved. */
+export type PastReport = { id: number; client_id: number | null; client: string; month: string; sites: number; made_at: number; pdf: string; html: string; here: boolean };
 export type GscStatus = { on: boolean; client: boolean; connected: boolean };
 export type Imported = { sites: number; clients: number; costs: number; not_connected: string[] };
 
@@ -604,7 +632,17 @@ export const api = {
   products: (id: number, query: ProductQuery) => invoke<Products>("store_products", { id, query }),
   storeOverview: (id: number, days: number) => invoke<StoreOverview>("store_overview", { id, days }),
   cmReports: (id: number, days: number) => invoke<CmReports>("cm_reports", { id, days }),
-  makeReport: (ask: ReportAsk) => invoke<SavedReport>("report_make", { ask }),
+  /** Reads the sites. `again`: the past report to make once more. "report-reading" says how far it is. */
+  openReport: (ask: ReportAsk, again: number | null) => invoke<OpenReport>("report_open", { ask, again }),
+  /** Lays it out with these edits; `keep` keeps them for the client's next report. */
+  drawReport: (id: number, edits: ReportEdits, keep: boolean) => invoke<DrawnReport>("report_draw", { id, edits, keep }),
+  /** One page as SVG. */
+  reportPage: (id: number, page: string) => invoke<string>("report_page", { id, page }),
+  saveReport: (id: number, edits: ReportEdits, documents: boolean) => invoke<SavedReport>("report_save", { id, edits, documents }),
+  pastReports: () => invoke<PastReport[]>("reports_list"),
+  setReportBranding: (client: number, own: boolean) => invoke<ReportBranding>("report_own_branding", { client, own }),
+  setReportLogo: (client: number | null, data: string | null) => invoke<ReportLogo | null>("report_logo", { client, data }),
+  reportExample: () => invoke<string>("report_example"),
   openFile: (path: string) => invoke<void>("file_open", { path }),
   gscStatus: () => read<GscStatus>("gsc_status"),
   gscSetClient: (id: string, secret: string) => invoke<GscStatus>("gsc_set_client", { id, secret }),

@@ -1,25 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Monthly client reports: what was done on each site, uptime, speed,
-//! security, what was published, the store, and search numbers when they're on.
-//! One document model, written out as HTML and as a PDF (a small writer of our
-//! own: Helvetica, WinAnsi text, A4 pages).
+//! Client reports: reads what is known about a client's sites for one month, keeps
+//! what was chosen for them and every report made. The words and the pages are
+//! `monks_report`'s.
 
-use std::fmt::Write as _;
-use std::path::Path;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rusqlite::params;
+use monks_report::facts::{
+    Branding, Checked, Choices, Facts, Fate, Kind, Month, Outage, Post, Posts, Problem, Query,
+    Read, Sales, Search, Security, Stamp, Store, Update,
+};
+use monks_report::{doc::Logo, words};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::Core;
-use crate::business::AppSettings;
+use crate::business::{AppSettings, Client};
 use crate::connect::{SiteError, plain};
-use crate::content::Query;
-use crate::fleet::has_tool;
+use crate::content;
+use crate::fleet::{Action, Inventory, has_tool};
+use crate::history;
+use crate::monitor::UPTIME_EVERY;
 use crate::paths;
 use crate::sites::{Mode, Site};
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReportAsk {
     /// The client's sites, unless `site_ids` names some.
@@ -27,1083 +33,907 @@ pub struct ReportAsk {
     pub site_ids: Vec<i64>,
     /// "2026-10".
     pub month: String,
+    /// The computer's time zone as the window knows it ("Europe/London").
+    pub zone: String,
+}
+
+/// A report being made: everything read once, and what was chosen the last time.
+#[derive(Debug, Clone)]
+pub struct Opened {
+    pub ask: ReportAsk,
+    pub client: Option<Client>,
+    pub facts: Facts,
+    pub choices: Choices,
+    pub branding: Branding,
+    /// The branding is this client's own.
+    pub own: bool,
+    /// What the last report of the same month says differently: (figure, then, now).
+    pub changed: Vec<(String, String, String)>,
+}
+
+/// A report made before.
+#[derive(Debug, Clone, Serialize)]
+pub struct Past {
+    pub id: i64,
+    pub client_id: Option<i64>,
+    pub client: String,
+    pub month: String,
+    pub sites: usize,
+    pub made_at: i64,
+    pub pdf: String,
+    pub html: String,
+    /// The PDF is still where it was saved.
+    pub here: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Saved {
-    pub html: String,
+    pub id: i64,
     pub pdf: String,
-    /// The report itself, for the window to show.
-    pub preview: String,
-    pub sites: usize,
-    /// What couldn't be read, by site.
-    pub notes: Vec<String>,
+    pub html: String,
 }
 
-/// The parts of a report, written out the same way as HTML and PDF.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Block {
-    Title(String),
-    Sub(String),
-    Site(String, String),
-    Heading(String),
-    Facts(Vec<(String, String)>),
-    Item(String),
-    /// A list item naming a plugin or theme, with its WordPress.org picture (a
-    /// `data:` URL). The PDF shows the words only.
-    Pictured(String, String),
-    Para(String),
+/// What is kept for a client's next report (`clients.report`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Kept {
+    /// The note of each month ("2026-10"): another month starts without one.
+    notes: BTreeMap<String, String>,
+    choices: Choices,
+    /// Their own branding, where it differs from everyone's.
+    own: Option<Branding>,
 }
 
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
+/// The settings key of everyone's logo.
+const LOGO: &str = "report_logo";
+/// The most a note, or the reason for a suggestion, can hold.
+const LONGEST: usize = 5000;
 
-/// Days since 1970-01-01 (Howard Hinnant's days_from_civil).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+fn stamp(c: &Connection, at: i64) -> rusqlite::Result<Stamp> {
+    c.prepare_cached(
+        "WITH t AS (SELECT datetime(?1, 'unixepoch', 'localtime') AS t)
+         SELECT CAST(substr(t, 1, 4) AS INTEGER), CAST(substr(t, 6, 2) AS INTEGER), CAST(substr(t, 9, 2) AS INTEGER),
+                CAST(substr(t, 12, 2) AS INTEGER), CAST(substr(t, 15, 2) AS INTEGER) FROM t",
+    )?
+    .query_row([at], |r| {
+        Ok(Stamp {
+            y: r.get(0)?,
+            m: r.get(1)?,
+            d: r.get(2)?,
+            h: r.get(3)?,
+            min: r.get(4)?,
+            at,
+        })
+    })
 }
 
-/// "2026-10" as its first and last day, and the unix seconds it spans (UTC).
-pub fn month_range(month: &str) -> Option<(String, String, i64, i64, String)> {
-    let (y, m) = month.split_once('-')?;
-    let (y, m): (i64, i64) = (y.parse().ok()?, m.parse().ok()?);
-    if !(2000..=2100).contains(&y) || !(1..=12).contains(&m) || month.len() != 7 {
-        return None;
+/// What this computer calls its time zone ("Europe/London"), where the clock SQLite
+/// cuts days by comes from: TZ, or else the system's own setting.
+// shortcut: none on Windows, which has names of its own; the window gives the zone there.
+pub fn system_zone() -> Option<String> {
+    if let Some(tz) = std::env::var_os("TZ") {
+        return zone_in(tz.to_str()?);
     }
-    let start = days_from_civil(y, m, 1) * 86_400;
-    let end = if m == 12 {
-        days_from_civil(y + 1, 1, 1)
-    } else {
-        days_from_civil(y, m + 1, 1)
-    } * 86_400;
-    let name = format!("{} {y}", MONTHS[(m - 1) as usize]);
-    Some((paths::day(start), paths::day(end - 1), start, end, name))
+    let link = std::fs::read_link("/etc/localtime").ok();
+    link.and_then(|l| zone_in(l.to_str()?)).or_else(|| {
+        // Where /etc/localtime is a copy of the zone's file.
+        zone_in(std::fs::read_to_string("/etc/timezone").ok()?.trim())
+    })
 }
 
-fn n(v: f64) -> String {
-    let s = format!("{v:.0}");
-    let (neg, digits) = s
-        .strip_prefix('-')
-        .map_or((false, s.as_str()), |d| (true, d));
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
+/// "Asia/Kolkata" from that, ":Asia/Kolkata" or "../usr/share/zoneinfo/Asia/Kolkata".
+/// "IST-5:30" and "Etc/GMT-5" name no place, and the last one means UTC+5.
+fn zone_in(s: &str) -> Option<String> {
+    let s = s.strip_prefix(':').unwrap_or(s);
+    let s = s.rsplit_once("zoneinfo/").map_or(s, |x| x.1);
+    let fits = |c: char| c.is_ascii_alphanumeric() || "/_+-".contains(c);
+    let ok = s.contains('/') && !s.starts_with(['/', '.']) && !s.starts_with("Etc/");
+    (ok && s.chars().all(fits)).then(|| s.into())
+}
+
+/// "UTC+5:30", when nothing names the zone.
+fn offset(c: &Connection, at: i64) -> rusqlite::Result<String> {
+    let secs: i64 = c.query_row(
+        "SELECT unixepoch(datetime(?1, 'unixepoch', 'localtime')) - ?1",
+        [at],
+        |r| r.get(0),
+    )?;
+    let (h, m) = (secs.abs() / 3600, secs.abs() % 3600 / 60);
+    let sign = if secs < 0 { '-' } else { '+' };
+    Ok(match (h, m) {
+        (0, 0) => "UTC".into(),
+        (h, 0) => format!("UTC{sign}{h}"),
+        (h, m) => format!("UTC{sign}{h}:{m:02}"),
+    })
+}
+
+fn days(c: &Connection, site: i64, month: Month) -> rusqlite::Result<Vec<Checked>> {
+    Ok(history::days(c, site, &month.to_string())?
+        .iter()
+        .map(|d| Checked {
+            day: d.day[8..].parse().unwrap_or(1),
+            checks: d.checks,
+            up: d.up,
+            ms: d.ms,
+        })
+        .collect())
+}
+
+fn outages(
+    c: &Connection,
+    site: i64,
+    (start, end): (i64, i64),
+    now: i64,
+) -> rusqlite::Result<Vec<Outage>> {
+    history::downs(c, site, start, end)?
+        .into_iter()
+        .map(|d| {
+            // Nobody has looked for a while: it isn't known to be down now.
+            let lost = d.ended.is_none() && now - d.last_down > history::GAP;
+            let to = if lost { Some(d.last_down) } else { d.ended };
+            Ok(Outage {
+                from: stamp(c, d.started)?,
+                to: to.map(|t| stamp(c, t)).transpose()?,
+                cut: d.cut || lost,
+                why: d.reason,
+            })
+        })
+        .collect()
+}
+
+/// The updates and roll backs of a site between two moments, as the app recorded them.
+fn updates(
+    c: &Connection,
+    site: i64,
+    (start, end): (i64, i64),
+    inv: &Inventory,
+) -> rusqlite::Result<Vec<Update>> {
+    type Row = (
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+        i64,
+        bool,
+    );
+    let rows: Vec<Row> = c
+        .prepare_cached(
+            "SELECT i.action, i.label, i.from_version, i.to_version, i.state, i.done_at, j.proposed_by = 'agent'
+             FROM job_items i JOIN jobs j ON j.id = i.job_id
+             WHERE i.site_id = ?1 AND i.done_at >= ?2 AND i.done_at < ?3
+               AND i.state IN ('done', 'failed', 'rolled_back') ORDER BY i.done_at, i.id",
+        )?
+        .query_map(params![site, start, end], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut out = vec![];
+    for (action, label, from, to, state, at, by_ai) in rows {
+        // An action of another version of the app isn't an update this one knows.
+        let Ok(action) = serde_json::from_str::<Action>(&action) else {
+            continue;
+        };
+        let (kind, id, back, all) = match &action {
+            Action::UpdateCore => (Kind::WordPress, "", false, &[][..]),
+            Action::UpdatePlugin { plugin } => (Kind::Plugin, &**plugin, false, &inv.plugins[..]),
+            Action::RollbackPlugin { plugin, .. } => {
+                (Kind::Plugin, &**plugin, true, &inv.plugins[..])
+            }
+            Action::UpdateTheme { theme } => (Kind::Theme, &**theme, false, &inv.themes[..]),
+            Action::RollbackTheme { theme, .. } => (Kind::Theme, &**theme, true, &inv.themes[..]),
+            _ => continue,
+        };
+        let has = all.iter().find(|i| i.id == id);
+        let name = match (kind, has) {
+            (Kind::WordPress, _) => "WordPress".to_string(),
+            (_, Some(i)) => i.name.clone(),
+            // Removed since: the label still has its name.
+            (Kind::Theme, _) => label
+                .trim_start_matches("Update the ")
+                .trim_start_matches("Roll back the ")
+                .trim_end_matches(" theme")
+                .into(),
+            _ => label
+                .trim_start_matches("Update ")
+                .trim_start_matches("Roll back ")
+                .into(),
+        };
+        let runs = match kind {
+            Kind::WordPress => inv.wordpress.as_deref(),
+            _ => has.map(|i| i.version.as_str()),
+        };
+        let landed = runs.zip(to.as_deref()).is_some_and(|(has, to)| {
+            crate::security::version_cmp(has, to) != std::cmp::Ordering::Less
+        });
+        let fate = match state.as_str() {
+            "done" if back => Fate::Restored,
+            "done" if from.is_some() && from == to => continue, // It changed nothing.
+            "done" => Fate::Done,
+            _ if back => continue, // A roll back that failed changed nothing either.
+            "rolled_back" => Fate::PutBack,
+            _ if landed => Fate::Unsure,
+            _ => Fate::Failed,
+        };
+        out.push(Update {
+            kind,
+            id: id.into(),
+            name,
+            from,
+            to,
+            on: stamp(c, at)?,
+            fate,
+            by_ai,
+        });
     }
-    if neg { format!("-{out}") } else { out }
+    Ok(out)
+}
+
+fn security(c: &Connection, site: i64, (start, end): (i64, i64)) -> rusqlite::Result<Security> {
+    let s = history::scans(c, site, start, end)?;
+    let at = |t: Option<i64>| t.map(|t| stamp(c, t)).transpose();
+    Ok(Security {
+        scans: s.count,
+        first: at(s.first_at)?,
+        last: at(s.last_at)?,
+        partial: s.partial,
+        changed: s.changed.unwrap_or_default(),
+        problems: history::found(c, site, start, end)?
+            .into_iter()
+            .map(|f| {
+                Ok(Problem {
+                    item: f.item,
+                    name: f.name,
+                    title: f.title,
+                    severity: f.severity,
+                    installed: f.installed,
+                    fixed_in: f.fixed_in,
+                    found: stamp(c, f.found_at)?,
+                    is_new: f.is_new,
+                    gone: at(f.gone_at)?,
+                    gone_to: f.gone_to,
+                })
+            })
+            .collect::<rusqlite::Result<_>>()?,
+    })
+}
+
+fn logo(c: &Connection, sql: &str, id: i64) -> rusqlite::Result<Option<String>> {
+    Ok(c.query_row(sql, [id], |r| r.get(0)).optional()?.flatten())
 }
 
 impl Core {
-    /// Write the report as HTML and PDF into `dir`.
-    pub async fn client_report(
+    fn report_client(&self, id: i64) -> Result<Client, SiteError> {
+        self.clients()?
+            .into_iter()
+            .find(|c| c.id == id)
+            .ok_or_else(|| plain("That client is gone."))
+    }
+
+    fn kept(&self, client: i64) -> Result<Kept, SiteError> {
+        let json: Option<String> = self.db(|c| {
+            c.query_row("SELECT report FROM clients WHERE id = ?1", [client], |r| {
+                r.get(0)
+            })
+            .optional()
+        })?;
+        Ok(json
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default())
+    }
+
+    fn keep(&self, client: i64, k: &Kept) -> Result<(), SiteError> {
+        let json = serde_json::to_string(k).expect("plain struct");
+        self.db(|c| {
+            c.execute(
+                "UPDATE clients SET report = ?2 WHERE id = ?1",
+                params![client, json],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// The branding a client's report gets, and whether it is their own.
+    pub fn report_branding(&self, client: Option<i64>) -> Result<(Branding, bool), SiteError> {
+        let own = client
+            .map(|c| self.kept(c))
+            .transpose()?
+            .and_then(|k| k.own);
+        let is_own = own.is_some();
+        let mut b = match own {
+            Some(b) => b,
+            None => {
+                let s = self.app_settings()?;
+                Branding {
+                    name: s.report_name,
+                    contact: s.report_footer,
+                    accent: s.report_accent,
+                    white_label: s.white_label,
+                    logo: None,
+                }
+            }
+        };
+        let json = self.db(|c| match client.filter(|_| is_own) {
+            Some(id) => logo(c, "SELECT report_logo FROM clients WHERE id = ?1", id),
+            None => c
+                .query_row("SELECT value FROM settings WHERE key = ?1", [LOGO], |r| {
+                    r.get(0)
+                })
+                .optional(),
+        })?;
+        b.logo = json.and_then(|j| serde_json::from_str::<Logo>(&j).ok());
+        Ok((b, is_own))
+    }
+
+    /// Give a client their own branding, starting from everyone's, or take it away.
+    pub fn report_own_branding(&self, client: i64, own: bool) -> Result<Branding, SiteError> {
+        self.report_client(client)?;
+        let mut k = self.kept(client)?;
+        if own != k.own.is_some() {
+            let (mut b, _) = self.report_branding(None)?;
+            let logo = b.logo.take().filter(|_| own);
+            k.own = own.then_some(b);
+            self.keep(client, &k)?;
+            self.set_logo(Some(client), logo.as_ref())?;
+        }
+        Ok(self.report_branding(Some(client))?.0)
+    }
+
+    fn set_logo(&self, client: Option<i64>, logo: Option<&Logo>) -> Result<(), SiteError> {
+        let json = logo.map(|l| serde_json::to_string(l).expect("plain struct"));
+        self.db(|c| match (client, json) {
+            (Some(id), j) => c.execute(
+                "UPDATE clients SET report_logo = ?2 WHERE id = ?1",
+                params![id, j],
+            ),
+            (None, Some(j)) => c.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                [LOGO, &j],
+            ),
+            (None, None) => c.execute("DELETE FROM settings WHERE key = ?1", [LOGO]),
+        })?;
+        Ok(())
+    }
+
+    /// Check, clean and keep a logo, or forget the one there is. It goes with whichever
+    /// branding the client's report uses.
+    pub fn report_logo(
+        &self,
+        client: Option<i64>,
+        file: Option<&[u8]>,
+    ) -> Result<Option<Logo>, SiteError> {
+        let new = file
+            .map(monks_report::logo::clean)
+            .transpose()
+            .map_err(plain)?;
+        let own = client.filter(|_| self.report_branding(client).is_ok_and(|b| b.1));
+        self.set_logo(own, new.as_ref())?;
+        Ok(new)
+    }
+
+    /// Keep what was chosen, for this client's next report, and the branding for whoever
+    /// uses it. The logo is kept by `report_logo`.
+    pub fn report_keep(
+        &self,
+        ask: &ReportAsk,
+        choices: &Choices,
+        branding: &Branding,
+    ) -> Result<(), SiteError> {
+        let short = |s: &str, n: usize| s.trim().chars().take(n).collect::<String>();
+        let mut kept = ask.client_id.map(|c| self.kept(c)).transpose()?;
+        let is_own = kept.as_ref().is_some_and(|k| k.own.is_some());
+        // Checks the colour and cuts what is too long, for both kinds of branding.
+        let s = self.app_settings()?;
+        let b = AppSettings {
+            report_name: branding.name.clone(),
+            report_footer: branding.contact.clone(),
+            report_accent: branding.accent.clone(),
+            white_label: branding.white_label,
+            ..s.clone()
+        };
+        let b = if is_own {
+            b.checked()?
+        } else if b != s {
+            self.save_app_settings(&b)?
+        } else {
+            b
+        };
+        if let (Some(id), Some(k)) = (ask.client_id, &mut kept) {
+            let mut c = choices.clone();
+            let note: String = std::mem::take(&mut c.note).chars().take(LONGEST).collect();
+            k.notes.remove(&ask.month);
+            if !note.trim().is_empty() {
+                k.notes.insert(ask.month.clone(), note);
+            }
+            // As long as the figures it is about.
+            while k.notes.len() > 25 {
+                k.notes.pop_first();
+            }
+            c.next.truncate(5);
+            for n in &mut c.next {
+                n.title = short(&n.title, 300);
+                n.why = short(&n.why, LONGEST);
+            }
+            k.choices = c;
+            if is_own {
+                k.own = Some(Branding {
+                    name: b.report_name,
+                    contact: b.report_footer,
+                    accent: b.report_accent,
+                    white_label: b.white_label,
+                    logo: None,
+                });
+            }
+            self.keep(id, k)?;
+        }
+        Ok(())
+    }
+
+    /// Read everything a report needs. `tell` hears which site is being asked for what;
+    /// an empty word: that site is read.
+    /// `again` is a past report to make once more, with the words it had.
+    pub async fn report_open(
         self: &Arc<Self>,
         ask: &ReportAsk,
-        dir: &Path,
-    ) -> Result<Saved, SiteError> {
-        let (from, to, start, end, month_name) =
-            month_range(&ask.month).ok_or_else(|| plain("Pick a month."))?;
+        again: Option<i64>,
+        tell: impl Fn(i64, &'static str) + Send + Sync + 'static,
+    ) -> Result<Opened, SiteError> {
+        let (mut ask, mut old) = (ask.clone(), None);
+        if let Some(id) = again {
+            let (json, choices): (String, String) = self
+                .db(|c| {
+                    c.query_row(
+                        "SELECT ask ->> 'ask', ask ->> 'choices' FROM reports WHERE id = ?1",
+                        [id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()
+                })?
+                .ok_or_else(|| plain("That report isn't in the list any more."))?;
+            let zone = ask.zone;
+            ask = serde_json::from_str(&json)
+                .map_err(|_| plain("That report was made by another version. Make a new one."))?;
+            ask.zone = zone;
+            old = serde_json::from_str::<Choices>(&choices).ok();
+        }
+        let month = Month::parse(&ask.month).ok_or_else(|| plain("Pick a month."))?;
         let all = self.sites()?;
-        let client = match ask.client_id {
-            Some(c) => Some(
-                self.clients()?
-                    .into_iter()
-                    .find(|x| x.id == c)
-                    .ok_or_else(|| plain("That client is gone."))?,
-            ),
-            None => None,
-        };
-        let sites: Vec<Site> = if ask.site_ids.is_empty() {
-            let c = client
-                .as_ref()
-                .ok_or_else(|| plain("Pick a client or some sites."))?;
-            all.into_iter()
-                .filter(|s| s.client_id == Some(c.id))
-                .collect()
-        } else {
-            all.into_iter()
-                .filter(|s| ask.site_ids.contains(&s.id))
-                .collect()
-        };
+        let client = ask.client_id.map(|c| self.report_client(c)).transpose()?;
+        let sites: Vec<Site> = all
+            .into_iter()
+            .filter(|s| {
+                if ask.site_ids.is_empty() {
+                    ask.client_id.is_some() && s.client_id == ask.client_id
+                } else {
+                    ask.site_ids.contains(&s.id)
+                }
+            })
+            .collect();
         if sites.is_empty() {
             return Err(plain(
                 "No sites to report on. Give the client a site on Clients, or pick sites.",
             ));
         }
-        let settings = self.app_settings()?;
+        let now = crate::monitor::now();
+        let (span, made, zone) = self.db(|c| {
+            Ok((
+                history::month_span(c, &ask.month)?,
+                stamp(c, now)?,
+                offset(c, now)?,
+            ))
+        })?;
+        if span.0 > now {
+            return Err(plain("That month hasn't started yet."));
+        }
+        let tell = Arc::new(tell);
         let mut set = tokio::task::JoinSet::new();
-        for (i, site) in sites.iter().cloned().enumerate() {
-            let core = self.clone();
-            let (from, to) = (from.clone(), to.clone());
+        for (i, site) in sites.into_iter().enumerate() {
+            let (core, tell) = (self.clone(), tell.clone());
             set.spawn(async move {
                 let _work = core.working().await;
-                (i, core.site_blocks(&site, &from, &to, start, end).await)
+                let id = site.id;
+                let r = core.site_facts(&site, month, now, |w| tell(id, w)).await;
+                tell(id, "");
+                (i, r)
             });
         }
-        let mut parts: Vec<(usize, Vec<Block>, Vec<String>)> = vec![];
+        let mut read = vec![];
         while let Some(r) = set.join_next().await {
-            let (i, (blocks, notes)) = r.map_err(|e| plain(e.to_string()))?;
-            parts.push((i, blocks, notes));
+            let (i, r) = r.map_err(|e| plain(e.to_string()))?;
+            read.push((i, r?));
         }
-        parts.sort_by_key(|p| p.0);
-
-        let who = client.as_ref().map(|c| c.name.clone());
-        let title = match &who {
-            Some(c) => format!("{c}: {month_name}"),
-            None => format!("Website report: {month_name}"),
+        read.sort_by_key(|r| r.0);
+        let facts = Facts {
+            client: client.as_ref().map(|c| c.name.clone()).unwrap_or_default(),
+            month,
+            made,
+            start: span.0,
+            end: span.1,
+            zone: Some(ask.zone.clone())
+                .filter(|z| !z.is_empty())
+                .or_else(system_zone)
+                .unwrap_or(zone),
+            every: UPTIME_EVERY.as_secs() as i64 / 60,
+            sites: read.into_iter().map(|r| r.1).collect(),
         };
-        let mut doc = vec![
-            Block::Title(title.clone()),
-            Block::Sub(format!(
-                "{from} to {to}. {} site{}.",
-                sites.len(),
-                if sites.len() == 1 { "" } else { "s" }
-            )),
-        ];
-        let mut notes = vec![];
-        for (_, blocks, site_notes) in parts {
-            doc.extend(blocks);
-            notes.extend(site_notes);
-        }
-        let html = html(&doc, &settings, &title);
-        let pdf = pdf(&doc, &settings, &title);
-        let stem: String = who
-            .as_deref()
-            .unwrap_or("websites")
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() {
-                    c.to_ascii_lowercase()
-                } else {
-                    '-'
-                }
-            })
-            .collect::<String>()
-            .split('-')
-            .filter(|w| !w.is_empty())
-            .collect::<Vec<_>>()
-            .join("-");
-        let save = |ext: &str, bytes: &[u8]| {
-            paths::save_new(dir, &format!("{stem}-report-{}.{ext}", ask.month), bytes)
-                .map(|p| p.display().to_string())
-                .map_err(|e| plain(format!("Couldn't save the report: {e}")))
+        let choices = match old {
+            Some(c) => c,
+            None => {
+                let mut k = ask
+                    .client_id
+                    .map(|c| self.kept(c))
+                    .transpose()?
+                    .unwrap_or_default();
+                k.choices.note = k.notes.remove(&ask.month).unwrap_or_default();
+                k.choices
+            }
         };
-        Ok(Saved {
-            html: save("html", html.as_bytes())?,
-            pdf: save("pdf", &pdf)?,
-            preview: html,
-            sites: sites.len(),
-            notes,
+        let (branding, own) = self.report_branding(ask.client_id)?;
+        let last: Option<String> = self.db(|c| {
+            c.query_row(
+                "SELECT figures FROM reports WHERE month = ?1
+                 AND ask -> 'ask' -> 'client_id' IS json(?2) AND ask -> 'ask' -> 'site_ids' = json(?3)
+                 ORDER BY id DESC LIMIT 1",
+                params![
+                    ask.month,
+                    serde_json::json!(ask.client_id).to_string(),
+                    serde_json::json!(ask.site_ids).to_string()
+                ],
+                |r| r.get(0),
+            )
+            .optional()
+        })?;
+        let changed = last
+            .and_then(|l| serde_json::from_str::<Vec<(String, String)>>(&l).ok())
+            .map(|l| words::changed(&l, &words::figures(&facts)))
+            .unwrap_or_default();
+        Ok(Opened {
+            ask,
+            client,
+            facts,
+            choices,
+            branding,
+            own,
+            changed,
         })
     }
 
-    /// One site's part of the report. Anything that can't be read becomes a note.
-    async fn site_blocks(
+    /// One site's month. What the site or Google can't give is said to have failed.
+    async fn site_facts(
         &self,
         site: &Site,
-        from: &str,
-        to: &str,
-        start: i64,
-        end: i64,
-    ) -> (Vec<Block>, Vec<String>) {
-        let mut b = vec![Block::Site(site.name.clone(), site.url.clone())];
-        let mut notes = vec![];
-        let mut note = |what: &str, e: &dyn std::fmt::Display| {
-            notes.push(format!("{}'s {what} numbers. {e}", site.name))
-        };
-
-        let work: Vec<(i64, String)> = self
-            .db(|c| {
-                let mut st = c.prepare_cached(
-                    "SELECT at, what FROM activity WHERE site_id = ?1 AND outcome = 'done' AND at >= ?2 AND at < ?3 ORDER BY at",
-                )?;
-                st.query_map(params![site.id, start, end], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
-            })
-            .unwrap_or_default();
-        let (uptime, checks, first): (Option<f64>, i64, Option<i64>) = self
-            .db(|c| {
-                c.query_row(
-                    "SELECT avg(up) * 100, count(*), min(at) FROM uptime WHERE site_id = ?1 AND at >= ?2 AND at < ?3",
-                    params![site.id, start, end],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                )
-            })
-            .unwrap_or((None, 0, None));
-        // Checks began after the month did (a new site, or rows already dropped): say from when.
-        let since = first
-            .filter(|f| *f > start + 86_400)
-            .map(|f| format!(", from {}", paths::day(f)))
-            .unwrap_or_default();
-        let monitor = self
-            .monitors()
-            .ok()
-            .and_then(|m| m.into_iter().find(|m| m.site_id == site.id));
-        let security = self
-            .security_reports()
-            .ok()
-            .and_then(|r| r.into_iter().find(|r| r.site_id == site.id));
-
-        let mut facts = vec![(
-            "Uptime".to_string(),
-            match uptime {
-                Some(u) => format!("{u:.2}% ({checks} checks{since})"),
-                None => "Not measured this month".into(),
-            },
-        )];
-        if let Some(ps) = monitor.as_ref().and_then(|m| m.pagespeed.as_ref()) {
-            facts.push((
-                "Speed on a phone (latest)".into(),
-                format!("{}/100, page shown in {}", ps.score, ps.lcp),
-            ));
-        }
-        facts.push(("Changes made".into(), work.len().to_string()));
-        facts.push((
-            "WordPress".into(),
-            [
-                site.wp_version.as_deref().map(|v| format!("WordPress {v}")),
-                site.php_version.as_deref().map(|v| format!("PHP {v}")),
-            ]
+        month: Month,
+        now: i64,
+        tell: impl Fn(&'static str),
+    ) -> Result<monks_report::facts::Site, SiteError> {
+        let inv = self.inventory_of(site.id)?.unwrap_or_default();
+        let phone = self
+            .monitors()?
             .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(", "),
-        ));
-        if let Some(r) = &security {
-            // Each entry is WordPress or one plugin whose files differ.
-            let changed = r.checksums.as_ref().map_or(0, |c| c.changed.len());
-            facts.push((
-                "Security".into(),
-                if r.vulnerabilities.is_empty() && r.abandoned.is_empty() && changed == 0 {
-                    // A check that didn't answer is not a clean bill.
-                    let how = if r.notes.is_empty() {
-                        "checked"
-                    } else {
-                        "partly checked"
-                    };
-                    format!("No known problems, {how} {}", paths::day(r.checked_at))
-                } else {
-                    problems(r.vulnerabilities.len(), r.abandoned.len(), changed)
+            .find(|m| m.site_id == site.id)
+            .and_then(|m| m.pagespeed);
+        let mut out = self.db(|c| {
+            let span = history::month_span(c, &month.to_string())?;
+            let before = history::month_span(c, &month.before().to_string())?;
+            let added: i64 =
+                c.query_row("SELECT added_at FROM sites WHERE id = ?1", [site.id], |r| {
+                    r.get(0)
+                })?;
+            Ok(monks_report::facts::Site {
+                name: site.name.clone(),
+                url: site.url.clone(),
+                wordpress: site.wp_version.clone(),
+                php: site.php_version.clone(),
+                added: stamp(c, added)?,
+                days: days(c, site.id, month)?,
+                days_before: days(c, site.id, month.before())?,
+                outages: outages(c, site.id, span, now)?,
+                updates: updates(c, site.id, span, &inv)?,
+                updates_before: words::in_place(&updates(c, site.id, before, &inv)?) as i64,
+                security: security(c, site.id, span)?,
+                security_before: security(c, site.id, before)?,
+                phone: match &phone {
+                    Some(p) if (span.0..span.1).contains(&p.at) => Some((p.score, stamp(c, p.at)?)),
+                    _ => None,
                 },
-            ));
-        }
-        if site.mode == Mode::ClassicMonks && has_tool(site, "get-login-security-report") {
-            let days = ((end - start) / 86_400) as u32;
-            match self.cm_reports_inner(site.id, days).await {
-                Ok(r) => {
-                    if let Some(l) = r.logins {
-                        let attempts = l["period"]["attempts"].as_i64().unwrap_or_default();
-                        let lockouts = l["period"]["lockouts"].as_i64().unwrap_or_default();
-                        // Classic Monks counts back from today, not over the report's month.
-                        facts.push((
-                            format!("Logins blocked (last {days} days)"),
-                            format!("{attempts} failed tries, {lockouts} lockouts"),
-                        ));
-                    }
-                }
-                Err(e) => note("logins", &e),
-            }
-        }
-        b.push(Block::Facts(facts));
+                ..Default::default()
+            })
+        })?;
+        let first = format!("{month}-01");
+        let today = self.db(|c| stamp(c, now))?;
+        let last = if month.has(&today) {
+            today.d
+        } else {
+            month.days()
+        };
+        let last = format!("{month}-{last:02}");
+        let prev = month.before();
+        let then = (format!("{prev}-01"), format!("{prev}-{:02}", prev.days()));
 
-        if !work.is_empty() {
-            b.push(Block::Heading("Work done".into()));
-            let inv = self
-                .inventory_of(site.id)
+        tell("posts");
+        out.posts = match self.posts_between(site.id, &first, &last).await {
+            Ok(p) => Read::Got(p),
+            Err(e) => Read::Failed(e.to_string()),
+        };
+        if site.mode == Mode::ClassicMonks && has_tool(site, "get-store-overview") {
+            tell("shop sales");
+            let sales = |o: crate::shop::Overview| Sales {
+                currency: o.currency,
+                revenue: o.revenue,
+                orders: o.orders,
+            };
+            out.store = match self
+                .store_overview_inner(site.id, 30, Some((&first, &last)))
+                .await
+            {
+                Ok(o) => Read::Got(Store {
+                    out_of_stock: o.out_of_stock,
+                    before: self
+                        .store_overview_inner(site.id, 30, Some((&then.0, &then.1)))
+                        .await
+                        .ok()
+                        .map(sales),
+                    now: sales(o),
+                }),
+                Err(e) => Read::Failed(e.to_string()),
+            };
+        }
+        let settings = self.app_settings()?;
+        if settings.search_console {
+            tell("Google search");
+            let n = |v: f64| v.round() as i64;
+            out.search = match self.search_stats(site.id, &first, &last).await {
+                Ok(s) => Read::Got(Search {
+                    clicks: n(s.clicks),
+                    shown: n(s.impressions),
+                    before: self
+                        .search_stats(site.id, &then.0, &then.1)
+                        .await
+                        .ok()
+                        .map(|s| n(s.clicks)),
+                    top: s
+                        .top_queries
+                        .into_iter()
+                        .map(|q| Query {
+                            clicks: n(q.clicks),
+                            position: q.position,
+                            words: q.query,
+                        })
+                        .collect(),
+                }),
+                // The site isn't in Search Console: nothing failed.
+                Err(e) if e.to_string().starts_with(crate::seo::NO_PROPERTY) => Read::Off,
+                Err(e) => Read::Failed(e.to_string()),
+            };
+        }
+        if settings.agentedseo && out.search.got().is_none() {
+            // It counts back from today, so the report says which 30 days.
+            out.seo_clicks = self
+                .agentedseo_inner(site.id, 30)
+                .await
                 .ok()
                 .flatten()
-                .unwrap_or_default();
-            for (at, what) in work.iter().take(40) {
-                let text = format!("{}: {}", paths::day(*at), plain_what(what));
-                b.push(match self.icon_named(&inv, what) {
-                    Some(pic) => Block::Pictured(text, pic),
-                    None => Block::Item(text),
-                });
-            }
-            if work.len() > 40 {
-                b.push(Block::Para(format!("And {} more.", work.len() - 40)));
-            }
+                .and_then(|s| s.clicks)
+                .map(|c| c.round() as i64);
         }
+        Ok(out)
+    }
 
-        // What went live this month, by the site's own dates. Lists come newest first, so
-        // page back until a page reaches past the month's start.
-        // shortcut: reads at most 10 pages (about 200 posts) back; pass the month to the site when lists take dates.
-        let mut posted = vec![];
+    /// What went live between two days, by the site's own dates, oldest first. Lists
+    /// come newest first, so page back until a page reaches past the first day.
+    // shortcut: reads at most 10 pages (about 200 posts) back; pass the month to the site when lists take dates.
+    async fn posts_between(&self, site: i64, from: &str, to: &str) -> Result<Posts, SiteError> {
+        let mut out = Posts::default();
         for page in 1..=10 {
-            let q = Query {
+            let q = content::Query {
                 post_type: "post".into(),
                 status: Some("publish".into()),
                 search: None,
                 page: Some(page),
             };
-            match self.posts_inner(site.id, &q).await {
-                Ok(list) => {
-                    posted.extend(
-                        list.posts
-                            .iter()
-                            .filter(|p| p.date.get(..10).is_some_and(|d| d >= from && d <= to))
-                            .cloned(),
-                    );
-                    let reached = list
-                        .posts
-                        .last()
-                        .and_then(|p| p.date.get(..10))
-                        .is_none_or(|d| d < from);
-                    if reached || page >= list.pages {
-                        break;
-                    }
+            let got = self.posts_inner(site, &q).await?;
+            for p in &got.posts {
+                // The "Hello world!" WordPress starts with is nobody's work.
+                if p.id == 1 && p.slug == "hello-world" {
+                    continue;
                 }
-                Err(e) => {
-                    note("posts", &e);
-                    break;
-                }
-            }
-        }
-        if !posted.is_empty() {
-            b.push(Block::Heading(format!("Published ({})", posted.len())));
-            for p in posted {
-                b.push(Block::Item(format!(
-                    "{}: {}",
-                    &p.date[..10],
-                    if p.title.is_empty() {
-                        "(no title)"
-                    } else {
-                        &p.title
-                    }
-                )));
-            }
-        }
-
-        if site.mode == Mode::ClassicMonks && has_tool(site, "get-store-overview") {
-            match self
-                .store_overview_inner(site.id, 30, Some((from, to)))
-                .await
-            {
-                Ok(o) => {
-                    let money = |v: &str| format!("{} {v}", o.currency);
-                    b.push(Block::Heading("Store".into()));
-                    b.push(Block::Facts(vec![
-                        ("Revenue".into(), money(&o.revenue)),
-                        ("Paid orders".into(), o.orders.to_string()),
-                        ("Average order".into(), money(&o.average_order)),
-                        ("Out of stock now".into(), o.out_of_stock.to_string()),
-                    ]));
-                }
-                Err(e) => note("store", &e),
-            }
-        }
-
-        let settings = self.app_settings().unwrap_or_default();
-        if settings.search_console {
-            match self.search_stats(site.id, from, to).await {
-                Ok(s) => {
-                    b.push(Block::Heading("Google search".into()));
-                    b.push(Block::Facts(vec![
-                        ("Clicks".into(), n(s.clicks)),
-                        ("Times shown".into(), n(s.impressions)),
-                        ("Click rate".into(), format!("{:.1}%", s.ctr * 100.0)),
-                        ("Average position".into(), format!("{:.1}", s.position)),
-                    ]));
-                    for q in s.top_queries.iter().take(5) {
-                        b.push(Block::Item(format!(
-                            "\u{201c}{}\u{201d}: {} clicks, position {:.1}",
-                            q.query,
-                            n(q.clicks),
-                            q.position
-                        )));
-                    }
-                }
-                Err(e) => note("Search Console", &e),
-            }
-        }
-        if settings.agentedseo {
-            match self
-                .agentedseo_inner(site.id, ((end - start) / 86_400) as u32)
-                .await
-            {
-                Ok(Some(s)) => {
-                    // AgentedSEO counts back from today, not over the report's month.
-                    b.push(Block::Heading(format!(
-                        "SEO (last {} days)",
-                        (end - start) / 86_400
-                    )));
-                    let mut f = vec![];
-                    if let Some(c) = s.clicks {
-                        f.push(("Clicks".into(), n(c)));
-                    }
-                    if let Some(i) = s.impressions {
-                        f.push(("Times shown".into(), n(i)));
-                    }
-                    let open: i64 = s.issues.values().sum();
-                    f.push(("Open SEO issues".into(), open.to_string()));
-                    b.push(Block::Facts(f));
-                    for (url, clicks) in &s.top_pages {
-                        b.push(Block::Item(format!("{url}: {} clicks", n(*clicks))));
-                    }
-                }
-                Ok(None) => {}
-                Err(e) => note("AgentedSEO", &e),
-            }
-        }
-        (b, notes)
-    }
-}
-
-/// An agent's call is logged by its tool name: "update-post" reads "Update post".
-fn plain_what(what: &str) -> String {
-    if what.contains(' ') || !what.contains('-') {
-        return what.to_string();
-    }
-    let s = what.rsplit('/').next().unwrap_or(what).replace('-', " ");
-    let mut c = s.chars();
-    c.next()
-        .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
-}
-
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
-fn accent(s: &AppSettings) -> &str {
-    if s.report_accent.is_empty() {
-        "#111111"
-    } else {
-        &s.report_accent
-    }
-}
-
-fn credit(s: &AppSettings) -> Vec<String> {
-    let mut f = vec![];
-    if !s.report_footer.trim().is_empty() {
-        f.push(s.report_footer.trim().to_string());
-    }
-    if !s.white_label {
-        f.push("Made with WP Sites HQ".into());
-    }
-    f
-}
-
-pub fn html(doc: &[Block], s: &AppSettings, title: &str) -> String {
-    let mut h = String::new();
-    let a = esc(accent(s));
-    // Each picture once, as a class: a plugin updated often repeats it.
-    let mut pics: Vec<&str> = vec![];
-    for block in doc {
-        if let Block::Pictured(_, p) = block
-            && !pics.contains(&p.as_str())
-        {
-            pics.push(p);
-        }
-    }
-    let pic_css: String = pics
-        .iter()
-        .enumerate()
-        .map(|(i, p)| format!(".p{i}{{background-image:url(\"{}\")}}", esc(p)))
-        .collect();
-    let _ = write!(
-        h,
-        "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>{}</title><style>\
-body{{font:15px/1.5 system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#1b1b1b;max-width:760px;margin:40px auto;padding:0 24px}}\
-.brand{{color:{a};font-weight:600;letter-spacing:.02em;margin:0}}h1{{font-size:28px;margin:4px 0}}.sub{{color:#555;margin:0 0 24px}}\
-h2{{color:{a};font-size:20px;margin:36px 0 0;padding-top:20px;border-top:2px solid {a}}}.url{{color:#555;margin:0 0 12px}}\
-h3{{font-size:15px;margin:20px 0 6px}}dl{{display:grid;grid-template-columns:200px 1fr;gap:4px 16px;margin:0}}dt{{color:#555}}dd{{margin:0}}\
-ul{{margin:0;padding-left:20px}}footer{{margin-top:48px;color:#555;font-size:13px;border-top:1px solid #ddd;padding-top:12px}}\
-li i{{display:inline-block;width:16px;height:16px;margin-right:8px;vertical-align:-3px;border-radius:4px;border:1px solid #ddd;background:#fff center top/cover}}{pic_css}\
-@media print{{body{{margin:0}}h2{{break-before:auto}}}}</style></head><body>\n",
-        esc(title)
-    );
-    if !s.report_name.trim().is_empty() {
-        let _ = writeln!(h, "<p class=\"brand\">{}</p>", esc(s.report_name.trim()));
-    }
-    let mut in_list = false;
-    for block in doc {
-        let item = matches!(block, Block::Item(_) | Block::Pictured(..));
-        if in_list && !item {
-            h.push_str("</ul>\n");
-        }
-        if item && !in_list {
-            h.push_str("<ul>\n");
-        }
-        in_list = item;
-        match block {
-            Block::Title(t) => _ = writeln!(h, "<h1>{}</h1>", esc(t)),
-            Block::Sub(t) => _ = writeln!(h, "<p class=\"sub\">{}</p>", esc(t)),
-            Block::Site(name, url) => {
-                _ = writeln!(h, "<h2>{}</h2><p class=\"url\">{}</p>", esc(name), esc(url))
-            }
-            Block::Heading(t) => _ = writeln!(h, "<h3>{}</h3>", esc(t)),
-            Block::Facts(f) => {
-                h.push_str("<dl>");
-                for (k, v) in f {
-                    let _ = write!(h, "<dt>{}</dt><dd>{}</dd>", esc(k), esc(v));
-                }
-                h.push_str("</dl>\n");
-            }
-            Block::Item(t) => _ = writeln!(h, "<li>{}</li>", esc(t)),
-            Block::Pictured(t, p) => {
-                let i = pics.iter().position(|x| x == p).unwrap_or_default();
-                _ = writeln!(h, "<li><i class=\"p{i}\"></i>{}</li>", esc(t))
-            }
-            Block::Para(t) => _ = writeln!(h, "<p>{}</p>", esc(t)),
-        }
-    }
-    if in_list {
-        h.push_str("</ul>\n");
-    }
-    let foot = credit(s);
-    if !foot.is_empty() {
-        let _ = writeln!(
-            h,
-            "<footer>{}</footer>",
-            foot.iter().map(|f| esc(f)).collect::<Vec<_>>().join(". ")
-        );
-    }
-    h.push_str("</body></html>\n");
-    h
-}
-
-// ---- PDF ----
-
-const W: f32 = 595.0;
-const H: f32 = 842.0;
-const MARGIN: f32 = 56.0;
-const BOTTOM: f32 = 72.0;
-
-/// Helvetica's advance widths, per 1000 units, near enough to wrap lines.
-fn glyph(c: char) -> f32 {
-    match c {
-        ' ' | 'i' | 'j' | 'l' | '.' | ',' | ':' | ';' | '\'' | '!' | '|' | 'I' => 278.0,
-        'f' | 't' | 'r' | '(' | ')' | '-' | '/' => 333.0,
-        'm' | 'M' => 833.0,
-        'w' | 'W' => 778.0,
-        '@' | '%' => 889.0,
-        'A'..='Z' => 690.0,
-        _ => 556.0,
-    }
-}
-
-fn width(s: &str, size: f32, bold: bool) -> f32 {
-    s.chars().map(glyph).sum::<f32>() * size / 1000.0 * if bold { 1.06 } else { 1.0 }
-}
-
-fn wrap(text: &str, size: f32, bold: bool, max: f32) -> Vec<String> {
-    let mut lines = vec![];
-    let mut line = String::new();
-    for word in text.split(' ') {
-        let next = if line.is_empty() {
-            word.to_string()
-        } else {
-            format!("{line} {word}")
-        };
-        if width(&next, size, bold) > max && !line.is_empty() {
-            lines.push(std::mem::take(&mut line));
-            line = word.to_string();
-        } else {
-            line = next;
-        }
-        // A word wider than the line is cut, in one pass (a site's 64 KB title stays quick).
-        if width(&line, size, bold) > max {
-            let scale = size / 1000.0 * if bold { 1.06 } else { 1.0 };
-            let (mut piece, mut used) = (String::new(), 0.0);
-            for c in line.chars() {
-                let w = glyph(c) * scale;
-                if used + w > max && !piece.is_empty() {
-                    lines.push(std::mem::take(&mut piece));
-                    used = 0.0;
-                }
-                piece.push(c);
-                used += w;
-            }
-            line = piece;
-        }
-    }
-    lines.push(line);
-    lines
-}
-
-/// A PDF string in WinAnsi: ASCII as is, the rest as octal escapes, "?" when WinAnsi hasn't it.
-fn pdf_text(s: &str) -> String {
-    let mut out = String::new();
-    for c in s.chars() {
-        let b: u8 = match c {
-            '(' | ')' | '\\' => {
-                out.push('\\');
-                c as u8
-            }
-            ' '..='~' => c as u8,
-            '\u{20ac}' => 0x80,
-            '\u{201a}' => 0x82,
-            '\u{0192}' => 0x83,
-            '\u{201e}' => 0x84,
-            '\u{2026}' => 0x85,
-            '\u{2020}' => 0x86,
-            '\u{2021}' => 0x87,
-            '\u{02c6}' => 0x88,
-            '\u{2030}' => 0x89,
-            '\u{0160}' => 0x8a,
-            '\u{2039}' => 0x8b,
-            '\u{0152}' => 0x8c,
-            '\u{017d}' => 0x8e,
-            '\u{2018}' => 0x91,
-            '\u{2019}' => 0x92,
-            '\u{201c}' => 0x93,
-            '\u{201d}' => 0x94,
-            '\u{2022}' => 0x95,
-            '\u{2013}' => 0x96,
-            '\u{2014}' => 0x97,
-            '\u{02dc}' => 0x98,
-            '\u{2122}' => 0x99,
-            '\u{0161}' => 0x9a,
-            '\u{203a}' => 0x9b,
-            '\u{0153}' => 0x9c,
-            '\u{017e}' => 0x9e,
-            '\u{0178}' => 0x9f,
-            '\u{a0}'..='\u{ff}' => c as u32 as u8,
-            _ => b'?',
-        };
-        if b < 0x80 {
-            out.push(b as char);
-        } else {
-            let _ = write!(out, "\\{b:03o}");
-        }
-    }
-    out
-}
-
-fn rgb(hex: &str) -> (f32, f32, f32) {
-    let p = |i: usize| {
-        u8::from_str_radix(hex.get(i..i + 2).unwrap_or("11"), 16).unwrap_or(17) as f32 / 255.0
-    };
-    (p(1), p(3), p(5))
-}
-
-struct Line {
-    x: f32,
-    size: f32,
-    bold: bool,
-    color: (f32, f32, f32),
-    text: String,
-    /// Space above it.
-    gap: f32,
-    /// A rule above it, across the page.
-    rule: bool,
-    /// The block it's part of; a block (with what it heads) isn't split across pages.
-    block: usize,
-    heads: bool,
-}
-
-pub fn pdf(doc: &[Block], s: &AppSettings, title: &str) -> Vec<u8> {
-    let acc = rgb(accent(s));
-    let ink = (0.11, 0.11, 0.11);
-    let grey = (0.33, 0.33, 0.33);
-    let max = W - 2.0 * MARGIN;
-    let mut lines: Vec<Line> = vec![];
-    let mut block = 0;
-    let mut add =
-        |block: usize, text: &str, x: f32, size: f32, bold: bool, color, gap: f32, rule: bool| {
-            for (i, t) in wrap(text, size, bold, max - (x - MARGIN))
-                .into_iter()
-                .enumerate()
-            {
-                lines.push(Line {
-                    x,
-                    size,
-                    bold,
-                    color,
-                    text: t,
-                    gap: if i == 0 { gap } else { 0.0 },
-                    rule: rule && i == 0,
-                    block,
-                    heads: bold && size > 10.0,
+                let Some(d) = p.date.get(..10).filter(|d| *d >= from && *d <= to) else {
+                    continue;
+                };
+                let n = |r: std::ops::Range<usize>| d.get(r).and_then(|x| x.parse().ok());
+                let (Some(y), Some(m), Some(day)) = (n(0..4), n(5..7), n(8..10)) else {
+                    continue;
+                };
+                out.list.push(Post {
+                    y: y as i32,
+                    m,
+                    d: day,
+                    title: p.title.clone(),
                 });
             }
-        };
-    if !s.report_name.trim().is_empty() {
-        add(0, s.report_name.trim(), MARGIN, 10.0, true, acc, 0.0, false);
-    }
-    for b in doc {
-        block += 1;
-        match b {
-            Block::Title(t) => add(block, t, MARGIN, 20.0, true, ink, 4.0, false),
-            Block::Sub(t) => add(block, t, MARGIN, 10.0, false, grey, 2.0, false),
-            Block::Site(name, url) => {
-                add(block, name, MARGIN, 15.0, true, acc, 26.0, true);
-                add(block, url, MARGIN, 9.0, false, grey, 2.0, false);
+            let reached = got
+                .posts
+                .last()
+                .and_then(|p| p.date.get(..10))
+                .is_none_or(|d| d < from);
+            out.more = !reached && page < got.pages;
+            if !out.more {
+                break;
             }
-            Block::Heading(t) => add(block, t, MARGIN, 11.0, true, ink, 12.0, false),
-            Block::Facts(f) => {
-                for (i, (k, v)) in f.iter().enumerate() {
-                    add(
-                        block,
-                        &format!("{k}:  {v}"),
-                        MARGIN,
-                        10.0,
-                        false,
-                        ink,
-                        if i == 0 { 8.0 } else { 1.0 },
-                        false,
-                    );
+        }
+        if out.more && out.list.is_empty() {
+            // Not "nothing was published": the month was never reached.
+            return Err(plain(
+                "Too many newer posts to read back to that month.".to_string(),
+            ));
+        }
+        out.list.reverse();
+        Ok(out)
+    }
+
+    /// Save an opened report as a PDF and a web page in `dir`, and remember it.
+    pub fn report_save(
+        &self,
+        o: &Opened,
+        choices: &Choices,
+        branding: &Branding,
+        dir: &Path,
+    ) -> Result<Saved, SiteError> {
+        let doc = words::write(&o.facts, choices, branding);
+        let failed = |e: String| plain(format!("The report couldn't be laid out: {e}"));
+        let pdf = monks_report::lay_out(&doc)
+            .and_then(|p| p.pdf())
+            .map_err(failed)?;
+        let stem = stem(&doc.client, o.facts.month);
+        let put = |ext: &str, bytes: &[u8]| paths::save_new(dir, &format!("{stem}.{ext}"), bytes);
+        let place = |e: std::io::Error| {
+            let name = dir.file_name().unwrap_or_default().to_string_lossy();
+            plain(match e.kind() {
+                std::io::ErrorKind::PermissionDenied => {
+                    format!("Couldn't save the report: WP Sites HQ may not write in {name}.")
                 }
-            }
-            Block::Item(t) | Block::Pictured(t, _) => add(
-                block,
-                &format!("\u{2022} {t}"),
-                MARGIN + 8.0,
-                10.0,
-                false,
-                ink,
-                1.0,
-                false,
-            ),
-            Block::Para(t) => add(block, t, MARGIN, 10.0, false, ink, 4.0, false),
-        }
-    }
-
-    // Lay the lines out on pages.
-    let mut pages: Vec<String> = vec![];
-    let mut page = String::new();
-    let mut y = H - MARGIN;
-    let need = |l: &Line| l.gap + l.size * 1.3;
-    for (i, l) in lines.iter().enumerate() {
-        // At a block's first line: keep the block, and the block a heading heads, together.
-        let first = i == 0 || lines[i - 1].block != l.block;
-        let together: f32 = if first {
-            let mut end = i;
-            while end < lines.len() && lines[end].block == l.block {
-                end += 1;
-            }
-            if l.heads && end < lines.len() {
-                let next = lines[end].block;
-                while end < lines.len() && lines[end].block == next && end - i < 12 {
-                    end += 1;
+                std::io::ErrorKind::StorageFull => {
+                    format!("Couldn't save the report: the disk {name} is on is full.")
                 }
-            }
-            lines[i..end].iter().map(need).sum()
-        } else {
-            need(l)
+                _ => format!("Couldn't save the report in {name}: {e}"),
+            })
         };
-        let keep = if together < (H - MARGIN - BOTTOM) / 2.0 {
-            together
-        } else {
-            need(l)
-        };
-        if y - keep < BOTTOM && !page.is_empty() {
-            pages.push(std::mem::take(&mut page));
-            y = H - MARGIN;
-        }
-        y -= if page.is_empty() {
-            l.size * 1.3
-        } else {
-            need(l)
-        };
-        if l.rule {
-            let _ = writeln!(
-                page,
-                "{} {} {} RG 1.5 w {MARGIN} {:.1} m {:.1} {:.1} l S",
-                l.color.0,
-                l.color.1,
-                l.color.2,
-                y + l.size * 1.3,
-                W - MARGIN,
-                y + l.size * 1.3
-            );
-        }
-        let _ = writeln!(
-            page,
-            "BT /{} {} Tf {:.3} {:.3} {:.3} rg {:.1} {:.1} Td ({}) Tj ET",
-            if l.bold { "F2" } else { "F1" },
-            l.size,
-            l.color.0,
-            l.color.1,
-            l.color.2,
-            l.x,
-            y,
-            pdf_text(&l.text)
-        );
+        let pdf = put("pdf", &pdf).map_err(place)?;
+        let html = put("html", monks_report::html(&doc).as_bytes()).map_err(|e| {
+            // Half a report is not a report.
+            let _ = std::fs::remove_file(&pdf);
+            place(e)
+        })?;
+        let (pdf, html) = (pdf.display().to_string(), html.display().to_string());
+        let ask =
+            serde_json::json!({ "ask": o.ask, "choices": choices, "sites": o.facts.sites.len() });
+        let figures = serde_json::to_string(&words::figures(&o.facts)).expect("plain words");
+        let id = self.db(|c| {
+            c.execute(
+                "INSERT INTO reports (client_id, client_name, month, pdf, html, ask, figures)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    o.ask.client_id,
+                    doc.client,
+                    o.ask.month,
+                    pdf,
+                    html,
+                    ask.to_string(),
+                    figures
+                ],
+            )?;
+            Ok(c.last_insert_rowid())
+        })?;
+        Ok(Saved { id, pdf, html })
     }
-    pages.push(page);
 
-    let foot = credit(s).join(". ");
-    let total = pages.len();
-    let mut objects: Vec<String> = vec![
-        "<< /Type /Catalog /Pages 2 0 R >>".into(),
-        String::new(), // Pages, filled in below.
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
-            .into(),
-        format!("<< /Title ({}) >>", pdf_text(title)),
-    ];
-    let mut kids = vec![];
-    for (i, body) in pages.iter().enumerate() {
-        let mut body = body.clone();
-        let num = format!("Page {} of {total}", i + 1);
-        let _ = writeln!(
-            body,
-            "BT /F1 8 Tf 0.4 0.4 0.4 rg {MARGIN} 36 Td ({}) Tj ET",
-            pdf_text(&foot)
-        );
-        let _ = writeln!(
-            body,
-            "BT /F1 8 Tf 0.4 0.4 0.4 rg {:.1} 36 Td ({num}) Tj ET",
-            W - MARGIN - width(&num, 8.0, false)
-        );
-        objects.push(format!(
-            "<< /Length {} >>\nstream\n{body}endstream",
-            body.len()
-        ));
-        let content = objects.len();
-        objects.push(format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {W} {H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {content} 0 R >>"
-        ));
-        kids.push(format!("{} 0 R", objects.len()));
+    /// Every report made, newest first.
+    pub fn reports(&self) -> Result<Vec<Past>, SiteError> {
+        self.db(|c| {
+            c.prepare_cached(
+                "SELECT id, client_id, client_name, month, coalesce(ask ->> 'sites', 0), made_at, pdf, html
+                 FROM reports ORDER BY id DESC",
+            )?
+            .query_map([], |r| {
+                let pdf: String = r.get(6)?;
+                Ok(Past {
+                    id: r.get(0)?,
+                    client_id: r.get(1)?,
+                    client: r.get(2)?,
+                    month: r.get(3)?,
+                    sites: r.get::<_, i64>(4)?.max(0) as usize,
+                    made_at: r.get(5)?,
+                    here: Path::new(&pdf).is_file(),
+                    pdf,
+                    html: r.get(7)?,
+                })
+            })?
+            .collect()
+        })
     }
-    objects[1] = format!(
-        "<< /Type /Pages /Kids [{}] /Count {total} >>",
-        kids.join(" ")
-    );
 
-    let mut out = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
-    let mut offsets = vec![];
-    for (i, o) in objects.iter().enumerate() {
-        offsets.push(out.len());
-        out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    /// The files of every report made: the only ones outside Downloads the app opens.
+    pub fn report_files(&self) -> HashSet<PathBuf> {
+        self.reports()
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|p| [PathBuf::from(p.pdf), PathBuf::from(p.html)])
+            .collect()
     }
-    let xref = out.len();
-    let mut tail = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
-    for o in offsets {
-        let _ = writeln!(tail, "{o:010} 00000 n ");
-    }
-    let _ = write!(
-        tail,
-        "trailer\n<< /Size {} /Root 1 0 R /Info 5 0 R >>\nstartxref\n{xref}\n%%EOF\n",
-        objects.len() + 1
-    );
-    out.extend_from_slice(tail.as_bytes());
-    out
 }
 
-/// The security line's problems, naming only those found.
-fn problems(vulns: usize, abandoned: usize, changed: usize) -> String {
-    let n = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    [
-        (
-            vulns,
-            n(vulns, "known vulnerability", "known vulnerabilities"),
-        ),
-        (
-            abandoned,
-            n(abandoned, "abandoned plugin", "abandoned plugins"),
-        ),
-        (
-            changed,
-            format!("changed files in {}", n(changed, "place", "places")),
-        ),
-    ]
-    .into_iter()
-    .filter(|(count, _)| *count > 0)
-    .map(|(_, text)| text)
-    .collect::<Vec<_>>()
-    .join(", ")
+/// "corner-bakery-november-2026": the client in their own letters.
+fn stem(client: &str, m: Month) -> String {
+    let words: Vec<String> = client
+        .split(|c: char| !c.is_alphanumeric() && !is_mark(c))
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let mut name = words.join("-");
+    // File names end at 255 bytes, and " (2).html" may follow.
+    while name.len() > 150 {
+        name.pop();
+    }
+    if name.is_empty() {
+        name.push_str("websites");
+    }
+    format!("{name}-{}-{}", m.name().to_lowercase(), m.y)
+}
+
+/// Vowel signs and the like that belong to the letter before them.
+fn is_mark(c: char) -> bool {
+    matches!(c as u32, 0x0300..=0x036f | 0x0900..=0x0dff | 0x0e31..=0x0e4e | 0x064b..=0x065f)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Options;
-    use crate::business::Client;
     use crate::testsite::TestSite;
     use serde_json::json;
 
     #[test]
-    fn months_are_whole_utc_months() {
-        let (from, to, start, end, name) = month_range("2026-10").unwrap();
+    fn the_systems_zone_is_a_place_or_nothing() {
+        for (from, zone) in [
+            ("/usr/share/zoneinfo/Asia/Kolkata", Some("Asia/Kolkata")),
+            ("../usr/share/zoneinfo/Europe/London", Some("Europe/London")),
+            (
+                "/var/db/timezone/zoneinfo/America/Argentina/Buenos_Aires",
+                Some("America/Argentina/Buenos_Aires"),
+            ),
+            (":Europe/London", Some("Europe/London")),
+            ("Asia/Kolkata", Some("Asia/Kolkata")),
+            ("", None),
+            ("UTC", None),
+            ("Etc/GMT-5", None),
+            ("IST-5:30", None),
+            ("EST5EDT,M3.2.0/2,M11.1.0/2", None),
+            ("/etc/my-zone", None),
+        ] {
+            assert_eq!(zone_in(from).as_deref(), zone, "{from:?}");
+        }
+    }
+
+    #[test]
+    fn file_names_keep_the_clients_own_letters() {
+        let m = Month { y: 2026, m: 11 };
+        assert_eq!(stem("Corner Bakery", m), "corner-bakery-november-2026");
         assert_eq!(
-            (from.as_str(), to.as_str(), name.as_str()),
-            ("2026-10-01", "2026-10-31", "October 2026")
+            stem("../../etc/pass\0wd \u{202e}x", m),
+            "etc-pass-wd-x-november-2026"
         );
-        assert_eq!(end - start, 31 * 86_400);
-        assert_eq!(month_range("2028-02").unwrap().1, "2028-02-29");
-        assert_eq!(month_range("2026-12").unwrap().1, "2026-12-31");
-        for bad in ["2026-13", "2026-1", "26-10", "", "1999-01"] {
-            assert!(month_range(bad).is_none(), "{bad}");
-        }
-        assert_eq!(
-            (n(1234567.0), n(12.0), n(-1500.0)),
-            ("1,234,567".into(), "12".into(), "-1,500".into())
-        );
-    }
-
-    #[test]
-    fn the_pdf_is_well_formed_and_paginates() {
-        let s = AppSettings {
-            report_name: "Studio North".into(),
-            report_footer: "hello@north.test".into(),
-            report_accent: "#1f6feb".into(),
-            ..Default::default()
-        };
-        let mut doc = vec![
-            Block::Title("Corner Bakery: October 2026".into()),
-            Block::Site("Shop (main)".into(), "https://shop.test".into()),
-        ];
-        for i in 0..120 {
-            doc.push(Block::Item(format!(
-                "Update \u{201c}WooCommerce\u{201d} to 10.{i}, \u{20ac}5 \\ caf\u{e9} \u{4e2d}"
-            )));
-        }
-        let full = pdf(&doc, &s, "Corner Bakery");
-        // Past the binary comment on line 2, the file is plain ASCII.
-        assert!(full[15..].is_ascii());
-        let text = String::from_utf8_lossy(&full);
-        assert!(text.contains("(Shop \\(main\\)) Tj"));
-        assert!(
-            text.contains("\\223WooCommerce\\224"),
-            "curly quotes as WinAnsi"
-        );
-        assert!(text.contains("\\200") && text.contains("caf\\351") && text.contains("\\\\"));
-        assert!(text.contains("Made with WP Sites HQ"));
-        assert!(text.contains("0.122 0.435 0.922 rg"), "the accent colour");
-        let pages = check_pdf_offsets(&full);
-        assert!(pages >= 3, "{pages} pages");
-        assert!(String::from_utf8_lossy(&full).contains(&format!("Page {pages} of {pages}")));
-        let quiet = pdf(
-            &doc,
-            &AppSettings {
-                white_label: true,
-                ..s
-            },
-            "x",
-        );
-        assert!(!String::from_utf8_lossy(&quiet).contains("WP Sites HQ"));
-    }
-
-    #[test]
-    fn long_words_wrap_quickly_and_winansi_has_its_marks() {
-        assert_eq!(
-            pdf_text("WooCommerce\u{2122} \u{2030} \u{0153}"),
-            "WooCommerce\\231 \\211 \\234"
-        );
-        // A site's 64 KB title with no spaces is cut into lines at once, none too wide.
-        let title = "W".repeat(64 * 1024);
-        let started = std::time::Instant::now();
-        let lines = wrap(&title, 11.0, false, 400.0);
-        assert!(started.elapsed() < std::time::Duration::from_secs(2));
-        assert_eq!(lines.concat(), title);
-        assert!(lines.iter().all(|l| width(l, 11.0, false) <= 400.0));
-        assert_eq!(wrap("a bb", 11.0, false, 1.0), ["a", "b", "b"]);
-    }
-
-    #[test]
-    fn a_short_block_and_its_heading_stay_on_one_page() {
-        for filler in 30..70 {
-            let mut doc: Vec<Block> = (0..filler)
-                .map(|i| Block::Item(format!("Line {i}")))
-                .collect();
-            doc.push(Block::Site("Second site".into(), "https://b.test".into()));
-            doc.push(Block::Facts(
-                (1..=6).map(|i| (format!("Fact {i}"), "x".into())).collect(),
-            ));
-            let out = String::from_utf8_lossy(&pdf(&doc, &AppSettings::default(), "t")).to_string();
-            let streams: Vec<&str> = out.split("stream\n").collect();
-            let with = |t: &str| streams.iter().position(|s| s.contains(t)).unwrap();
-            assert_eq!(
-                with("(Second site)"),
-                with("(Fact 6:"),
-                "{filler} lines before"
-            );
-        }
-    }
-
-    fn check_pdf_offsets(pdf: &[u8]) -> usize {
-        let start = pdf.windows(10).rposition(|w| w == b"startxref\n").unwrap() + 10;
-        let xref: usize = std::str::from_utf8(&pdf[start..])
-            .unwrap()
-            .lines()
-            .next()
-            .unwrap()
-            .parse()
-            .unwrap();
-        assert!(pdf[xref..].starts_with(b"xref\n"));
-        let table = std::str::from_utf8(&pdf[xref..]).unwrap();
-        for (i, line) in table
-            .lines()
-            .skip(3)
-            .take_while(|l| l.ends_with(" n "))
-            .enumerate()
-        {
-            let at: usize = line[..10].parse().unwrap();
-            assert!(
-                pdf[at..].starts_with(format!("{} 0 obj", i + 1).as_bytes()),
-                "object {}",
-                i + 1
-            );
-        }
-        assert!(pdf.ends_with(b"%%EOF\n"));
-        let text = String::from_utf8_lossy(pdf);
-        text.split("/Count ")
-            .nth(1)
-            .unwrap()
-            .split(' ')
-            .next()
-            .unwrap()
-            .parse()
-            .unwrap()
-    }
-
-    #[test]
-    fn html_is_escaped_and_white_label_hides_the_credit() {
-        let doc = [
-            Block::Title("<b>Bakery</b>".into()),
-            Block::Item("one".into()),
-            Block::Item("two & three".into()),
-            Block::Para("done".into()),
-            Block::Pictured("Update A".into(), "data:image/png;base64,AA==".into()),
-            Block::Pictured("Update B".into(), "data:image/svg+xml;base64,BB==".into()),
-            Block::Pictured("Update A again".into(), "data:image/png;base64,AA==".into()),
-        ];
-        let s = AppSettings {
-            report_accent: "#aa0000".into(),
-            ..Default::default()
-        };
-        let h = html(&doc, &s, "T");
-        assert!(h.contains("<h1>&lt;b&gt;Bakery&lt;/b&gt;</h1>"));
-        assert!(h.contains("<ul>\n<li>one</li>\n<li>two &amp; three</li>\n</ul>\n<p>done</p>"));
-        // Each picture once, as a class.
-        assert!(h.contains(r#".p0{background-image:url("data:image/png;base64,AA==")}.p1{"#));
-        assert!(h.contains("<ul>\n<li><i class=\"p0\"></i>Update A</li>\n<li><i class=\"p1\"></i>Update B</li>\n<li><i class=\"p0\"></i>Update A again</li>\n</ul>"));
-        assert_eq!(h.matches("AA==").count(), 1);
-        assert!(h.contains("color:#aa0000") && h.contains("Made with WP Sites HQ"));
-        assert!(
-            !html(
-                &doc,
-                &AppSettings {
-                    white_label: true,
-                    ..s
-                },
-                "T"
-            )
-            .contains("WP Sites HQ")
-        );
+        assert_eq!(stem("हिन्दी बेकरी", m), "हिन्दी-बेकरी-november-2026");
+        assert_eq!(stem("", m), "websites-november-2026");
+        assert!(stem(&"語".repeat(500), m).len() < 200);
     }
 
     fn browser(url: &str) -> std::io::Result<()> {
@@ -1112,112 +942,345 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn a_monthly_report_covers_a_clients_two_sites() {
+    async fn start() -> (tempfile::TempDir, Arc<Core>) {
         let home = tempfile::tempdir().unwrap();
         let opts = Options {
             keychain: Ok(keyring_core::mock::Store::new().unwrap()),
             ..Default::default()
         };
         let core = Core::start(home.path(), opts).await.unwrap();
+        (home, core)
+    }
+
+    fn client(core: &Core, name: &str) -> i64 {
+        let c = Client {
+            id: 0,
+            name: name.into(),
+            email: String::new(),
+            notes: String::new(),
+        };
+        core.save_client(&c).unwrap().id
+    }
+
+    fn text(o: &Opened) -> String {
+        monks_report::html(&words::write(&o.facts, &o.choices, &o.branding))
+    }
+
+    #[tokio::test]
+    async fn a_monthly_report_covers_a_clients_two_sites() {
+        let (_home, core) = start().await;
         let (a, b) = (TestSite::start().await, TestSite::start().await);
         let sa = core.add_site_oauth(&a.url, browser).await.unwrap();
         let sb = core
             .add_site_basic(&b.url, "admin", "abcd efgh ijkl mnop qrst uvwx")
             .await
             .unwrap();
-        a.state().posts.push(json!({ "id": 6, "type": "post", "title": "Old news", "status": "publish", "date": "2026-08-03 09:00:00", "content": "" }));
-        a.state().posts.push(json!({ "id": 5, "type": "post", "title": "Autumn menu", "status": "publish", "date": "2026-10-03 09:00:00", "content": "" }));
+        let post = |id: i64, title: &str, date: &str| {
+            a.state().posts.push(json!({ "id": id, "type": "post", "title": title, "status": "publish", "date": date, "content": "" }));
+        };
+        post(6, "Old news", "2026-08-03 09:00:00");
+        // What a new WordPress starts with, on both kinds of site; and two that only look like it.
+        let slug = |s: &TestSite, id: i64, slug: &str, title: &str| {
+            s.state().posts.push(json!({ "id": id, "type": "post", "title": title, "status": "publish", "slug": slug, "date": "2026-10-01 09:00:00", "content": "" }));
+        };
+        for s in [&a, &b] {
+            slug(s, 1, "hello-world", "Hello world!");
+        }
+        slug(&b, 1, "we-are-open", "We are open");
+        slug(&b, 7, "hello-world", "Hello, new world");
+        post(5, "Autumn menu", "2026-10-03 09:00:00");
         // A busy November after it: October's post is on the second page, newest first.
         for i in 0..25 {
-            a.state().posts.push(json!({ "id": 100 + i, "type": "post", "title": format!("Later {i}"), "status": "publish", "date": "2026-11-02 09:00:00", "content": "" }));
+            post(100 + i, &format!("Later {i}"), "2026-11-02 09:00:00");
         }
-        let c = core
-            .save_client(&Client {
-                id: 0,
-                name: "Corner Bakery".into(),
-                email: String::new(),
-                notes: String::new(),
-            })
-            .unwrap();
-        core.set_site_client(sa.id, Some(c.id)).unwrap();
-        core.set_site_client(sb.id, Some(c.id)).unwrap();
-        let (_, _, start, _, _) = month_range("2026-10").unwrap();
+        let c = client(&core, "Corner Bakery");
+        core.set_site_client(sa.id, Some(c)).unwrap();
+        core.set_site_client(sb.id, Some(c)).unwrap();
+        let update = r#"{"do":"update_plugin","plugin":"woocommerce/woocommerce.php"}"#;
         core.db(|db| {
-            db.execute("INSERT INTO activity (at, actor, site_id, site_name, what, outcome) VALUES (?1, 'human', ?2, 'A', 'Update WooCommerce', 'done')", params![start + 3600, sa.id])?;
-            db.execute("INSERT INTO activity (at, actor, site_id, site_name, what, outcome) VALUES (?1, 'human', ?2, 'A', 'Too early', 'done')", params![start - 3600, sa.id])?;
-            db.execute("INSERT INTO uptime (site_id, at, up, status, ms, error) VALUES (?1, ?2, 1, 200, 300, ''), (?1, ?2 + 60, 0, 500, 300, 'down')", params![sa.id, start + 100])
+            let (start, _) = history::month_span(db, "2026-10")?;
+            db.execute("UPDATE sites SET added_at = ?1", [start - 9 * 86400])?;
+            db.execute("INSERT INTO jobs (id, title, proposed_by) VALUES (900, 'x', 'agent')", [])?;
+            for (label, at, to) in [("Update Shop", start + 3600, "2.0"), ("Update Early", start - 3600, "1.9")] {
+                db.execute(
+                    "INSERT INTO job_items (job_id, site_id, site_name, action, label, from_version, to_version, state, done_at)
+                     VALUES (900, ?1, 'A', ?2, ?3, '1.0', ?4, 'done', ?5)",
+                    params![sa.id, update, label, to, at],
+                )?;
+            }
+            db.execute(
+                "INSERT INTO uptime (site_id, at, up, status, ms, error)
+                 VALUES (?1, ?2, 1, 200, 300, ''), (?1, ?2 + 60, 0, 500, 300, 'down'), (?1, ?2 + 360, 1, 200, 300, '')",
+                params![sa.id, start + 100],
+            )
         })
         .unwrap();
 
-        let out = tempfile::tempdir().unwrap();
         let ask = ReportAsk {
-            client_id: Some(c.id),
-            site_ids: vec![],
+            client_id: Some(c),
             month: "2026-10".into(),
+            zone: "Europe/London".into(),
+            ..Default::default()
         };
-        let r = core.client_report(&ask, out.path()).await.unwrap();
-        assert_eq!(r.sites, 2);
-        assert!(
-            r.html.ends_with("corner-bakery-report-2026-10.html"),
-            "{}",
-            r.html
-        );
-        assert!(r.pdf.ends_with("corner-bakery-report-2026-10.pdf"));
-        let h = &r.preview;
-        assert!(h.contains("Corner Bakery: October 2026"));
-        assert!(h.contains("2026-10-01: Update WooCommerce") && !h.contains("Too early"));
-        assert!(h.contains("50.00% (2 checks)"));
+        let told = Arc::new(std::sync::Mutex::new(vec![]));
+        let t = told.clone();
+        let o = core
+            .report_open(&ask, None, move |id, w| t.lock().unwrap().push((id, w)))
+            .await
+            .unwrap();
+        let told = told.lock().unwrap().clone();
+        for w in ["posts", "shop sales", ""] {
+            assert!(told.contains(&(sa.id, w)), "{told:?}");
+        }
+        assert_eq!(o.facts.sites.len(), 2);
+        let s = o.facts.sites.iter().find(|s| s.url == sa.url).unwrap();
+        assert_eq!((s.days.len(), s.days[0].checks, s.days[0].up), (1, 3, 2));
+        assert_eq!(s.updates.len(), 1);
+        assert_eq!(s.updates[0].to.as_deref(), Some("2.0"));
+        assert!(s.updates[0].by_ai);
+        assert_eq!(s.posts.got().unwrap().list.len(), 1);
+        assert!(s.store.got().is_some() && s.search == Read::Off);
+        let basic = o.facts.sites.iter().find(|s| s.url == sb.url).unwrap();
+        let titles = |s: &monks_report::facts::Site| -> Vec<String> {
+            let list = &s.posts.got().unwrap().list;
+            list.iter().map(|p| p.title.clone()).collect()
+        };
+        assert_eq!(titles(basic), ["We are open", "Hello, new world"]);
+        assert_eq!(basic.store, Read::Off);
+        let h = text(&o);
         assert!(h.contains("Autumn menu") && !h.contains("Old news") && !h.contains("Later 1"));
-        assert!(h.contains("Published (1)"));
-        assert!(h.contains("<h3>Store</h3>") && h.contains("EUR 120.00"));
-        assert!(h.contains("25 failed tries, 2 lockouts"));
-        assert!(h.contains("Logins blocked (last 31 days)"));
-        // Basic mode: no store, no login report, and nothing about Search Console when it's off.
-        assert_eq!(h.matches("<h3>Store</h3>").count(), 1);
-        assert!(!h.contains("Google search"));
-        assert!(r.notes.is_empty(), "{:?}", r.notes);
-        check_pdf_offsets(&std::fs::read(&r.pdf).unwrap());
-        // A second run never overwrites the first.
-        let again = core.client_report(&ask, out.path()).await.unwrap();
+        assert!(h.contains("London time"));
+
+        let out = tempfile::tempdir().unwrap();
+        let r = core
+            .report_save(&o, &o.choices, &o.branding, out.path())
+            .unwrap();
+        assert!(
+            r.pdf.ends_with("corner-bakery-october-2026.pdf"),
+            "{}",
+            r.pdf
+        );
+        assert!(std::fs::read(&r.pdf).unwrap().starts_with(b"%PDF-"));
+        assert!(
+            std::fs::read_to_string(&r.html)
+                .unwrap()
+                .contains("Autumn menu")
+        );
+        let next = core
+            .report_save(&o, &o.choices, &o.branding, out.path())
+            .unwrap();
+        assert!(next.html.ends_with("corner-bakery-october-2026 (2).html"));
+        let past = core.reports().unwrap();
+        assert_eq!(
+            (past.len(), past[0].id, past[0].sites, past[0].here),
+            (2, next.id, 2, true)
+        );
+        assert!(core.report_files().contains(Path::new(&r.pdf)));
+        std::fs::remove_file(&next.pdf).unwrap();
+        assert!(!core.reports().unwrap()[0].here);
+
+        // Something is known now that wasn't: making it again says so.
+        core.db(|db| {
+            let (start, _) = history::month_span(db, "2026-10")?;
+            db.execute(
+                "INSERT INTO job_items (job_id, site_id, site_name, action, label, from_version, to_version, state, done_at)
+                 VALUES (900, ?1, 'A', '{\"do\":\"update_core\"}', 'x', '6.8', '6.9', 'done', ?2)",
+                params![sa.id, start + 7200],
+            )
+        })
+        .unwrap();
+        let again = core
+            .report_open(&ReportAsk::default(), Some(r.id), |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(again.ask.month, "2026-10");
         assert!(
             again
-                .html
-                .ends_with("corner-bakery-report-2026-10 (2).html")
+                .changed
+                .iter()
+                .any(|(_, then, now)| then == "1" && now == "2"),
+            "{:?}",
+            again.changed
         );
 
-        assert!(
-            core.client_report(
-                &ReportAsk {
-                    month: "2026-10".into(),
-                    ..Default::default()
-                },
-                out.path()
-            )
-            .await
-            .is_err()
+        // More newer posts than are read back: said, not taken for a month without any.
+        for i in 0..200 {
+            post(1000 + i, "Newer", "2026-12-02 09:00:00");
+        }
+        let far = core.report_open(&ask, None, |_, _| {}).await.unwrap();
+        let s = far.facts.sites.iter().find(|s| s.url == sa.url).unwrap();
+        assert!(matches!(s.posts, Read::Failed(_)), "{:?}", s.posts);
+        assert!(text(&far).contains("read what was published in October"));
+        core.delete_client(c).unwrap();
+        assert_eq!(
+            core.reports().unwrap()[1].client,
+            "Corner Bakery",
+            "a client removed since"
         );
-        assert!(
-            core.client_report(
-                &ReportAsk {
-                    month: "Oct".into(),
-                    site_ids: vec![sa.id],
-                    ..Default::default()
-                },
-                out.path()
-            )
-            .await
-            .is_err()
-        );
+
+        for bad in [
+            ReportAsk {
+                month: "2026-10".into(),
+                ..Default::default()
+            },
+            ReportAsk {
+                month: "Oct".into(),
+                site_ids: vec![sa.id],
+                ..Default::default()
+            },
+            ReportAsk {
+                month: "2099-10".into(),
+                site_ids: vec![sa.id],
+                ..Default::default()
+            },
+        ] {
+            assert!(
+                core.report_open(&bad, None, |_, _| {}).await.is_err(),
+                "{bad:?}"
+            );
+        }
     }
 
-    #[test]
-    fn the_security_line_names_only_what_was_found() {
-        assert_eq!(problems(1, 0, 0), "1 known vulnerability");
-        assert_eq!(
-            problems(2, 1, 3),
-            "2 known vulnerabilities, 1 abandoned plugin, changed files in 3 places"
+    #[tokio::test]
+    async fn a_site_that_does_not_answer_is_named_and_the_rest_is_kept() {
+        let (_home, core) = start().await;
+        let a = TestSite::start().await;
+        let sa = core.add_site_oauth(&a.url, browser).await.unwrap();
+        core.db(|db| db.execute("UPDATE sites SET url = 'http://127.0.0.1:1', api_url = 'http://127.0.0.1:1/wp-json/'", []))
+            .unwrap();
+        // Lost contact while it was down, in a month that is over.
+        core.db(|db| {
+            let (start, _) = history::month_span(db, "2026-10")?;
+            db.execute("UPDATE sites SET added_at = ?1", [start])?;
+            db.execute(
+                "INSERT INTO downtime (site_id, started, last_down, reason) VALUES (?1, ?2, ?3, 'No answer')",
+                params![sa.id, start + 7200, start + 9000],
+            )
+        })
+        .unwrap();
+        let ask = ReportAsk {
+            site_ids: vec![sa.id],
+            month: "2026-10".into(),
+            ..Default::default()
+        };
+        let o = core.report_open(&ask, None, |_, _| {}).await.unwrap();
+        let s = &o.facts.sites[0];
+        assert!(s.posts.failed().is_some() && s.store.failed().is_some());
+        assert!(
+            s.outages[0].cut && s.outages[0].to.is_some(),
+            "not still down: nobody looked"
         );
-        assert_eq!(problems(0, 0, 1), "changed files in 1 place");
+        assert!(!words::misses(&o.facts).is_empty());
+        // The window didn't say its zone: the system's own name, and an offset only without one.
+        match system_zone() {
+            Some(z) => assert_eq!(o.facts.zone, z),
+            None => assert!(o.facts.zone.starts_with("UTC"), "{}", o.facts.zone),
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("not-there");
+        std::fs::write(&gone, "a file, not a folder").unwrap();
+        assert!(
+            core.report_save(&o, &o.choices, &o.branding, &gone)
+                .is_err()
+        );
+        assert!(core.reports().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn branding_from_before_is_kept_and_a_client_can_have_their_own() {
+        let (_home, core) = start().await;
+        let (a, b) = (client(&core, "A"), client(&core, "B"));
+        // As 0.7.0 saved it.
+        core.save_app_settings(&AppSettings {
+            report_name: "Studio North".into(),
+            report_footer: "hello@north.test".into(),
+            report_accent: "#1f6feb".into(),
+            white_label: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let (all, own) = core.report_branding(Some(a)).unwrap();
+        assert_eq!(
+            (
+                &*all.name,
+                &*all.contact,
+                &*all.accent,
+                all.white_label,
+                own
+            ),
+            ("Studio North", "hello@north.test", "#1f6feb", true, false)
+        );
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><rect width=\"9\" height=\"9\"/></svg>";
+        core.report_logo(None, Some(svg)).unwrap();
+        assert!(core.report_logo(None, Some(b"not a picture")).is_err());
+        assert!(core.report_branding(Some(b)).unwrap().0.logo.is_some());
+
+        let mut mine = core.report_own_branding(a, true).unwrap();
+        assert!(mine.logo.is_some(), "starts from everyone's");
+        mine.name = "Kitchen Table".into();
+        let ask = |c, m: &str| ReportAsk {
+            client_id: Some(c),
+            month: m.into(),
+            ..Default::default()
+        };
+        let choices = Choices {
+            note: "Busy month.".into(),
+            off: vec!["speed".into()],
+            letter: true,
+            ..Default::default()
+        };
+        core.report_keep(&ask(a, "2026-10"), &choices, &mine)
+            .unwrap();
+        core.report_logo(Some(a), None).unwrap();
+        let (got, own) = core.report_branding(Some(a)).unwrap();
+        assert_eq!((&*got.name, got.logo, own), ("Kitchen Table", None, true));
+        let (rest, own) = core.report_branding(Some(b)).unwrap();
+        assert_eq!(
+            (&*rest.name, rest.logo.is_some(), own),
+            ("Studio North", true, false)
+        );
+        assert_eq!(core.app_settings().unwrap().report_name, "Studio North");
+        // A colour that isn't one is refused, for one client as for all.
+        for c in [a, b] {
+            let bad = Branding {
+                accent: "red;}".into(),
+                ..mine.clone()
+            };
+            assert!(
+                core.report_keep(&ask(c, "2026-10"), &choices, &bad)
+                    .is_err()
+            );
+        }
+
+        // What was chosen comes back; the note was only about October.
+        let site = TestSite::start().await;
+        let s = core.add_site_oauth(&site.url, browser).await.unwrap();
+        core.set_site_client(s.id, Some(a)).unwrap();
+        let o = core
+            .report_open(&ask(a, "2026-10"), None, |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(o.choices, choices);
+        let o = core
+            .report_open(&ask(a, "2026-09"), None, |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!((&*o.choices.note, o.choices.letter), ("", true));
+        // Changing September's report leaves October's note alone.
+        core.report_keep(&ask(a, "2026-09"), &o.choices, &o.branding)
+            .unwrap();
+        let o = core
+            .report_open(&ask(a, "2026-10"), None, |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(o.choices.note, "Busy month.");
+
+        core.report_own_branding(a, false).unwrap();
+        let (back, own) = core.report_branding(Some(a)).unwrap();
+        assert_eq!(
+            (&*back.name, back.logo.is_some(), own),
+            ("Studio North", true, false)
+        );
     }
 }

@@ -151,7 +151,7 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border-radius
 .day:disabled { color: var(--text-3); text-decoration: line-through; opacity: 1; }
 .months { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-1); }
 .months .day { height: 40px; }
-.cal-foot { display: flex; justify-content: space-between; margin-top: var(--sp-2); padding-top: var(--sp-2); border-top: 1px solid var(--line); }
+.cal-foot { display: flex; align-items: center; justify-content: space-between; margin-top: var(--sp-2); padding-top: var(--sp-2); border-top: 1px solid var(--line); }
 
 /* Number, search, tags, colour, files */
 .num-in { display: inline-flex; align-items: center; gap: var(--sp-1); }

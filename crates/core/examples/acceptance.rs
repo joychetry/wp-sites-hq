@@ -754,13 +754,21 @@ async fn main() -> Res<()> {
                 .ok_or("no such client")?;
             let ask = monks_core::report::ReportAsk {
                 client_id: Some(c.id),
-                site_ids: vec![],
                 month: arg(1)?.into(),
+                // As the window names it.
+                zone: monks_core::report::system_zone().unwrap_or_default(),
+                ..Default::default()
             };
-            let r = core.client_report(&ask, Path::new(arg(2)?)).await?;
+            let o = core
+                .report_open(&ask, None, |id, what| eprintln!("site {id}: {what}"))
+                .await?;
+            let r = core.report_save(&o, &o.choices, &o.branding, Path::new(arg(2)?))?;
             println!(
-                "sites {}\nhtml {}\npdf {}\nnotes {:?}",
-                r.sites, r.html, r.pdf, r.notes
+                "sites {}\nhtml {}\npdf {}\nmissing {:?}",
+                o.facts.sites.len(),
+                r.html,
+                r.pdf,
+                monks_report::words::misses(&o.facts)
             );
             Ok(())
         }
