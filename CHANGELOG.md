@@ -40,6 +40,7 @@ All notable changes to WP Sites HQ. The format follows
 - "Check again" and "Check all sites" stay busy until the answer is settled.
 
 ### Fixes
+- On Windows, WP Sites HQ could say "Access is denied" when it started just as its background process was stopping. It now waits a moment for it.
 - A vulnerability list or domain registry that was busy, or answered with nothing, could make a known problem or date disappear. What was last known now stays until there is a real answer.
 - The bar at the top broke into two rows in a window under about 1200 pixels wide.
 - Overview, Sites, the sidebar and Monitoring could disagree about whether a site was down. They now show the same check.

@@ -453,7 +453,18 @@ mod sys {
         let name = pipe_name(home);
         let sa = owner_only()?;
         // first_pipe_instance: fail if anyone else already owns this name.
-        let mut server = create(&name, &sa, true)?;
+        // A core that just stopped lets go of the lock (which we hold) a moment before
+        // its pipe, so wait for it. The name is still only taken when nobody owns it.
+        let mut tries = 0;
+        let mut server = loop {
+            match create(&name, &sa, true) {
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied && tries < 100 => {
+                    tries += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                made => break made?,
+            }
+        };
         Ok(tokio::spawn(async move {
             loop {
                 let connected = server.connect().await.is_ok();
