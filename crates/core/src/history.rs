@@ -399,10 +399,30 @@ pub fn first_compared(c: &Connection, site: i64, version: &str, now: i64) -> rus
         "UPDATE security SET wordpress = 1 WHERE site_id = ?1 AND wordpress = 0",
         [site],
     )?;
-    if let (Some(v), 1) = (found, mine) {
-        add(c, site, &v, now, false)?;
+    if mine == 0 {
+        return Ok(());
     }
-    Ok(())
+    // 0.7.1 did compare WordPress, so its row can be here: one problem, in today's words.
+    let open: Option<i64> = c
+        .query_row(
+            "SELECT id FROM security_found
+             WHERE site_id = ?1 AND kind = 'wordpress' AND gone_at IS NULL ORDER BY id LIMIT 1",
+            [site],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match (found, open) {
+        (Some(v), Some(id)) => save(c, id, &v).map(drop),
+        (Some(v), None) => add(c, site, &v, now, false).map(drop),
+        // Updated since: over, without a word about when.
+        (None, Some(id)) => c
+            .execute(
+                "UPDATE security_found SET gone_at = ?2, gone_to = ?3 WHERE id = ?1",
+                params![id, now, version],
+            )
+            .map(drop),
+        (None, None) => Ok(()),
+    }
 }
 
 /// A security scan is done: keep what it found, and what the one before found that is gone.
@@ -1008,6 +1028,50 @@ mod tests {
         assert_eq!((f.len(), f[1].is_new), (2, true));
         let s = scans(c, 1, 0, i64::MAX).unwrap();
         assert_eq!((s.count, s.partial, s.without_wordpress), (32, 1, 1));
+    }
+
+    /// 0.7.1 already saw a vulnerable WordPress, in its own words, and migration 14 made a row of it.
+    #[test]
+    fn what_0_7_1_found_in_wordpress_stays_one_problem() {
+        let day = 86_400;
+        for (version, answer, open, gone) in [
+            // Still on it: the same row, with the count.
+            (
+                "7.1.3",
+                r#"{"core":"7.1.3","vulnerability":[{"name":"7.1.3","source":[{"id":"a","name":"A"}]},{"name":"7.1.3","source":[{"id":"b","name":"B"}]}]}"#,
+                Some(2),
+                0,
+            ),
+            // Updated before V1 was started: over.
+            ("7.2", r#"{"core":"7.2","vulnerability":null}"#, None, 1),
+        ] {
+            let (_d, s) = db();
+            let c = s.conn();
+            c.execute_batch(
+                "INSERT INTO security (site_id, checked_at, report) VALUES (1, 5, '{}');
+                 INSERT INTO security_found (site_id, kind, item, name, title, severity, installed, fixed_in, found_at, is_new)
+                 VALUES (1, 'wordpress', '', 'WordPress', 'WordPress 7.1.3 has 46 known vulnerabilities', 'high', '7.1.3', '7.2', 5, 0);",
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO lookups (key, fetched_at, body) VALUES (?1, unixepoch(), ?2)",
+                params![format!("core/{version}"), answer],
+            )
+            .unwrap();
+            for t in 1..4 {
+                first_compared(c, 1, version, t * day).unwrap();
+            }
+            let count = |sql: &str| -> i64 { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+            assert_eq!(count("SELECT count(*) FROM security_found"), 1, "{version}");
+            assert_eq!(
+                count("SELECT count(*) FROM security_found WHERE gone_at IS NOT NULL"),
+                gone
+            );
+            if let Some(n) = open {
+                assert_eq!(count("SELECT count FROM security_found"), n);
+                assert_eq!(count("SELECT found_at FROM security_found"), 5);
+            }
+        }
     }
 
     #[test]
