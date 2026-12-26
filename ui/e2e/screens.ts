@@ -34,6 +34,29 @@ const alerts = async (page: Page) => {
   await page.getByRole("dialog", { name: "Alerts" }).waitFor();
 };
 
+// Update rules: what is on hold, the row menu, What's new, the review and a queued job.
+const held = (page: Page) => nav("Updates")(page).then(() => page.getByRole("button", { name: "Show the updates on hold" }).click());
+const rowMenu = (site: string, name?: string) => async (page: Page) => {
+  await nav("Updates")(page);
+  await page.getByRole("button", { name: name ? `More for ${name} on` : new RegExp(`^More for .* on ${site}$`) }).filter({ visible: true }).first().click();
+};
+const whatsNew = (name: string, until?: string) => async (page: Page) => {
+  await rowMenu("", name)(page);
+  await page.getByRole("menuitem", { name: "What's new" }).click();
+  if (until) await page.getByRole("dialog").getByText(until).first().waitFor();
+};
+const review = async (page: Page) => {
+  await nav("Updates")(page);
+  await page.getByRole("button", { name: /^Update all/ }).click();
+  await page.getByRole("button", { name: /^Review/ }).click();
+};
+const queuedJob = async (page: Page) => {
+  await nav("Updates")(page);
+  await page.getByRole("button", { name: /^Open: / }).click();
+  await page.getByRole("dialog", { name: /: queued$/ }).waitFor();
+};
+const rulesCard = (page: Page) => nav("Settings")(page).then(() => page.getByRole("heading", { name: "Update rules" }).scrollIntoViewIfNeeded());
+
 /** Add a site fails, and Find out why opens the connection check over it. */
 const findOut = async (page: Page) => {
   await nav("Sites")(page);
@@ -1001,6 +1024,52 @@ export const SCREENS: Screen[] = [
       await page.getByRole("button", { name: "Check this computer" }).scrollIntoViewIfNeeded();
     },
   },
+  { name: "rules-updates", fixture: "rules", open: held },
+  { name: "rules-updates-own", fixture: "allheld", open: held },
+  { name: "rules-menu", fixture: "rules", open: rowMenu("Corner Bakery") },
+  { name: "rules-ignore-fix", open: (page) => rowMenu("", "WooCommerce")(page).then(() => page.getByRole("menuitem", { name: "Ignore version 10.3.0" }).click()) },
+  { name: "rules-news", open: whatsNew("WooCommerce", "10.2.1") },
+  { name: "rules-news-loading", open: whatsNew("Akismet Anti-spam: Spam Protection") },
+  { name: "rules-news-failed", fixture: "window", open: whatsNew("Yoast SEO", "WordPress.org didn't answer.") },
+  { name: "rules-news-none", open: whatsNew("Twenty Twenty-Five", "This maker doesn't share its changes with WordPress.") },
+  { name: "rules-news-wordpress", open: whatsNew("WordPress", "WordPress describes each release on its own page.") },
+  { name: "rules-pick", fixture: "rules", open: (page) => nav("Updates")(page).then(() => page.getByRole("button", { name: /^Update all/ }).click()) },
+  { name: "rules-review", fixture: "rules", open: review },
+  { name: "rules-review-queue", fixture: "window", open: review },
+  { name: "rules-queued-list", fixture: "missed", open: (page) => nav("Updates")(page).then(() => page.getByRole("region", { name: "Waiting for the update window" }).scrollIntoViewIfNeeded()) },
+  { name: "rules-queued", fixture: "window", open: queuedJob },
+  { name: "rules-run-now", fixture: "window", open: (page) => queuedJob(page).then(() => page.getByRole("button", { name: "Run now" }).click()) },
+  { name: "rules-settings", fixture: "rules", open: rulesCard },
+  { name: "rules-settings-window", fixture: "window", open: rulesCard },
+  {
+    name: "rules-site",
+    fixture: "own",
+    open: async (page) => {
+      await nav("Sites")(page);
+      await page.getByRole("gridcell", { name: /^Corner Bakery / }).click();
+      await page.getByRole("heading", { name: "Update rules" }).scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "rules-site-edit",
+    fixture: "own",
+    open: async (page) => {
+      await nav("Sites")(page);
+      await page.getByRole("gridcell", { name: /^Corner Bakery / }).click();
+      await page.getByRole("button", { name: "Change", exact: true }).first().click();
+      await page.getByRole("button", { name: "Save for this site" }).scrollIntoViewIfNeeded();
+    },
+  },
+  { name: "rules-security", fixture: "rules", open: (page) => nav("Security")(page).then(() => page.getByRole("list", { name: "Fixes on hold" }).scrollIntoViewIfNeeded()) },
+  {
+    name: "rules-plugins",
+    fixture: "rules",
+    open: async (page) => {
+      await nav("Plugins")(page);
+      await page.getByRole("button", { name: /^Akismet.* on MC A:/ }).click();
+    },
+  },
+  { name: "rules-alerts", fixture: "missed", open: alerts },
   { name: "loading", fixture: "loading" },
   { name: "error", fixture: "error" },
   ...FIRST,
