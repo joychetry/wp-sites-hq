@@ -6,7 +6,7 @@ import { Button } from "../components/ui";
 import { Page } from "../components/page";
 
 const NEWS = [
-  ["WordPress itself is checked for known problems", "Earlier versions compared plugins and themes, but missed WordPress. If you relied on that, look at Security now.", "Security"],
+  ["WordPress itself is checked for known problems", "Versions up to 0.7.0 compared plugins and themes, but missed WordPress. If you relied on that, look at Security now.", "Security"],
   ["Down means down", "A site counts as down only after three failed checks in a row. While this computer is offline, no site is marked down.", "Monitoring"],
   ["Safer updates", "The app checks the pages you choose before and after each update. If a plugin or theme breaks one, its old version goes back. WordPress can't be put back: the app says what broke.", "Updates"],
   ["Reports for clients, new from the ground up", "Your logo and colour, a summary in plain sentences, and a preview that shows the real pages.", "Reports"],
