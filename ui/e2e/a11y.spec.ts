@@ -474,7 +474,7 @@ test("a finished job lists every change under the progress bar", async ({ page }
 
 test("a vulnerable plugin is fixed from the keyboard, through the plan", async ({ page }) => {
   await show(page, SCREENS.find((s) => s.name === "security")!, "light");
-  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Security 2 known vulnerabilities" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Security 2 security problems" })).toBeVisible();
   await page.getByRole("button", { name: "Read more about WooCommerce < 10.3.0 - Authenticated (Shop Manager+) Stored Cross-Site Scripting via product reviews" }).focus();
   // The update comes first in the card, Read more after it.
   await page.keyboard.press("Shift+Tab");

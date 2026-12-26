@@ -10,9 +10,9 @@ import { SiteStatus, SiteTile } from "../components/SiteTile";
 import { PkgTile, pkgNamed } from "../components/PkgTile";
 import type { PlanRow } from "../components/JobSheet";
 import { toolLabel } from "./ClassicMonks";
-import { attention, endings, toFix, vulnerablePlugins } from "../fleet";
+import { attention, endings, securityFixes, toFix } from "../fleet";
 import { Page } from "../components/page";
-import { dayTime, speed } from "../format";
+import { dayTime, speed, vulnTitle } from "../format";
 
 export { attention, summary } from "../fleet";
 
@@ -312,7 +312,9 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
   const mon = new Map(monitors.map((m) => [m.site_id, m]));
   // Sites that need you first, then the rest, as many as fit a glance.
   const listed = [...needs, ...sites.filter((s) => !attention(s))].slice(0, SHOW_SITES);
-  const plugins = vulnerablePlugins(reports.filter((r) => ids.has(r.site_id)));
+  const scanned = reports.filter((r) => ids.has(r.site_id));
+  const security = securityFixes(scanned);
+  const fixIn = (v: (typeof vulns)[number]) => (v.kind === "wordpress" ? v.todo : v.fixed_in ? `Fixed in ${v.fixed_in}.` : "");
   const ending = endings(sites, monitors);
   const fixes = toFix(needs.length, ending.length, vulns.length, live.length, waiting.length);
   if (sites.length === 0)
@@ -349,11 +351,15 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
             ]}
           />
         </Stat>
-        <Stat label="Vulnerable plugins" icon="shield" tone="danger" n={plugins} unit={plugins ? (plugins === 1 ? "needs a fix" : "need a fix") : "none known"}>
+        <Stat label="Security fixes" icon="shield" tone="danger" n={security} unit={security ? "needed" : "none known"}>
           <p className="stat-note">
             {vulns.length === 0
-              ? "The last scan found none."
-              : `${vulns[0].name} on ${vulns[0].site}.${vulns[0].fixed_in ? ` Fixed in ${vulns[0].fixed_in}.` : ""}`}
+              ? scanned.length === 0
+                ? "Not scanned yet."
+                : scanned.some((r) => r.unanswered)
+                  ? "None found, but not everything could be checked."
+                  : "The last scan found none."
+              : `${vulns[0].name} on ${vulns[0].site}. ${fixIn(vulns[0])}`}
           </p>
         </Stat>
         <Stat label="Waiting on you" icon="message" tone="neutral" n={approvals + live.length} unit={approvals + live.length === 1 ? "decision" : "decisions"}>
@@ -428,7 +434,7 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
                 <Fix
                   icon="shield"
                   tone="danger"
-                  title={vulns.length === 1 ? `${vulns[0].name} ${vulns[0].installed} has a known vulnerability` : `${vulns.length} known vulnerabilities`}
+                  title={vulns.length === 1 ? vulnTitle(vulns[0]) : `${vulns.length} security problems`}
                   action={
                     <Button arrow small onClick={() => onGo("Security")}>
                       Open Security
@@ -436,7 +442,7 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
                   }
                 >
                   {vulns.length === 1
-                    ? `On ${vulns[0].site}.${vulns[0].fixed_in ? ` Fixed in ${vulns[0].fixed_in}.` : " No fix yet."}`
+                    ? `On ${vulns[0].site}. ${fixIn(vulns[0]) || "No fix yet."}`
                     : `On ${plural(new Set(vulns.map((v) => v.site)).size, "site")}. Security shows each one and its fix.`}
                 </Fix>
               )}

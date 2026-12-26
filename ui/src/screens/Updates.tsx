@@ -5,7 +5,7 @@ import "../styles/screens/updates.css";
 import { ago, api, blocked, siteStatus, type SecurityReport, type Site, type SiteInventory, type Vulnerability } from "../api";
 import { Button, Details, Glyph, HeadActions, Icon, Status } from "../components/ui";
 import { askOpenSite, askSignIn } from "../components/feedback";
-import { byName, vulnSummary } from "../format";
+import { byName, vulnSummary, vulnTitle } from "../format";
 import { SiteTile } from "../components/SiteTile";
 import { ChangeTile } from "../components/PkgTile";
 import { Empty, toast } from "../components/feedback";
@@ -32,10 +32,14 @@ function unseen(sites: Site[], inventory: Map<number, SiteInventory>): [Site, st
 /** The known vulnerability this update fixes, from the site's last security check. */
 export function fixes(r: Row, report: SecurityReport | undefined): Vulnerability | undefined {
   const a = r.change.action;
+  // WordPress: when the version offered is known to have fewer than the one that runs.
+  if (a.do === "update_core")
+    return report?.vulnerabilities.find((v) => v.kind === "wordpress" && v.installed === r.from && v.offer?.version === r.to && (v.offer?.left ?? Infinity) < (v.count ?? 1));
   const id = a.do === "update_plugin" ? a.plugin : a.do === "update_theme" ? a.theme : null;
   return report?.vulnerabilities.find(
     (v) =>
-      (a.do === "update_core" ? v.kind === "wordpress" : v.id === id && v.kind !== "wordpress") &&
+      v.id === id &&
+      v.kind !== "wordpress" &&
       !!v.fixed_in &&
       !!r.to &&
       r.to.localeCompare(v.fixed_in, undefined, { numeric: true }) >= 0,
@@ -254,7 +258,7 @@ export function Updates({ sites, inventory, reports = [], onPlan }: Props) {
               <span className="st pill danger">{plural(security.length, "security fix", "security fixes")}</span>
             </div>
             <p className="dim">
-              {security.length === 1 ? "This update fixes a known vulnerability" : "These updates fix known vulnerabilities"}, from the last
+              {security.length === 1 ? "This update fixes known problems" : "These updates fix known problems"}, from the last
               security check. Run {security.length === 1 ? "it" : "them"} first.
             </p>
             <ul className="upd-fixes">
@@ -264,8 +268,16 @@ export function Updates({ sites, inventory, reports = [], onPlan }: Props) {
                     {r.name} {r.to}
                   </b>{" "}
                   on {r.site}
-                  <small>{vulnSummary(r.vuln!.title)}</small>
-                  <Details>{r.vuln!.title}</Details>
+                  {r.vuln!.kind === "wordpress" ? (
+                    <small>
+                      {vulnTitle(r.vuln!)}.{r.vuln!.offer!.left! > 0 && ` ${r.to} still has ${r.vuln!.offer!.left}.`}
+                    </small>
+                  ) : (
+                    <>
+                      <small>{vulnSummary(r.vuln!.title)}</small>
+                      <Details>{r.vuln!.title}</Details>
+                    </>
+                  )}
                 </li>
               ))}
             </ul>

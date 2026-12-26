@@ -44,6 +44,7 @@ const REPORTS: SecurityReport[] = [
     vulnerabilities: [
       { kind: "plugin", id: "woocommerce/woocommerce.php", name: "WooCommerce", installed: "9.1", title: "WooCommerce < 9.1.2 - Unauthenticated SQL Injection", severity: "critical", fixed_in: "9.1.2", link: null },
       { kind: "plugin", id: "form/form.php", name: "Form", installed: "2.0", title: "Form < 2.1 - Stored XSS", severity: "low", fixed_in: null, link: null },
+      { kind: "wordpress", id: "", name: "WordPress", installed: "7.1.3", title: "Known vulnerabilities", severity: null, fixed_in: null, link: null, count: 46, urgent: true, offer: { version: "7.2", left: 0 }, todo: "Update to 7.2, which has none known." },
     ],
   },
 ];
@@ -57,6 +58,7 @@ const ALERTS = [
   alert(4, "certificate", 3, "warning", "The certificate ends in 12 days", "studio-north.com. Free certificates usually renew by themselves before this. Check it with the host.", { seen: true }),
   alert(5, "sign_in", 4, "warning", "Book Club needs you to sign in again", "Checks, updates and reports leave it out until then.", { seen: true }),
   alert(6, "vulnerability", 2, "info", "Form 2.0 has a known vulnerability", "On Flower Shop. No fix yet.", { seen: true }),
+  alert(7, "vulnerability", 2, "danger", "WordPress 7.1.3 has 46 known vulnerabilities", "On Flower Shop. Update to 7.2, which has none known.", { seen: true }),
 ];
 const SETTINGS: AppSettings = {
   report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false,
@@ -104,7 +106,7 @@ test("the bell, Overview, Monitoring and Security agree on one set of facts", as
   await waitFor(() => expect(todo).toHaveTextContent("The certificate ends in 12 days"));
   expect(todo).toHaveTextContent("Corner Bakery: DownThe home page answered 503.");
   expect(todo).toHaveTextContent("Book Club: Sign-in expired");
-  expect(todo).toHaveTextContent("2 known vulnerabilitiesOn 1 site.");
+  expect(todo).toHaveTextContent("3 security problemsOn 1 site.");
   // The dates are told in the same words here and in the list.
   for (const a of ALERTS.filter((a) => ["certificate", "domain"].includes(a.kind))) expect(within(todo).getByText(a.title)).toBeInTheDocument();
   // Two sites, two dates and one row for the vulnerabilities; the sidebar counts the same.
@@ -121,8 +123,11 @@ test("the bell, Overview, Monitoring and Security agree on one set of facts", as
   // 40 days is nothing to say anywhere.
   expect(within(line("Flower Shop")).getByText("Certificate: 40 days left").closest(".st")).toHaveClass("ok");
   go("Security");
-  expect(await screen.findByRole("button", { name: /^Security ?2 ?known vulnerabilities$/ })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /^Security ?3 ?security problems$/ })).toBeInTheDocument();
   expect((await screen.findAllByText(/WooCommerce/)).length).toBeGreaterThan(0);
+  // WordPress in the alert's own words, once, whatever its version has.
+  expect(await screen.findByRole("heading", { name: ALERTS[6].title })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Security at a glance" })).toHaveTextContent("Security problems3 on 1 site");
 });
 
 test("opening the sheet clears the count and keeps the list", async () => {
@@ -131,16 +136,16 @@ test("opening the sheet clears the count and keeps the list", async () => {
   const sheet = await open("Alerts, 3 new");
   await waitFor(() => expect(screen.getByRole("button", { name: "Alerts", hidden: true })).toBeInTheDocument());
   const list = rows(sheet);
-  expect(list).toHaveLength(6);
+  expect(list).toHaveLength(7);
   expect(list[0]).toHaveTextContent("UrgentCorner Bakery2 hours agoCorner Bakery is downThe home page answered 503.Open Monitoring");
   expect(list[3]).toHaveTextContent(/^Soon/);
   expect(list[5]).toHaveTextContent(/^Note/);
-  expect(within(sheet).getByRole("tab", { name: /^Open ?6$/ })).toHaveAttribute("aria-selected", "true");
+  expect(within(sheet).getByRole("tab", { name: /^Open ?7$/ })).toHaveAttribute("aria-selected", "true");
   // One that comes in while you look is seen too, and seeing nothing new asks nothing.
   expect(calls("alerts_seen")).toHaveLength(1);
-  core.list = [alert(7, "down", 2, "danger", "Flower Shop is down", "No answer."), ...core.list!];
+  core.list = [alert(17, "down", 2, "danger", "Flower Shop is down", "No answer."), ...core.list!];
   await act(async () => fire());
-  await waitFor(() => expect(rows(sheet)).toHaveLength(7));
+  await waitFor(() => expect(rows(sheet)).toHaveLength(8));
   await waitFor(() => expect(calls("alerts_seen")).toHaveLength(2));
 });
 
@@ -171,13 +176,13 @@ test("the sheet works from the keyboard: hide, focus on the next row, undo, Esc"
   more.focus();
   fireEvent.keyDown(more, { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("menuitem", { name: "Don't remind me" }));
-  await waitFor(() => expect(rows(sheet)).toHaveLength(5));
+  await waitFor(() => expect(rows(sheet)).toHaveLength(6));
   expect(calls("alert_hide")).toEqual([["alert_hide", { id: 1, on: true }]]);
   expect(within(sheet).getByRole("button", { name: "More for: WooCommerce 9.1 has a known vulnerability" })).toHaveFocus();
-  expect(within(sheet).getByRole("tab", { name: /^Open ?5$/ })).toBeInTheDocument();
+  expect(within(sheet).getByRole("tab", { name: /^Open ?6$/ })).toBeInTheDocument();
   expect(sheet).toHaveTextContent("1 hidden");
   fireEvent.click(screen.getAllByRole("button", { name: "Undo" })[0]);
-  await waitFor(() => expect(rows(sheet)).toHaveLength(6));
+  await waitFor(() => expect(rows(sheet)).toHaveLength(7));
   const tab = within(sheet).getByRole("tab", { name: /^Open/ });
   tab.focus();
   fireEvent.keyDown(tab, { key: "ArrowRight" });
@@ -192,9 +197,9 @@ test("hidden alerts are out of the count, one click away, and can come back", as
   render(<App />);
   const sheet = await open("Alerts, 1 new");
   expect(rows(sheet)).toHaveLength(1);
-  expect(sheet).toHaveTextContent("5 hidden");
+  expect(sheet).toHaveTextContent("6 hidden");
   fireEvent.click(within(sheet).getByRole("button", { name: "Show" }));
-  expect(rows(sheet, "Hidden alerts")).toHaveLength(5);
+  expect(rows(sheet, "Hidden alerts")).toHaveLength(6);
   fireEvent.click(within(sheet).getByRole("button", { name: "More for: Corner Bakery is down" }));
   fireEvent.click(await screen.findByRole("menuitem", { name: "Remind me again" }));
   await waitFor(() => expect(rows(sheet)).toHaveLength(2));
@@ -220,7 +225,7 @@ test("loading, a failed read, nothing open, and offline each say so", async () =
   render(<App />);
   const off = await open("Alerts, 3 new");
   expect(off).toHaveTextContent("This computer is offline. Checks are paused. The list shows what was last known.");
-  expect(rows(off)).toHaveLength(6);
+  expect(rows(off)).toHaveLength(7);
 });
 
 test("past alerts are fixed, dated by when they ended, with nothing left to do", async () => {

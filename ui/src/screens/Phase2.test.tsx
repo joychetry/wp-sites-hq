@@ -80,6 +80,18 @@ test("Updates marks an update that fixes a known vulnerability, and only when th
   expect(screen.getByText("Action needed")).toBeInTheDocument();
 });
 
+test("Updates marks a WordPress update as a fix only when the version offered is known to have fewer", () => {
+  const report = (offer: { version: string | null; left: number | null } | null) => ({ site_id: 1, checked_at: 0, vulnerabilities: [{ kind: "wordpress" as const, id: "", name: "WordPress", installed: "7.1.3", title: "x", severity: null, fixed_in: null, link: null, count: 46, urgent: true, offer, todo: "" }], abandoned: [], checksums: null, notes: [] });
+  const [core] = updatesOf(A, INV.get(1));
+  expect(fixes(core, report({ version: "7.1.4", left: 24 }))).toBeDefined();
+  expect(fixes(core, report({ version: "7.1.4", left: 46 }))).toBeUndefined();
+  expect(fixes(core, report({ version: "7.1.4", left: null }))).toBeUndefined();
+  expect(fixes(core, report({ version: "7.2", left: 0 }))).toBeUndefined();
+  expect(fixes(core, report(null))).toBeUndefined();
+  render(<HeadSlot.Provider value={document.body}><Updates sites={[A]} inventory={INV} reports={[report({ version: "7.1.4", left: 24 })]} onPlan={vi.fn()} /></HeadSlot.Provider>);
+  expect(screen.getByText(/WordPress 7\.1\.3 has 46 known vulnerabilities\. 7\.1\.4 still has 24\./)).toBeInTheDocument();
+});
+
 test("updatesOf skips sites that need a sign-in or can't see updates", () => {
   expect(updatesOf(site({ sign_in_again: true }), INV.get(1))).toEqual([]);
   expect(updatesOf(BASIC, INV.get(3))).toEqual([]);

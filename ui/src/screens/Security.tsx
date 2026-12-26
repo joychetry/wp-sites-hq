@@ -1,23 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Security: known vulnerabilities, abandoned plugins and changed files on every site.
 import "../styles/screens/security.css";
-import { useState } from "react";
-import { ago, api, type SecurityReport, type Site, type SiteInventory, type Tone, type Vulnerability } from "../api";
+import { useId, useState } from "react";
+import { ago, api, type Advisory, type SecurityReport, type Site, type SiteInventory, type Tone, type Vulnerability } from "../api";
 import { SiteTile } from "../components/SiteTile";
 import { PkgTile, slugOf } from "../components/PkgTile";
 import { Button, Details, Glyph, HeadActions, Icon, Status } from "../components/ui";
-import { Empty, toast } from "../components/feedback";
+import { Empty, Skeleton, toast } from "../components/feedback";
 import { Page } from "../components/page";
 import type { PlanRow } from "../components/JobSheet";
-import { byName, month, vulnSummary } from "../format";
+import { byName, month, vulnSummary, vulnTitle } from "../format";
 
 const SEVERITY_TONE: Record<string, "danger" | "warning"> = { critical: "danger", high: "danger" };
-const KIND: Record<string, string> = { plugin: "plugin", theme: "theme", wordpress: "WordPress" };
+const KIND: Record<string, string> = { plugin: "plugin", theme: "theme" };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** The update that fixes a vulnerable plugin, when the site already offers one that new. */
+/** A card names this many sites before it asks: 300 sites can share one WordPress. */
+const SHOW_SITES = 8;
+const rated = (s: string | null) => (s ? s[0].toUpperCase() + s.slice(1) : "Not rated");
+
+/** The update that fixes a vulnerable plugin, when the site already offers one that new, or the one WordPress is offered. */
 export function fixOf(v: Vulnerability, site: Site, inv: SiteInventory | undefined): PlanRow | null {
+  if (v.kind === "wordpress") {
+    const i = inv?.inventory;
+    if (!i?.wordpress_update) return null;
+    return { site: site.name, label: "Update WordPress", from: i.wordpress, to: i.wordpress_update, change: { site_id: site.id, action: { do: "update_core" } } };
+  }
   if (v.kind !== "plugin" || !v.fixed_in) return null;
   const p = inv?.inventory.plugins.find((p) => p.id === v.id);
   if (!p?.update || p.update.localeCompare(v.fixed_in, undefined, { numeric: true }) < 0) return null;
@@ -28,6 +37,143 @@ export function fixOf(v: Vulnerability, site: Site, inv: SiteInventory | undefin
     to: p.update,
     change: { site_id: site.id, action: { do: "update_plugin", plugin: p.id } },
   };
+}
+
+/** Everything known about one version of WordPress, read when it is opened. */
+function Advisories({ version, n }: { version: string; n: number }) {
+  const [open, setOpen] = useState(false);
+  const [list, setList] = useState<Advisory[] | null>(null);
+  const [failed, setFailed] = useState("");
+  const id = useId();
+  const read = () => {
+    setFailed("");
+    api.wordpressProblems(version).then(setList, (e) => setFailed(String(e)));
+  };
+  return (
+    <>
+      <button type="button" className="sec-open" aria-expanded={open} aria-controls={id} onClick={() => (setOpen(!open), !open && !list && read())}>
+        {open ? "Hide" : "Show"} {n === 1 ? "it" : `all ${n}`}
+        <Glyph name="chevron-down" />
+      </button>
+      <div id={id} hidden={!open}>
+        {failed ? (
+          <p className="callout warning with-act" role="alert">
+            <Glyph name="alert" />
+            <span>
+              <b>The list didn't load.</b> {failed}
+            </span>
+            <Button small onClick={read}>
+              Try again
+            </Button>
+          </p>
+        ) : !list ? (
+          open && <Skeleton label={`Reading what is known about WordPress ${version}`} rows={4} />
+        ) : (
+          <ul className="advisories" aria-label={`Known vulnerabilities in WordPress ${version}`}>
+            {list.map((a, i) => (
+              <li key={i}>
+                <Status pill tone={a.severity ? (SEVERITY_TONE[a.severity] ?? "warning") : "unknown"}>
+                  {rated(a.severity)}
+                </Status>
+                <div>
+                  <b>{vulnSummary(a.title)}</b>
+                  <span>{a.title}</span>
+                </div>
+                {a.link && (
+                  <Button small className="ghost" aria-label={`Read more about ${a.title}`} onClick={() => api.openLink(a.link!).catch((e) => toast(String(e), { tone: "danger" }))}>
+                    Read more
+                    <Glyph name="external" />
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** One version of WordPress and every site that runs it: one problem a site, settled by one update. */
+function WordPress({ hits, fixes, onPlan }: { hits: { site: Site; x: Vulnerability }[]; fixes: PlanRow[]; onPlan: Props["onPlan"] }) {
+  const [all, setAll] = useState(false);
+  const x = hits[0].x;
+  const n = x.count ?? 1;
+  const todos = new Map<string, string[]>();
+  for (const { site, x } of hits) todos.set(x.todo ?? "", [...(todos.get(x.todo ?? "") ?? []), site.name]);
+  const away = hits.filter(({ site }) => site.health === "down");
+  const where = fixes.length === 1 ? fixes[0].site : plural(fixes.length, "site");
+  const label = fixes.length === 1 ? `Update to ${fixes[0].to} on ${where}` : `Update WordPress on ${where}`;
+  return (
+    <li className={`card vuln ${x.urgent ? "danger" : "warning"}`}>
+      <div className="card-body">
+        <div className="vhead">
+          <span className={`tile ${x.urgent ? "danger" : "warning"}`}>
+            <Glyph name="shield" />
+          </span>
+          <div>
+            <span className="row">
+              <Status pill tone={x.urgent ? "danger" : "warning"}>
+                {x.urgent ? "Urgent" : "Soon"}
+              </Status>
+              <span className="meta named">WordPress itself</span>
+            </span>
+            <h3>{vulnTitle(x)}</h3>
+            <p>
+              {n > 1 && "It counts as one problem, because one update deals with them together. "}
+              {x.urgent && (n > 1 ? "At least one is rated high or needs no account." : "It is rated high or needs no account.")}
+            </p>
+          </div>
+        </div>
+        <dl className="dl well">
+          <div>
+            <dt>What to do</dt>
+            <dd>
+              {[...todos].map(([todo, names]) => (
+                <span key={todo}>
+                  {todos.size > 1 && <b>{names.length > 2 ? plural(names.length, "site") : names.join(" and ")}: </b>}
+                  {todo}
+                </span>
+              ))}
+            </dd>
+          </div>
+          <div>
+            <dt>Sites affected</dt>
+            <dd>
+              {(all ? hits : hits.slice(0, SHOW_SITES)).map(({ site }) => (
+                <span key={site.id} className="conn">
+                  <SiteTile site={site} size="sm" />
+                  {site.name}
+                </span>
+              ))}
+              {hits.length > SHOW_SITES && (
+                <button type="button" className="sec-open" aria-expanded={all} onClick={() => setAll(!all)}>
+                  {all ? "Show fewer sites" : `Show all ${hits.length} sites`}
+                  <Glyph name="chevron-down" />
+                </button>
+              )}
+            </dd>
+          </div>
+        </dl>
+        {away.length > 0 && (
+          <p className="callout warning">
+            <Glyph name="unplug" />
+            <span>
+              <b>{away.length > 2 ? plural(away.length, "site") : away.map(({ site }) => site.name).join(" and ")} {away.length === 1 ? "was" : "were"} down at the last check.</b> Check again, then update once {away.length === 1 ? "it is" : "they are"} up.
+            </span>
+          </p>
+        )}
+        <Advisories version={x.installed} n={n} />
+        {fixes.length > 0 && (
+          <div className="row acts">
+            <Button arrow kind="soft" onClick={() => onPlan(`Update WordPress on ${where}`, fixes)}>
+              {label}
+            </Button>
+          </div>
+        )}
+      </div>
+    </li>
+  );
 }
 
 type Props = {
@@ -55,14 +201,19 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
   // One card per vulnerability, with every site that has it.
   const groups = new Map<string, typeof vulns>();
   for (const v of vulns) {
-    const key = `${v.x.kind}:${v.x.id}:${v.x.title}`;
+    // WordPress is one card for each version.
+    const key = `${v.x.kind}:${v.x.id}:${v.x.kind === "wordpress" ? v.x.installed : v.x.title}`;
     groups.set(key, [...(groups.get(key) ?? []), v]);
   }
   const cards = [...groups.values()];
+  // A site nobody could answer for in full isn't called clear.
   const clear = scanned.filter((s) => {
     const r = byId.get(s.id)!;
-    return r.vulnerabilities.length + r.abandoned.length + (r.checksums?.changed.length ?? 0) === 0;
+    return !r.unanswered && r.vulnerabilities.length + r.abandoned.length + (r.checksums?.changed.length ?? 0) === 0;
   });
+  const partly = scanned.filter((s) => byId.get(s.id)!.unanswered).length;
+  const onlyPlugins = uniqueFixes.every((f) => f.change.action.do === "update_plugin");
+  const fixAll = onlyPlugins ? `Update ${plural(uniqueFixes.length, "vulnerable plugin")}` : `Run ${plural(uniqueFixes.length, "security update")}`;
   const vulnSites = new Set(vulns.map(({ site }) => site.id)).size;
   const [lastN, ...lastUnit] = (Number.isFinite(oldest) ? ago(oldest) : "not yet").split(" ");
   const notes = named.flatMap((s): [string, string][] => {
@@ -105,8 +256,8 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
           <Glyph name="shield" />
         </Button>
         {uniqueFixes.length > 0 && (
-          <Button kind="primary" arrow onClick={() => onPlan(`Update ${plural(uniqueFixes.length, "vulnerable plugin")}`, uniqueFixes)}>
-            Update {plural(uniqueFixes.length, "vulnerable plugin")}
+          <Button kind="primary" arrow onClick={() => onPlan(fixAll, uniqueFixes)}>
+            {fixAll}
           </Button>
         )}
       </HeadActions>
@@ -115,7 +266,7 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
       </span>
       <section className="g3" aria-label="Security at a glance">
         <div className={`stat ${vulns.length ? "alert" : ""}`}>
-          <h2 className="label">Open vulnerabilities</h2>
+          <h2 className="label">Security problems</h2>
           <p className="stat-n">
             <strong>{vulns.length}</strong> {vulns.length ? `on ${plural(vulnSites, "site")}` : "known"}
           </p>
@@ -144,7 +295,22 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
           <h2 className="sr-only" id="sec-vulns">
             Known vulnerabilities
           </h2>
-          {cards.length === 0 ? (
+          {cards.length === 0 && (scanned.length === 0 || partly > 0) ? (
+            <p className="callout">
+              <Glyph name="shield" />
+              <span>
+                {scanned.length === 0 ? (
+                  <>
+                    <b>Not scanned yet.</b> Scan your sites to compare what they run with the list of known vulnerabilities.
+                  </>
+                ) : (
+                  <>
+                    <b>Nothing found, but not everything could be checked.</b> See Not fully scanned for what is missing.
+                  </>
+                )}
+              </span>
+            </p>
+          ) : cards.length === 0 ? (
             <p className="callout ok">
               <Glyph name="shield" />
               <span>
@@ -155,6 +321,7 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
             <ul className="vulns" aria-labelledby="sec-vulns">
               {cards.map((hits) => {
                 const x = hits[0].x;
+                if (x.kind === "wordpress") return <WordPress key={`wordpress:${x.installed}`} hits={hits} fixes={hits.flatMap(({ site, x }) => fixOf(x, site, inventory.get(site.id)) ?? [])} onPlan={onPlan} />;
                 const tone = x.severity ? (SEVERITY_TONE[x.severity] ?? "warning") : "";
                 const kind = KIND[x.kind];
                 const affected = new Set(hits.map(({ site }) => site.id));
@@ -174,14 +341,13 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
                         </span>
                         <div>
                           <span className="row">
-                            <Status pill tone={(tone || "unknown") as Tone}>{x.severity ? x.severity[0].toUpperCase() + x.severity.slice(1) : "Not rated"}</Status>
+                            <Status pill tone={(tone || "unknown") as Tone}>{rated(x.severity)}</Status>
                             <span className="meta named">
-                              {x.kind !== "wordpress" && <PkgTile kind={x.kind} slug={x.kind === "plugin" ? slugOf(x.id) : x.id} name={x.name} size="xs" />}
-                              {x.name}
-                              {x.kind !== "wordpress" && ` · ${kind}`}
+                              <PkgTile kind={x.kind} slug={x.kind === "plugin" ? slugOf(x.id) : x.id} name={x.name} size="xs" />
+                              {x.name} · {kind}
                             </span>
                           </span>
-                          <h3>{x.kind === "wordpress" ? "Vulnerability in WordPress" : `Vulnerability in a ${kind}: ${x.name}`}</h3>
+                          <h3>{`Vulnerability in a ${kind}: ${x.name}`}</h3>
                           <p>{vulnSummary(x.title)}</p>
                           <Details>{x.title}</Details>
                         </div>
@@ -388,8 +554,10 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
             {scanned.length === 0
               ? "Every site is scanned once a day while WP Sites HQ runs."
               : vulns.length + abandoned.length + changed.length === 0
-                ? `No known problems on ${plural(scanned.length, "site")}.`
-                : `Across ${plural(scanned.length, "scanned site")}: ${plural(vulns.length, "known vulnerability", "known vulnerabilities")}, ${plural(abandoned.length, "abandoned plugin")} and ${plural(changed.length, "changed install", "changed installs")}.`}{" "}
+                ? partly
+                  ? `Nothing found on ${plural(scanned.length, "site")}, ${partly} of them not checked in full.`
+                  : `No known problems on ${plural(scanned.length, "site")}.`
+                : `Across ${plural(scanned.length, "scanned site")}: ${plural(vulns.length, "security problem")}, ${plural(abandoned.length, "abandoned plugin")} and ${plural(changed.length, "changed install", "changed installs")}.`}{" "}
             Vulnerabilities come from WPVulnerability, checked against the version each site runs. Sites are scanned once a day while WP Sites HQ runs.
           </p>
         </div>

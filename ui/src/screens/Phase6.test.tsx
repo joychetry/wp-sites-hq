@@ -45,7 +45,7 @@ const report: SecurityReport = {
   checked_at: Date.now() / 1000 - 7200,
   vulnerabilities: [
     { kind: "plugin", id: WOO, name: "WooCommerce", installed: "10.2.0", title: "WooCommerce < 10.3 - Stored XSS", severity: "high", fixed_in: "10.3.0", link: "https://wpscan.com/v" },
-    { kind: "wordpress", id: "", name: "WordPress", installed: "7.1.3", title: "Core unfixed", severity: null, fixed_in: null, link: null },
+    { kind: "wordpress", id: "", name: "WordPress", installed: "7.1.3", title: "Known vulnerabilities", severity: null, fixed_in: null, link: null, count: 46, urgent: true, offer: { version: null, left: null }, todo: "No update is offered on this site yet." },
   ],
   abandoned: [
     { id: "old/old.php", name: "Old Slider", version: "1.0", last_updated: Date.UTC(2023, 2, 5) / 1000, closed: false, reason: null },
@@ -59,13 +59,13 @@ describe("Security", () => {
   test("lists vulnerabilities, abandoned plugins and changed files, and fixes through the plan", () => {
     const onPlan = vi.fn();
     render(<Security sites={[A, B]} reports={[report]} inventory={new Map([[1, inv("10.3.0")]])} onPlan={onPlan} />);
-    expect(screen.getByText("Across 1 scanned site: 2 known vulnerabilities, 2 abandoned plugins and 1 changed install.", { exact: false })).toBeInTheDocument();
+    expect(screen.getByText("Across 1 scanned site: 2 security problems, 2 abandoned plugins and 1 changed install.", { exact: false })).toBeInTheDocument();
     const vulns = screen.getByRole("list", { name: "Known vulnerabilities" });
     expect(within(vulns).getByText("Alpha, on 10.2.0")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Security at a glance" })).toHaveTextContent("Sites clear0 of 2");
     expect(within(vulns).getByText("High")).toBeInTheDocument();
-    expect(within(vulns).getByText("Not rated")).toBeInTheDocument();
-    expect(within(vulns).getByText("No fix yet")).toBeInTheDocument();
+    expect(within(vulns).getByRole("heading", { name: "WordPress 7.1.3 has 46 known vulnerabilities" })).toBeInTheDocument();
+    expect(within(vulns).getByText("No update is offered on this site yet.")).toBeInTheDocument();
     fireEvent.click(within(vulns).getByRole("button", { name: "Update to 10.3.0 on Alpha" }));
     expect(onPlan).toHaveBeenCalledWith("Update WooCommerce on Alpha", [
       expect.objectContaining({ from: "10.2.0", to: "10.3.0", change: { site_id: 1, action: { do: "update_plugin", plugin: WOO } } }),
@@ -87,6 +87,77 @@ describe("Security", () => {
     expect(fixOf(v, A, inv("10.2.5"))).toBeNull();
     expect(fixOf(v, A, inv(null))).toBeNull();
     expect(fixOf(report.vulnerabilities[1], A, inv("10.3.0"))).toBeNull();
+  });
+
+  const core = (site_id: number, installed: string, version: string, left: number): SecurityReport => ({
+    ...report,
+    site_id,
+    abandoned: [],
+    checksums: null,
+    vulnerabilities: [{ kind: "wordpress", id: "", name: "WordPress", installed, title: "Known vulnerabilities", severity: null, fixed_in: null, link: null, count: 46, urgent: true, offer: { version, left }, todo: left ? `Update to ${version}, which still has ${left} known vulnerabilities.` : `Update to ${version}, which has none known.` }],
+  });
+  const offered = (site_id: number, wordpress_update: string): SiteInventory => ({ ...inv(null), site_id, inventory: { ...inv(null).inventory, wordpress_update } });
+
+  test("WordPress is one card for a version, opens to its whole list, and updates every site at once", async () => {
+    const list = [
+      { title: "WordPress Core 4.1.0 - 7.1.4 - Unauthenticated SQL Injection via Nested WP_Meta_Query Relation", severity: null, link: "https://wordfence.com/a", unauthenticated: true },
+      { title: "A known vulnerability", severity: "high", link: null, unauthenticated: false },
+    ];
+    let fail = true;
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd !== "security_wordpress") return null;
+      if (fail) throw "WPVulnerability didn't answer.";
+      return list;
+    });
+    const onPlan = vi.fn();
+    render(<Security sites={[A, B]} reports={[core(1, "7.1.3", "7.1.4", 24), core(2, "7.1.3", "7.2", 0)]} inventory={new Map([[1, offered(1, "7.1.4")], [2, offered(2, "7.2")]])} onPlan={onPlan} />);
+    const vulns = screen.getByRole("list", { name: "Known vulnerabilities" });
+    expect(within(vulns).getAllByRole("heading")).toHaveLength(1);
+    expect(screen.getByRole("region", { name: "Security at a glance" })).toHaveTextContent("Security problems2 on 2 sites");
+    expect(vulns).toHaveTextContent("Alpha: Update to 7.1.4, which still has 24 known vulnerabilities.");
+    expect(vulns).toHaveTextContent("Beta: Update to 7.2, which has none known.");
+    // Read only when it is opened; a failure can be tried again.
+    expect(mockInvoke).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Show all 46" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The list didn't load. WPVulnerability didn't answer.");
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    const rows = within(await screen.findByRole("list", { name: "Known vulnerabilities in WordPress 7.1.3" })).getAllByRole("listitem");
+    expect(mockInvoke).toHaveBeenLastCalledWith("security_wordpress", { version: "7.1.3" });
+    expect(rows[0]).toHaveTextContent("Not ratedSomeone could read or change the site's database. No account is needed.");
+    expect(rows[1]).toHaveTextContent("High");
+    fireEvent.click(within(rows[0]).getByRole("button", { name: /^Read more about/ }));
+    expect(mockInvoke).toHaveBeenLastCalledWith("link_open", { url: "https://wordfence.com/a" });
+    expect(within(rows[1]).queryByRole("button")).toBeNull();
+
+    fireEvent.click(within(vulns).getByRole("button", { name: "Update WordPress on 2 sites" }));
+    expect(onPlan).toHaveBeenLastCalledWith("Update WordPress on 2 sites", [
+      expect.objectContaining({ site: "Alpha", from: "7.1.3", to: "7.1.4", change: { site_id: 1, action: { do: "update_core" } } }),
+      expect.objectContaining({ site: "Beta", to: "7.2" }),
+    ]);
+    expect(screen.getByRole("button", { name: "Run 2 security updates" })).toBeInTheDocument();
+  });
+
+  test("two versions of WordPress are two cards, and many sites are named on request", () => {
+    const sites = Array.from({ length: 12 }, (_, i) => site({ id: i + 1, name: `Site ${i + 1}` }));
+    render(<Security sites={sites} reports={sites.map((s) => core(s.id, s.id === 12 ? "7.1.4" : "7.1.3", "7.2", 0))} inventory={new Map()} onPlan={vi.fn()} />);
+    const cards = screen.getAllByRole("heading", { name: /^WordPress 7/ });
+    expect(cards.map((c) => c.textContent)).toEqual(["WordPress 7.1.3 has 46 known vulnerabilities", "WordPress 7.1.4 has 46 known vulnerabilities"]);
+    const vulns = screen.getByRole("list", { name: "Known vulnerabilities" });
+    expect(within(vulns).queryByText("Site 9")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show all 11 sites" }));
+    expect(within(vulns).getByText("Site 9")).toBeInTheDocument();
+  });
+
+  test("a site nobody could answer for in full is not called clear", () => {
+    const partly = { ...report, vulnerabilities: [], abandoned: [], checksums: null, notes: ["WordPress itself wasn't checked yet. The next scan does."], unanswered: 1 };
+    const { rerender } = render(<Security sites={[A]} reports={[partly]} inventory={new Map()} onPlan={vi.fn()} />);
+    expect(screen.getByText("Nothing found, but not everything could be checked.")).toBeInTheDocument();
+    expect(screen.queryByText("Clear")).toBeNull();
+    expect(screen.getByRole("region", { name: "Security at a glance" })).toHaveTextContent("Sites clear0 of 1");
+    rerender(<Security sites={[A]} reports={[]} inventory={new Map()} onPlan={vi.fn()} />);
+    expect(screen.queryByText("No known vulnerabilities.")).toBeNull();
+    expect(screen.getAllByText("Not scanned yet.").length).toBeGreaterThan(0);
   });
 
   test("all clear, and scanning now", async () => {

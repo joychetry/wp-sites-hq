@@ -652,6 +652,8 @@ fieldset.field legend { font-size: var(--fs-sm); color: var(--text); font-weight
 .callout.danger > .glyph { color: var(--danger); }
 .callout.ok { background: var(--tint); color: var(--text); }
 .callout.ok > .glyph { color: var(--brand-text); }
+/* A callout with one button at its end, as tall without it. */
+.callout.with-act { grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; min-height: calc(var(--control-sm) + 2 * var(--sp-3)); }
 /* A plugin's or theme's tile: a letter in the well */
 .ptile { display: inline-grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: var(--radius-tile); background: var(--panel); border: 1px solid var(--line); color: var(--text-2); font: 600 var(--fs-xs)/1 var(--display); }
 .ptile.sm { width: 24px; height: 24px; }

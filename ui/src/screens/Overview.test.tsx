@@ -119,12 +119,26 @@ test("a change that names a plugin the site runs carries its tile, just before t
   expect(html(entry("Update Yoast SEO"))).not.toContain("ptile");
 });
 
-test("Vulnerable plugins counts plugins, not the advisories against them", () => {
+test("Security fixes counts plugins, not the advisories against them", () => {
   const v = (id: string) => ({ kind: "plugin", id: "elementor", name: "Elementor", installed: "4.3.5", title: id, severity: null, fixed_in: "4.3.6", link: null });
   const reports = [{ site_id: 1, checked_at: 1, vulnerabilities: [v("a"), v("b"), v("c")], abandoned: [], checksums: null, notes: [] }] as never;
   render(<Overview sites={[site({ name: "Alpha" })]} reports={reports} onOpen={vi.fn()} onCheck={vi.fn()} onSignInAgain={vi.fn()} onAdd={vi.fn()} onGo={vi.fn()} />);
-  expect(screen.getByRole("region", { name: "Vulnerable plugins" })).toHaveTextContent("1 needs a fix");
-  expect(screen.getByRole("region", { name: "To do" })).toHaveTextContent("3 known vulnerabilities");
+  expect(screen.getByRole("region", { name: "Security fixes" })).toHaveTextContent("1 needed");
+  expect(screen.getByRole("region", { name: "To do" })).toHaveTextContent("3 security problems");
+});
+
+test("a vulnerable WordPress is one thing to do, with what to do in the core's words", () => {
+  const wp = { kind: "wordpress", id: "", name: "WordPress", installed: "7.1.3", title: "x", severity: null, fixed_in: null, link: null, count: 46, urgent: true, offer: { version: "7.2", left: 0 }, todo: "Update to 7.2, which has none known." };
+  const reports = (over: object) => [{ site_id: 1, checked_at: 1, vulnerabilities: [wp], abandoned: [], checksums: null, notes: [], ...over }] as never;
+  const props = { sites: [site({ name: "Alpha" })], onOpen: vi.fn(), onCheck: vi.fn(), onSignInAgain: vi.fn(), onAdd: vi.fn(), onGo: vi.fn() };
+  const { rerender } = render(<Overview {...props} reports={reports({})} />);
+  expect(screen.getByRole("region", { name: "Security fixes" })).toHaveTextContent("1 needed");
+  expect(screen.getByRole("region", { name: "To do" })).toHaveTextContent("WordPress 7.1.3 has 46 known vulnerabilitiesOn Alpha. Update to 7.2, which has none known.");
+  // Nothing found is only good news when somebody answered for everything.
+  rerender(<Overview {...props} reports={reports({ vulnerabilities: [], unanswered: 1 })} />);
+  expect(screen.getByText("None found, but not everything could be checked.")).toBeInTheDocument();
+  rerender(<Overview {...props} reports={[]} />);
+  expect(screen.getByText("Not scanned yet.")).toBeInTheDocument();
 });
 
 test("irregular past-tense phrases read as sentences, not as a tool the person ran", () => {
