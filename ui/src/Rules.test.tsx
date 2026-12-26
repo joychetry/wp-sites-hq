@@ -163,7 +163,7 @@ test("a rule WordPress' own automatic updates go around says so, with the way to
 test("a held theme WordPress updates by itself says where to turn that off, with no button that can't work", () => {
   withHead(<Updates sites={[A]} inventory={map(inv(1, { themes: [woo({ id: "bricks", name: "Bricks", held: WAITS, auto_update: true })] }))} onPlan={vi.fn()} />);
   press("Show the updates on hold");
-  expect(screen.getByText(/WordPress updates Bricks by itself on Alpha\. Waiting here doesn.t stop that\. Turn it off in wp-admin, under Appearance > Themes\./)).toBeInTheDocument();
+  expect(screen.getByText(/WordPress updates Bricks by itself on Alpha\. Waiting here doesn.t stop that\. Turn it off in the site.s WordPress dashboard, under Appearance > Themes\./)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Turn off automatic updates" })).toBeNull();
 });
 

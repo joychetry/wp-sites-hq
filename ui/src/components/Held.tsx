@@ -239,7 +239,7 @@ export function AutoNote({ name, plugin, on, waits, onPlan }: { name: string; /*
     <p className={plugin ? "callout warning with-act" : "callout warning"}>
       <Glyph name="alert" />
       <span>
-        WordPress updates {name} by itself on {onSites(on.map((s) => s.name))}. {waits ? "Waiting" : "Ignoring it"} here doesn&rsquo;t stop that.{!plugin && " Turn it off in wp-admin, under Appearance > Themes."}
+        WordPress updates {name} by itself on {onSites(on.map((s) => s.name))}. {waits ? "Waiting" : "Ignoring it"} here doesn&rsquo;t stop that.{!plugin && " Turn it off in the site's WordPress dashboard, under Appearance > Themes."}
       </span>
       {plugin && <Button
         small

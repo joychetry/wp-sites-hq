@@ -846,7 +846,7 @@ export const SCREENS: Screen[] = [
       await nav("Updates")(page);
       await page.getByRole("button", { name: /^Update all/ }).click();
       await page.getByRole("button", { name: /^Review/ }).click();
-      await page.getByRole("button", { name: /^Make these/ }).click();
+      await page.getByRole("button", { name: /^Update \d+ now/ }).click();
       await page.getByText(/^Finished\./).waitFor();
     },
   },
@@ -857,7 +857,7 @@ export const SCREENS: Screen[] = [
       await nav("Updates")(page);
       await page.getByRole("button", { name: /^Update all/ }).click();
       await page.getByRole("button", { name: /^Review/ }).click();
-      await page.getByRole("button", { name: /^Make these/ }).click();
+      await page.getByRole("button", { name: /^Update \d+ now/ }).click();
       await page.getByText(/^Finished\./).waitFor();
       await page.getByRole("button", { name: "Turn off WooCommerce" }).scrollIntoViewIfNeeded();
     },
@@ -869,7 +869,7 @@ export const SCREENS: Screen[] = [
       await nav("Updates")(page);
       await page.getByRole("button", { name: /^Update all/ }).click();
       await page.getByRole("button", { name: /^Review/ }).click();
-      await page.getByRole("button", { name: /^Make these/ }).click();
+      await page.getByRole("button", { name: /^Update \d+ now/ }).click();
       await page.getByText(/^Finished\./).waitFor();
       await page.getByText("Not run", { exact: true }).last().scrollIntoViewIfNeeded();
     },
