@@ -1,0 +1,24 @@
+[package]
+name = "monks-report"
+description = "WP Sites HQ client reports: one document model, laid out as a PDF, its preview and a web page"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# The PDF engine, used as a library: no packages, no downloads, no fonts of its own.
+[dependencies]
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+typst = "0.14.2"
+typst-kit = { version = "0.14.2", default-features = false, features = ["fonts"] }
+typst-pdf = "0.14.2"
+typst-svg = "0.14.2"
+usvg = { version = "0.45", features = ["text"] }
+
+[lints]
+workspace = true
