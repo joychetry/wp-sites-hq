@@ -155,7 +155,7 @@ function offered(s: Site, inv: SiteInventory | undefined): Row[] {
       .map((p) => row(`p:${p.id}`, "Plugin", p.name, { do: "update_plugin", plugin: p.id }, p.version, p.update, p.held, p.active, p.auto_update === true)),
     ...i.themes
       .filter((t) => t.update)
-      .map((t) => row(`t:${t.id}`, "Theme", t.name, { do: "update_theme", theme: t.id }, t.version, t.update, t.held, t.active)),
+      .map((t) => row(`t:${t.id}`, "Theme", t.name, { do: "update_theme", theme: t.id }, t.version, t.update, t.held, t.active, t.auto_update === true)),
     ...(i.translations > 0
       ? [row("tr", "Translations", "Translations", { do: "update_translations" }, null, null)]
       : []),

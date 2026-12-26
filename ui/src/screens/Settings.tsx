@@ -393,7 +393,7 @@ function Ignored({ sites, inventory, onPlan }: Rulers) {
               <Button small aria-label={`Stop ignoring ${[r.name, r.version].filter(Boolean).join(" ")}: ${where(r)}`} onClick={() => stopIgnoring(r.name, [r.id])}>
                 Stop ignoring
               </Button>
-              {r.kind === "plugin" && <AutoNote name={r.name} plugin={r.package} on={autoSites(sites, inventory, r.package, r.site_id)} onPlan={onPlan} />}
+              {r.kind !== "core" && <AutoNote name={r.name} plugin={r.kind === "plugin" ? r.package : undefined} on={autoSites(sites, inventory, r.kind, r.package, r.site_id)} onPlan={onPlan} />}
             </li>
           ))}
         </ul>

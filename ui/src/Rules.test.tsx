@@ -160,6 +160,13 @@ test("a rule WordPress' own automatic updates go around says so, with the way to
   expect(onPlan.mock.lastCall![1].map((r: PlanRow) => r.change)).toEqual([1, 2, 3].map((site_id) => ({ site_id, action: { do: "auto_update_plugin", plugin: WOO, on: false } })));
 });
 
+test("a held theme WordPress updates by itself says where to turn that off, with no button that can't work", () => {
+  withHead(<Updates sites={[A]} inventory={map(inv(1, { themes: [woo({ id: "bricks", name: "Bricks", held: WAITS, auto_update: true })] }))} onPlan={vi.fn()} />);
+  press("Show the updates on hold");
+  expect(screen.getByText(/WordPress updates Bricks by itself on Alpha\. Waiting here doesn.t stop that\. Turn it off in wp-admin, under Appearance > Themes\./)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Turn off automatic updates" })).toBeNull();
+});
+
 test("What's new: loading, the versions newest first as plain text, the maker who shares nothing, and a failure with Try again", async () => {
   let answer: () => unknown = () => new Promise(() => {});
   const calls = core({ package_changes: () => answer() });

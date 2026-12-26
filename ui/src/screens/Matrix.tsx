@@ -731,7 +731,7 @@ function Inspector({ kind, site: s, col, item, vuln, advisories, others, out, ev
             </p>
             {item!.held.note && <p className="dim">{item!.held.note}</p>}
             <LetThrough item={mine} />
-            {plugin && <AutoNote name={name} plugin={id} on={item!.auto_update ? [s] : []} waits={item!.held.by !== "ignored"} onPlan={(t, r) => onPlan(t, r, "confirm")} />}
+            <AutoNote name={name} plugin={plugin ? id : undefined} on={item!.auto_update ? [s] : []} waits={item!.held.by !== "ignored"} onPlan={(t, r) => onPlan(t, r, "confirm")} />
           </div>
         )}
         {(acts.length > 0 || mine) && (

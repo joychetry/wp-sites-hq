@@ -55,7 +55,7 @@ const queuedJob = async (page: Page) => {
   await page.getByRole("button", { name: /^Open: / }).click();
   await page.getByRole("dialog", { name: /: queued$/ }).waitFor();
 };
-const rulesCard = (page: Page) => nav("Settings")(page).then(() => page.getByRole("heading", { name: "Update rules" }).scrollIntoViewIfNeeded());
+const rulesCard = (page: Page) => nav("Settings")(page).then(() => page.getByRole("button", { name: "Save the update rules" }).scrollIntoViewIfNeeded());
 
 /** Add a site fails, and Find out why opens the connection check over it. */
 const findOut = async (page: Page) => {

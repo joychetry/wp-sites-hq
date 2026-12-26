@@ -227,21 +227,21 @@ export function LetThrough({ item, small = true }: { item: Item & { held?: Row["
   );
 }
 
-/** Sites where WordPress updates this plugin by itself, so a rule in WP Sites HQ doesn't stop it. */
-export function autoSites(sites: Site[], inventory: Map<number, SiteInventory>, plugin: string, only?: number | null): Site[] {
-  return sites.filter((s) => (only == null || s.id === only) && inventory.get(s.id)?.inventory.plugins.some((p) => p.id === plugin && p.auto_update));
+/** Sites where WordPress updates this plugin or theme by itself, so a rule in WP Sites HQ doesn't stop it. */
+export function autoSites(sites: Site[], inventory: Map<number, SiteInventory>, kind: "plugin" | "theme", id: string, only?: number | null): Site[] {
+  return sites.filter((s) => (only == null || s.id === only) && inventory.get(s.id)?.inventory[kind === "plugin" ? "plugins" : "themes"].some((p) => p.id === id && p.auto_update));
 }
 
-/** Said wherever such a rule is, with the way to turn them off; the app never does that by itself. */
-export function AutoNote({ name, plugin, on, waits, onPlan }: { name: string; plugin: string; on: Site[]; waits?: boolean; onPlan: (title: string, rows: PlanRow[]) => void }) {
+/** Said wherever such a rule is, with the way to turn them off; the app never does that by itself. No connector can for a theme. */
+export function AutoNote({ name, plugin, on, waits, onPlan }: { name: string; /** None for a theme. */ plugin?: string; on: Site[]; waits?: boolean; onPlan: (title: string, rows: PlanRow[]) => void }) {
   if (on.length === 0) return null;
   return (
-    <p className="callout warning with-act">
+    <p className={plugin ? "callout warning with-act" : "callout warning"}>
       <Glyph name="alert" />
       <span>
-        WordPress updates {name} by itself on {onSites(on.map((s) => s.name))}. {waits ? "Waiting" : "Ignoring it"} here doesn&rsquo;t stop that.
+        WordPress updates {name} by itself on {onSites(on.map((s) => s.name))}. {waits ? "Waiting" : "Ignoring it"} here doesn&rsquo;t stop that.{!plugin && " Turn it off in wp-admin, under Appearance > Themes."}
       </span>
-      <Button
+      {plugin && <Button
         small
         arrow
         onClick={() =>
@@ -252,7 +252,7 @@ export function AutoNote({ name, plugin, on, waits, onPlan }: { name: string; pl
         }
       >
         Turn off automatic updates
-      </Button>
+      </Button>}
     </p>
   );
 }
@@ -290,7 +290,7 @@ export function OnHold({ rows, sites, onPlan, onNews }: { rows: Row[]; sites: Si
                 const r = all[0];
                 const h = r.held!;
                 const p = packageOf(r.change.action)!;
-                const auto = p.kind === "plugin" ? sites.filter((s) => all.some((x) => x.auto && x.change.site_id === s.id)) : [];
+                const auto = sites.filter((s) => all.some((x) => x.auto && x.change.site_id === s.id));
                 return (
                   <li key={key}>
                     <ChangeTile action={r.change.action} name={r.name} />
@@ -315,7 +315,7 @@ export function OnHold({ rows, sites, onPlan, onNews }: { rows: Row[]; sites: Si
                       <LetThrough item={r} />
                       <Menu small className="icon-btn" label={`More for ${r.name} ${r.to}`} items={[{ label: "What's new", run: () => onNews(r) }]} />
                     </span>
-                    {p.kind === "plugin" && <AutoNote name={r.name} plugin={p.package} on={auto} waits={h.by !== "ignored"} onPlan={onPlan} />}
+                    <AutoNote name={r.name} plugin={p.kind === "plugin" ? p.package : undefined} on={auto} waits={h.by !== "ignored"} onPlan={onPlan} />
                   </li>
                 );
               })}
