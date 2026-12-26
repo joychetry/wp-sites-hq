@@ -210,6 +210,10 @@ fn runs_update_tool(args: &Value) -> bool {
                 || runs_update_tool(v)
         }),
         Value::Array(a) => a.iter().any(runs_update_tool),
+        // Arguments handed on as JSON text.
+        Value::String(s) if s.trim_start().starts_with(['{', '[']) => {
+            serde_json::from_str(s).is_ok_and(|v| runs_update_tool(&v))
+        }
         _ => false,
     }
 }
@@ -293,6 +297,7 @@ mod tests {
                 for args in [
                     json!({ key: n, "parameters": woo }),
                     json!({ "calls": [{ "input": { key: n } }] }),
+                    json!({ "input": json!({ key: n }).to_string() }),
                 ] {
                     let e = core
                         .agent_call(&s.url, "mcp-adapter-execute-ability", args)

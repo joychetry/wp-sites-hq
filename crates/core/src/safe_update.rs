@@ -1940,6 +1940,37 @@ mod tests {
         assert_eq!(w.site().state().themes[0]["version"], "1.2");
     }
 
+    /// An agent can ask for it, by the theme's name, and nothing is sent until a person confirms.
+    #[tokio::test]
+    async fn an_agent_can_only_propose_putting_a_theme_back() {
+        let w = World::new(1).await;
+        assert_eq!(w.one(theme()).await.0, ItemState::Done);
+        let ask = vec![Change {
+            site_id: w.id(),
+            action: Action::RollbackTheme {
+                theme: "twenty twenty-five".into(),
+                version: "1.2".into(),
+            },
+        }];
+        let plan = w.core.propose_plan("Back", ask, Some("Claude")).unwrap();
+        assert_eq!(
+            plan.items[0].label,
+            "Roll back the Twenty Twenty-Five theme"
+        );
+        assert_eq!(plan.items[0].state, ItemState::Waiting);
+        w.core.close_unfinished_jobs().unwrap();
+        assert!(w.called("restore-previous-version").is_empty());
+        w.core.confirm_plan(plan.id).await.unwrap();
+        let job = w.wait(plan.id).await;
+        assert_eq!(
+            job.items[0].state,
+            ItemState::Done,
+            "{}",
+            job.items[0].message
+        );
+        assert_eq!(w.site().state().themes[0]["version"], "1.2");
+    }
+
     /// The app closed halfway: what was never sent is said so, and what was sent is looked at.
     #[tokio::test]
     async fn a_change_the_app_closed_in_the_middle_of_is_explained() {
