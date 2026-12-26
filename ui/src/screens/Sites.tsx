@@ -21,6 +21,7 @@ type Props = {
   setFocusId: (id: number | null) => void;
   onAdd: () => void;
   onSignInAgain: (site: Site) => void;
+  onFindOut?: (site: Site) => void;
   onUpdates?: () => void;
   /** What to open on: the top bar's attention chip opens Needs attention, a review its sites with an older plugin. */
   show?: StatusFilter | "old";
@@ -56,7 +57,7 @@ function busyKeys(e: KeyboardEvent) {
   );
 }
 
-export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain, onUpdates, show = "any" }: Props) {
+export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain, onFindOut, onUpdates, show = "any" }: Props) {
   const { inventory } = useInventory();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<StatusFilter>(show === "old" ? "any" : show);
@@ -165,6 +166,7 @@ export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain
           onCheck={() => check([focus.id])}
           checking={checking.has(focus.id)}
           onSignInAgain={() => onSignInAgain(focus)}
+          onFindOut={onFindOut && (() => onFindOut(focus))}
           onUpdates={onUpdates}
           onRemoved={(text, ok) => {
             toast(text, { tone: ok ? "ok" : "warning" });
@@ -453,6 +455,7 @@ type InspectorProps = {
   onCheck: () => void;
   checking: boolean;
   onSignInAgain: () => void;
+  onFindOut?: () => void;
   onUpdates?: () => void;
   onRemoved: (message: string, signedOut: boolean) => void;
 };
@@ -528,7 +531,7 @@ function GetPlugin({ site: s, has }: { site: Site; has: boolean }) {
   );
 }
 
-function Inspector({ site: s, woo, groups, allTags, updates, connector, onCheck, checking, onSignInAgain, onUpdates, onRemoved }: InspectorProps) {
+function Inspector({ site: s, woo, groups, allTags, updates, connector, onCheck, checking, onSignInAgain, onFindOut, onUpdates, onRemoved }: InspectorProps) {
   const [group, setGroup] = useState(s.group ?? "");
   const [note, setNote] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -592,6 +595,12 @@ function Inspector({ site: s, woo, groups, allTags, updates, connector, onCheck,
             {checking ? "Checking…" : "Check again"}
             <Glyph name="refresh" />
           </Button>
+          {onFindOut && (attention(s) || again) && (
+            <Button small className="wide" onClick={onFindOut}>
+              Check the connection
+              <Glyph name="search" />
+            </Button>
+          )}
         </div>
         <dl className="dl">
           <div>

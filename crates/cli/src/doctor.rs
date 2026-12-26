@@ -5,17 +5,9 @@
 use std::fmt;
 use std::path::Path;
 
+use monks_core::CredentialStore;
+use monks_core::check::{self, Group, Step};
 use monks_core::ipc::{self, ClientError};
-use monks_core::{CredentialStore, net, paths, store::Store, vault};
-
-/// Variables that can change which certificates are trusted. Names only, never values.
-const TLS_ENV: &[&str] = &[
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "NODE_EXTRA_CA_CERTS",
-    "REQUESTS_CA_BUNDLE",
-    "CURL_CA_BUNDLE",
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
@@ -51,40 +43,36 @@ fn check(level: Level, name: &'static str, detail: impl Into<String>) -> Check {
     }
 }
 
+/// A step of the connection check as a line here.
+fn line(step: &Step) -> Check {
+    let level = match step.level {
+        Some(check::Level::Note) => Level::Warn,
+        Some(check::Level::Problem) => Level::Fail,
+        _ => Level::Ok,
+    };
+    if step.id != "certificates" {
+        return check(level, step.title, step.detail.clone());
+    }
+    let detail = match (level, step.detail.rsplit_once(": ")) {
+        (Level::Warn, Some((_, set))) => format!("set: {set} (WP Sites HQ doesn't need them)"),
+        _ => step.detail.clone(),
+    };
+    check(level, "TLS settings", detail)
+}
+
 pub async fn run(
     home: &Path,
     keychain: Result<&CredentialStore, String>,
     url: Option<&str>,
 ) -> Vec<Check> {
-    let mut out = Vec::new();
-
-    if let Err(e) = paths::ensure_private_dir(home) {
-        out.push(check(
-            Level::Fail,
-            "Data folder",
-            format!("{}: {e}", home.display()),
-        ));
+    let mut out: Vec<Check> = check::computer_alone(home, keychain)
+        .iter()
+        .map(line)
+        .collect();
+    // Without a data folder the check ends there.
+    let Some(tls) = out.pop_if(|c| c.name == "TLS settings") else {
         return out;
-    }
-    out.push(check(Level::Ok, "Data folder", home.display().to_string()));
-
-    let store = match Store::open(&paths::database(home)) {
-        Ok(s) => {
-            let v = s.schema_version().unwrap_or_default();
-            out.push(check(Level::Ok, "Database", format!("schema {v}")));
-            Some(s)
-        }
-        Err(e) => {
-            out.push(check(Level::Fail, "Database", e.to_string()));
-            None
-        }
     };
-
-    out.push(match (keychain, &store) {
-        (Err(e), _) => check(Level::Fail, "Keychain", e),
-        (Ok(kc), store) => keychain_and_vault(kc, home, store.as_ref()),
-    });
-
     out.push(
         match ipc::call(home, "status", serde_json::Value::Null).await {
             Ok(s) => check(
@@ -104,80 +92,40 @@ pub async fn run(
             Err(e) => check(Level::Fail, "Core", e.to_string()),
         },
     );
-
-    let set: Vec<&str> = TLS_ENV
-        .iter()
-        .copied()
-        .filter(|v| std::env::var_os(v).is_some())
-        .collect();
-    out.push(if set.is_empty() {
-        check(
-            Level::Ok,
-            "TLS settings",
-            "no TLS environment variables; using the OS trust store",
-        )
-    } else {
-        check(
-            Level::Warn,
-            "TLS settings",
-            format!("set: {} (WP Sites HQ doesn't need them)", set.join(", ")),
-        )
-    });
-
+    out.push(tls);
     if let Some(url) = url {
-        out.push(match net::client() {
-            Err(e) => check(Level::Fail, "HTTPS", e.to_string()),
-            Ok(client) => match net::get_status(&client, url).await {
-                Ok(code) if code < 500 => {
-                    check(Level::Ok, "HTTPS", format!("{url} answered {code}"))
-                }
-                Ok(code) => check(Level::Fail, "HTTPS", format!("{url} answered {code}")),
-                Err(e) => check(Level::Fail, "HTTPS", format!("{url}: {e}")),
-            },
-        });
+        site(url, &mut out).await;
     }
     out
 }
 
-fn keychain_and_vault(kc: &CredentialStore, home: &Path, store: Option<&Store>) -> Check {
-    let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
-    // Only the holder of the core lock may make the key: a running core could be making
-    // its own right now, and two keys would leave one's records unreadable.
-    let key = match monks_core::lock::CoreLock::acquire(&home) {
-        Ok(_lock) => vault::load_or_create_master_key(kc, &home).map(Some),
-        Err(_) => vault::load_master_key(kc, &home),
+/// One HTTPS line for everything up to the home page, then a line for each step after it.
+async fn site(url: &str, out: &mut Vec<Check>) {
+    let c = match check::site_alone(url).await {
+        Ok(c) => c,
+        Err(e) => return out.push(check(Level::Fail, "HTTPS", e)),
     };
-    let key = match key {
-        Ok(Some(k)) => k,
-        Ok(None) => {
-            return check(
-                Level::Ok,
-                "Keychain",
-                "reachable; the master key is made when the first site is added",
-            );
+    const HTTPS: [&str; 5] = ["internet", "address", "name", "secure", "home"];
+    let failed = c
+        .steps
+        .iter()
+        .find(|s| HTTPS.contains(&s.id) && s.level == Some(check::Level::Problem));
+    out.push(match (failed, c.found.home_status) {
+        (Some(_), Some(code)) if code >= 500 => {
+            check(Level::Fail, "HTTPS", format!("{url} answered {code}"))
         }
-        Err(e) => return check(Level::Fail, "Keychain", e.to_string()),
-    };
-    let Some(store) = store else {
-        return check(
-            Level::Warn,
-            "Keychain",
-            "master key read back; vault not checked (no database)",
-        );
-    };
-    let v = vault::Vault::new(&key);
-    let name = "doctor:round-trip";
-    let result = v
-        .put(store.conn(), name, b"monks doctor")
-        .and_then(|()| v.delete(store.conn(), name));
-    match result {
-        Ok(_) => check(
-            Level::Ok,
-            "Keychain",
-            "master key read back; vault write, read back and delete ok",
-        ),
-        Err(e) => check(Level::Fail, "Keychain", e.to_string()),
-    }
+        (Some(s), _) => check(Level::Fail, "HTTPS", format!("{url}: {}", s.detail)),
+        (None, Some(code)) => check(Level::Ok, "HTTPS", format!("{url} answered {code}")),
+        // It asks for a folder password first; the next line says so.
+        (None, None) => check(Level::Ok, "HTTPS", format!("{url} answered 401")),
+    });
+    out.extend(
+        c.steps
+            .iter()
+            .filter(|s| s.group == Group::Site && !HTTPS.contains(&s.id))
+            .filter(|s| s.level != Some(check::Level::Skipped))
+            .map(line),
+    );
 }
 
 #[cfg(test)]
@@ -226,6 +174,31 @@ mod tests {
             "{}",
             core.detail
         );
+    }
+
+    #[tokio::test]
+    async fn a_site_that_answers_is_checked_for_wordpress_too() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut conn, _)) = listener.accept().await {
+                let _ = conn.read(&mut [0u8; 4096]).await;
+                let _ = conn
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi",
+                    )
+                    .await;
+            }
+        });
+        let mut out = Vec::new();
+        site(&url, &mut out).await;
+        assert_eq!(
+            out[0].to_string(),
+            format!("  ok    HTTPS         {url} answered 200")
+        );
+        let last = out.last().unwrap();
+        assert_eq!((last.name, last.level), ("WordPress", Level::Fail));
     }
 
     #[tokio::test]

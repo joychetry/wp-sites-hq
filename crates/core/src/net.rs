@@ -30,6 +30,11 @@ const WRITE_WAIT: Duration = Duration::from_secs(300);
 /// `Authorization` on another host but not `X-CM-Authorization`, and a 307 replays a
 /// token request's body. Requests with no credentials use [`probe`].
 pub fn client() -> reqwest::Result<reqwest::Client> {
+    client_builder().build()
+}
+
+/// [`client`], for a caller that already looked the site's name up.
+pub(crate) fn client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .user_agent(concat!("WPSitesHQ/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
@@ -46,7 +51,6 @@ pub fn client() -> reqwest::Result<reqwest::Client> {
                 a.stop()
             }
         }))
-        .build()
 }
 
 /// For monitoring: a visitor's request, which also hands back the certificate.
@@ -80,6 +84,31 @@ impl NetError {
             .as_ref()
             .is_none_or(|s| s.is_connect() && rustls_error(s).is_none())
     }
+
+    /// The secure connection failed, not the site behind it.
+    pub fn is_tls(&self) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|s| rustls_error(s).is_some())
+    }
+
+    /// When the certificate that was refused ended, unix seconds. Only Linux says.
+    pub fn cert_ended(&self) -> Option<i64> {
+        match rustls_error(self.source.as_ref()?)? {
+            rustls::Error::InvalidCertificate(CertificateError::ExpiredContext {
+                not_after,
+                ..
+            }) => i64::try_from(not_after.as_secs()).ok(),
+            _ => None,
+        }
+    }
+
+    /// The site sends a request round in circles.
+    pub fn is_redirect_loop(&self) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(reqwest::Error::is_redirect)
+    }
 }
 
 /// Monitoring knows the certificate ended by this, as it can't read one that has.
@@ -95,6 +124,12 @@ const NO_CREDENTIAL: &str = "Anonymous";
 /// Keyed by the site's address without its scheme, so http and https share one.
 #[derive(Default)]
 pub struct Folders(std::sync::RwLock<Vec<(String, String, HeaderValue)>>);
+
+impl Clone for Folders {
+    fn clone(&self) -> Self {
+        Self(std::sync::RwLock::new(self.0.read().unwrap().clone()))
+    }
+}
 
 fn folder_key(url: &reqwest::Url) -> String {
     let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
@@ -188,6 +223,8 @@ pub struct Limits {
     global: Arc<Semaphore>,
     per_site: Mutex<HashMap<String, Arc<Semaphore>>>,
     site_max: usize,
+    /// How often a request is sent at most.
+    tries: u32,
     pub folders: Folders,
 }
 
@@ -203,7 +240,17 @@ impl Limits {
             global: Arc::new(Semaphore::new(global)),
             per_site: Mutex::new(HashMap::new()),
             site_max: per_site,
+            tries: TRIES,
             folders: Folders::default(),
+        }
+    }
+
+    /// For the connection check: one request at a time, each sent once.
+    pub fn once(folders: Folders) -> Self {
+        Self {
+            tries: 1,
+            folders,
+            ..Self::new(1, 1)
         }
     }
 
@@ -350,7 +397,7 @@ pub async fn send(
             Err(e) if should_retry_error(retry, e) => None,
             _ => return outcome.map_err(NetError::from),
         };
-        if attempt >= TRIES {
+        if attempt >= limits.tries {
             return outcome.map_err(NetError::from);
         }
         tokio::time::sleep(wait.unwrap_or(Duration::from_millis(300 * u64::from(attempt)))).await;

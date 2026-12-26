@@ -55,6 +55,38 @@ export type Site = {
 };
 
 /** The hosting's folder password (HTTP Basic auth in front of the whole site). */
+export type CheckLevel = "ok" | "note" | "problem" | "skipped";
+/** A button that solves a problem the connection check found (crates/core/src/check.rs). */
+export type CheckAct = { do: "use_address" | "folder" | "basic" | "sign_in" | "connect_plugin" | "download_plugin"; label: string; value: string | null };
+export type CheckFix = { title: string; why: string; steps: string[]; message: string | null; acts: CheckAct[] };
+export type CheckStep = { id: string; group: "computer" | "site"; title: string; level: CheckLevel | null; detail: string; fix: CheckFix | null };
+/** A connection check as far as it got: every step is in it from the start. */
+export type Check = {
+  id: number;
+  state: "running" | "done" | "stopped";
+  /** Where it stands, in one line. */
+  said: string;
+  now: number | null;
+  /** The site's address; null when only this computer is checked. */
+  host: string | null;
+  site_id: number | null;
+  steps: CheckStep[];
+  found: {
+    home_status: number | null;
+    home_ms: number | null;
+    wordpress: boolean | null;
+    version: string | null;
+    plugin: string | null;
+    plugin_version: string | null;
+    connector_version: string | null;
+    folder: "none" | "needed" | "wrong" | "accepted" | null;
+    firewall: boolean;
+    way: "plugin" | "install_plugin" | "switch_on" | "basic" | null;
+  };
+};
+/** What to check: a new site's address, a site in WP Sites HQ, or (neither) only this computer. */
+export type CheckAsk = { url?: string; siteId?: number; folder?: Folder; basic?: boolean };
+
 export type Folder = { username: string; password: string };
 
 /** The WP Sites HQ plugin saved on this computer. */
@@ -554,7 +586,13 @@ export const api = {
   /** Switch a Basic mode site to the plugin installed on it, through the browser sign-in. */
   connectPlugin: (id: number) => invoke<Site>("site_connect_plugin", { id }),
   /** The WP Sites HQ plugin's newest release, checksum checked, saved in Downloads. */
-  downloadPlugin: (id: number) => invoke<PluginZip>("plugin_download", { id }),
+  downloadPlugin: (id?: number) => invoke<PluginZip>("plugin_download", { id }),
+  /** Starts a connection check and gives its id; `onCheckStep` hears each step. */
+  checkStart: (ask: CheckAsk) => invoke<number>("check_start", ask),
+  checkStop: (id: number) => invoke<void>("check_stop", { id }),
+  /** The finished check as text to copy: no passwords, names or query strings. */
+  checkReport: (id: number) => read<string>("check_report", { id }),
+  onCheckStep: (f: (c: Check) => void) => listen<Check>("check-step", (e) => f(e.payload)),
   signInAgain: (id: number, username?: string, password?: string) =>
     invoke<Site>("site_sign_in_again", { id, username, password }),
   remove: (id: number) => invoke<Removed>("site_remove", { id }),

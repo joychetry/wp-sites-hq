@@ -690,6 +690,7 @@ fieldset.field legend { font-size: var(--fs-sm); color: var(--text); font-weight
 .g2.pair { gap: 0 var(--sp-3); align-items: start; }
 .btn-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
 /* Labels too long for half the inspector: one button per row */
+.btn-grid > .wide { grid-column: 1 / -1; }
 .btn-grid.one { grid-template-columns: minmax(0, 1fr); }
 .field-label { display: block; margin: 0 0 6px; font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
 .row.nowrap { flex-wrap: nowrap; gap: 6px; }

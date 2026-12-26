@@ -293,7 +293,7 @@ test("a link to a saved file, on each system", () => {
 test("branding is on the report now, and Search Console asks for a client, then connects", async () => {
   const calls = core();
   const open = vi.fn();
-  render(<Settings theme="system" setTheme={() => {}} density="comfortable" setDensity={() => {}} onReports={open} />);
+  render(<Settings theme="system" setTheme={() => {}} density="comfortable" setDensity={() => {}} onReports={open} onCheck={() => {}} />);
   fireEvent.click(screen.getByRole("button", { name: "Open Reports" }));
   expect(open).toHaveBeenCalled();
 

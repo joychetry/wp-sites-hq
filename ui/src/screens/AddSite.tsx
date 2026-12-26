@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, pluginName, type Folder, type Site } from "../api";
 import { Button, Glyph, Logo } from "../components/ui";
+import { ConnectionCheck, type CheckUse } from "../components/ConnectionCheck";
 import { Sheet } from "../components/Sheet";
 import "../styles/screens/addsite.css";
 
@@ -37,21 +38,21 @@ export const BROWSER_ASKS = "Your browser will ask for the folder password too."
 export function FolderFields({ value, onChange, autoFocus }: { value: Folder; onChange: (f: Folder) => void; autoFocus?: boolean }) {
   return (
     <>
-      <label className="field">
-        <span>Folder username</span>
-        <input
-          className="input"
-          autoFocus={autoFocus}
-          value={value.username}
-          onChange={(e) => onChange({ ...value, username: e.target.value })}
-          autoComplete="off"
-          spellCheck={false}
-        />
-      </label>
-      <label className="field">
-        <span>Folder password</span>
-        <input className="input" type="password" value={value.password} onChange={(e) => onChange({ ...value, password: e.target.value })} autoComplete="off" />
-      </label>
+        <label className="field">
+          <span>Folder username</span>
+          <input
+            className="input"
+            autoFocus={autoFocus}
+            value={value.username}
+            onChange={(e) => onChange({ ...value, username: e.target.value })}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+        <label className="field">
+          <span>Folder password</span>
+          <input className="input" type="password" value={value.password} onChange={(e) => onChange({ ...value, password: e.target.value })} autoComplete="off" />
+        </label>
     </>
   );
 }
@@ -59,13 +60,15 @@ export function FolderFields({ value, onChange, autoFocus }: { value: Folder; on
 type Props = {
   /** Sign this site in again instead of adding a new one. */
   again?: Site;
+  /** What the form opens with: a fix from a connection check (components/ConnectionCheck.tsx). */
+  use?: CheckUse;
   onClose: () => void;
   onDone: (site: Site) => void;
 };
 
-export function AddSite({ again, onClose, onDone }: Props) {
-  const [url, setUrl] = useState(again?.url ?? "");
-  const [mode, setMode] = useState<Mode>(again?.mode ?? "classic_monks");
+export function AddSite({ again, use, onClose, onDone }: Props) {
+  const [url, setUrl] = useState(again?.url ?? use?.url ?? "");
+  const [mode, setMode] = useState<Mode>(again?.mode ?? use?.mode ?? "classic_monks");
   // Basic mode asks for the address first, then the sign-in (the design's two steps).
   const [step, setStep] = useState<1 | 2>(1);
   const [username, setUsername] = useState(again?.username ?? "");
@@ -74,10 +77,12 @@ export function AddSite({ again, onClose, onDone }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
   // The hosting's own password prompt in front of the site (.htpasswd).
-  const [hasFolder, setHasFolder] = useState(false);
+  const [hasFolder, setHasFolder] = useState(!!use?.folder);
   const [folderIn, setFolderIn] = useState<Folder>({ username: "", password: "" });
   const folder = hasFolder ? { username: folderIn.username.trim(), password: folderIn.password } : undefined;
   const folderOk = !folder || (!!folder.username && !!folder.password);
+  // The connection check lies over this form, so everything typed is still here when it closes.
+  const [finding, setFinding] = useState(false);
   const problem = again ? null : addressProblem(url);
   const basic = mode === "basic";
   const host = (() => {
@@ -152,24 +157,44 @@ export function AddSite({ again, onClose, onDone }: Props) {
     </Button>
   );
   const errorLine = error && (
-    <p className="alert danger" role="alert">
-      {error}
-    </p>
+    <div className="failed">
+      <p className="alert danger" role="alert">
+        {error}
+      </p>
+      <Button small disabled={busy !== null} onClick={() => setFinding(true)}>
+        Find out why
+        <Glyph name="search" />
+      </Button>
+    </div>
+  );
+  const finder = finding && (
+    <ConnectionCheck
+      adding={!again}
+      start={again ? { siteId: again.id } : { url, folder: folderOk ? folder : undefined, basic }}
+      onUse={(fix) => {
+        setError(null);
+        setStep(1);
+        if (fix.url) setUrl(fix.url);
+        if (fix.mode) setMode(fix.mode);
+        if (fix.folder) setHasFolder(true);
+      }}
+      onClose={() => setFinding(false)}
+    />
   );
   const credentials = (
     <>
-      <label className="field">
-        <span>WordPress user name</span>
-        <input className="input" autoFocus={step === 2} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" spellCheck={false} />
-      </label>
-      <label className="field">
-        <span>Application password</span>
-        <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" />
-        <small className="lockline">
-          <Glyph name="lock" />
-          Kept encrypted on this computer. Never shown again.
-        </small>
-      </label>
+        <label className="field">
+          <span>WordPress user name</span>
+          <input className="input" autoFocus={step === 2} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" spellCheck={false} />
+        </label>
+        <label className="field">
+          <span>Application password</span>
+          <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" />
+          <small className="lockline">
+            <Glyph name="lock" />
+            Kept encrypted on this computer. Never shown again.
+          </small>
+        </label>
     </>
   );
   const form = (children: ReactNode) => (
@@ -189,44 +214,47 @@ export function AddSite({ again, onClose, onDone }: Props) {
   if (again) {
     const expired = again.sign_in_again;
     return (
-      <Sheet
-        dialog
-        title={expired ? `${again.name}: sign-in expired` : `${again.name}: sign in again`}
-        icon={
-          <span className="tile warning">
-            <Glyph name="login" />
-          </span>
-        }
-        intro={
-          <span className="mono meta">
-            {host} · {basic ? "Basic mode" : pluginName(again)}
-          </span>
-        }
-        onClose={close}
-        footer={
-          <>
-            {waiting}
-            <Button onClick={close}>{busy === "browser" ? "Cancel the sign-in" : "Close"}</Button>
-            {primary}
-          </>
-        }
-      >
-        {form(
-          <>
-            <p className="lead">
-              {expired
-                ? "Sign in on the site once and WP Sites HQ picks up where it left off. Your notes, tags and group stay as they are."
-                : "Sign in on the site again and allow what WP Sites HQ may do. Your notes, tags and group stay as they are."}
-            </p>
-            {basic && credentials}
-            {!basic && again.folder_user && <p className="lead">{BROWSER_ASKS}</p>}
-            <p className="callout">
-              <Glyph name="info" />
-              <span>Until you sign in, {again.name} is left out of updates, AI plans and publishing on several sites.</span>
-            </p>
-          </>,
-        )}
-      </Sheet>
+      <>
+        <Sheet
+          dialog
+          title={expired ? `${again.name}: sign-in expired` : `${again.name}: sign in again`}
+          icon={
+            <span className="tile warning">
+              <Glyph name="login" />
+            </span>
+          }
+          intro={
+            <span className="mono meta">
+              {host} · {basic ? "Basic mode" : pluginName(again)}
+            </span>
+          }
+          onClose={close}
+          footer={
+            <>
+              {waiting}
+              <Button onClick={close}>{busy === "browser" ? "Cancel the sign-in" : "Close"}</Button>
+              {primary}
+            </>
+          }
+        >
+          {form(
+            <>
+              <p className="lead">
+                {expired
+                  ? "Sign in on the site once and WP Sites HQ picks up where it left off. Your notes, tags and group stay as they are."
+                  : "Sign in on the site again and allow what WP Sites HQ may do. Your notes, tags and group stay as they are."}
+              </p>
+              {basic && credentials}
+              {!basic && again.folder_user && <p className="lead">{BROWSER_ASKS}</p>}
+              <p className="callout">
+                <Glyph name="info" />
+                <span>Until you sign in, {again.name} is left out of updates, AI plans and publishing on several sites.</span>
+              </p>
+            </>,
+          )}
+        </Sheet>
+        {finder}
+      </>
     );
   }
 
@@ -246,6 +274,46 @@ export function AddSite({ again, onClose, onDone }: Props) {
   if (basic && step === 2) {
     const where = `${/:\/\//.test(url) ? url.trim().replace(/\/+$/, "") : `https://${url.trim()}`}/wp-admin/profile.php#application-passwords-section`;
     return (
+      <>
+        <Sheet
+          dialog
+          title="Add a site"
+          steps={steps}
+          onClose={close}
+          footer={
+            <>
+              {waiting}
+              <Button back onClick={() => setStep(1)}>
+                Back
+              </Button>
+              {primary}
+            </>
+          }
+        >
+          {form(
+            <>
+              <div className="row chips">
+                <span className="pchip">
+                  <Glyph name="globe" />
+                  {host}
+                </span>
+                <span className="pchip">Basic mode</span>
+              </div>
+              {credentials}
+              <button type="button" className="golink" onClick={() => api.openLink(where).catch((e) => setError(String(e)))}>
+                Where do I make one?
+                <Glyph name="external" />
+              </button>
+            </>,
+          )}
+        </Sheet>
+        {finder}
+      </>
+    );
+  }
+
+  return (
+    <>
       <Sheet
         dialog
         title="Add a site"
@@ -254,111 +322,77 @@ export function AddSite({ again, onClose, onDone }: Props) {
         footer={
           <>
             {waiting}
-            <Button back onClick={() => setStep(1)}>
-              Back
-            </Button>
+            <Button onClick={close}>{busy === "browser" ? "Cancel the sign-in" : "Close without saving"}</Button>
             {primary}
           </>
         }
       >
         {form(
           <>
-            <div className="row chips">
-              <span className="pchip">
-                <Glyph name="globe" />
-                {host}
+            <label className="field">
+              <span>Site address</span>
+              <input
+                className="input"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                onBlur={() => setTouched(true)}
+                aria-invalid={(touched && !!problem) || undefined}
+                aria-describedby={touched && problem ? "address-problem" : undefined}
+                placeholder="https://example.com"
+                autoComplete="url"
+                spellCheck={false}
+              />
+              {/* The line is always there, so the cards below don't move when you click one and the box checks itself. */}
+              <span id="address-problem" className="err reserve">
+                {touched && problem}
               </span>
-              <span className="pchip">Basic mode</span>
-            </div>
-            {credentials}
-            <button type="button" className="golink" onClick={() => api.openLink(where).catch((e) => setError(String(e)))}>
-              Where do I make one?
-              <Glyph name="external" />
-            </button>
+            </label>
+            <fieldset className="choices">
+              <legend>How to connect</legend>
+              <label className="choice">
+                <input className="sr-only" type="radio" name="mode" checked={!basic} onChange={() => setMode("classic_monks")} />
+                <span className="tile">
+                  <Logo />
+                </span>
+                <b>
+                  WP Sites HQ plugin <span className="tag ok">Recommended</span>
+                </b>
+                <span>{ANY_PLUGIN} Sign in on the site once and every tool works, including undo.</span>
+              </label>
+              <label className="choice">
+                <input className="sr-only" type="radio" name="mode" checked={basic} onChange={() => setMode("basic")} />
+                <span className="tile neutral">
+                  <Glyph name="link" />
+                </span>
+                <b>Basic mode</b>
+                <span>Use a WordPress application password. Fewer tools.</span>
+              </label>
+            </fieldset>
+            {!basic && (
+              <div className="callout">
+                <Glyph name="info" />
+                <div>
+                  <ol>
+                    <li>Your browser opens the site. Sign in as an administrator.</li>
+                    <li>
+                      Choose what WP Sites HQ may do, and check <b>This is my WP Sites HQ app</b>.
+                    </li>
+                    <li>Press Connect. The site appears here on its own.</li>
+                  </ol>
+                  <p>It needs WordPress 7.1 or newer.</p>
+                  {hasFolder && <p>{BROWSER_ASKS}</p>}
+                </div>
+              </div>
+            )}
+            <label className="row check">
+              <input type="checkbox" checked={hasFolder} onChange={(e) => setHasFolder(e.target.checked)} />
+              <span>This site has a folder password</span>
+            </label>
+            {hasFolder && <FolderFields value={folderIn} onChange={setFolderIn} autoFocus={!folderIn.username} />}
           </>,
         )}
       </Sheet>
-    );
-  }
-
-  return (
-    <Sheet
-      dialog
-      title="Add a site"
-      steps={steps}
-      onClose={close}
-      footer={
-        <>
-          {waiting}
-          <Button onClick={close}>{busy === "browser" ? "Cancel the sign-in" : "Close without saving"}</Button>
-          {primary}
-        </>
-      }
-    >
-      {form(
-        <>
-          <label className="field">
-            <span>Site address</span>
-            <input
-              className="input"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              onBlur={() => setTouched(true)}
-              aria-invalid={(touched && !!problem) || undefined}
-              aria-describedby={touched && problem ? "address-problem" : undefined}
-              placeholder="https://example.com"
-              autoComplete="url"
-              spellCheck={false}
-            />
-            {/* The line is always there, so the cards below don't move when you click one and the box checks itself. */}
-            <span id="address-problem" className="err reserve">
-              {touched && problem}
-            </span>
-          </label>
-          <fieldset className="choices">
-            <legend>How to connect</legend>
-            <label className="choice">
-              <input className="sr-only" type="radio" name="mode" checked={!basic} onChange={() => setMode("classic_monks")} />
-              <span className="tile">
-                <Logo />
-              </span>
-              <b>
-                WP Sites HQ plugin <span className="tag ok">Recommended</span>
-              </b>
-              <span>{ANY_PLUGIN} Sign in on the site once and every tool works, including undo.</span>
-            </label>
-            <label className="choice">
-              <input className="sr-only" type="radio" name="mode" checked={basic} onChange={() => setMode("basic")} />
-              <span className="tile neutral">
-                <Glyph name="link" />
-              </span>
-              <b>Basic mode</b>
-              <span>Use a WordPress application password. Fewer tools.</span>
-            </label>
-          </fieldset>
-          {!basic && (
-            <div className="callout">
-              <Glyph name="info" />
-              <div>
-                <ol>
-                  <li>Your browser opens the site. Sign in as an administrator.</li>
-                  <li>
-                    Choose what WP Sites HQ may do, and check <b>This is my WP Sites HQ app</b>.
-                  </li>
-                  <li>Press Connect. The site appears here on its own.</li>
-                </ol>
-                <p>It needs WordPress 7.1 or newer.</p>
-                {hasFolder && <p>{BROWSER_ASKS}</p>}
-              </div>
-            </div>
-          )}
-          <label className="row check">
-            <input type="checkbox" checked={hasFolder} onChange={(e) => setHasFolder(e.target.checked)} />
-            <span>This site has a folder password</span>
-          </label>
-          {hasFolder && <FolderFields value={folderIn} onChange={setFolderIn} autoFocus={!folderIn.username} />}
-        </>,
-      )}
-    </Sheet>
+      {finder}
+    </>
   );
 }

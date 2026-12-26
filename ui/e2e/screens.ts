@@ -34,6 +34,24 @@ const alerts = async (page: Page) => {
   await page.getByRole("dialog", { name: "Alerts" }).waitFor();
 };
 
+/** Add a site fails, and Find out why opens the connection check over it. */
+const findOut = async (page: Page) => {
+  await nav("Sites")(page);
+  await page.getByRole("button", { name: /^Add a site/ }).click();
+  await page.getByRole("textbox", { name: "Site address" }).fill("https://example.com");
+  await page.getByRole("button", { name: /Open the sign-in page/ }).click();
+  await page.getByRole("button", { name: "Find out why" }).waitFor();
+};
+const checkOf = (until: RegExp) => async (page: Page) => {
+  await findOut(page);
+  await page.getByRole("button", { name: "Find out why" }).click();
+  await page.locator(".ck-said").getByText(until).waitFor();
+};
+const seeReport = async (page: Page) => {
+  await page.getByRole("button", { name: "See what's in it" }).click();
+  await page.getByRole("region", { name: "Report text" }).waitFor();
+};
+
 export const SCREENS: Screen[] = [
   { name: "overview" },
   { name: "overview-empty", fixture: "empty" },
@@ -779,6 +797,57 @@ export const SCREENS: Screen[] = [
       await page.keyboard.press("Control+k");
       await page.getByRole("combobox", { name: "Search or run a command" }).fill("menu");
       await page.getByRole("group", { name: "Posts and pages" }).getByRole("option").first().waitFor();
+    },
+  },
+  { name: "check-add-failed", fixture: "check-ok", open: findOut },
+  { name: "check-running", fixture: "check-running", open: checkOf(/step 9 of 18/) },
+  { name: "check-problem", fixture: "check-problem", open: checkOf(/^Stopped at: Plugin/) },
+  { name: "check-firewall", fixture: "check-firewall", open: checkOf(/^Stopped at: REST API/) },
+  { name: "check-moved", fixture: "check-moved", open: checkOf(/^Stopped at: Address change/) },
+  { name: "check-good", fixture: "check-ok", open: checkOf(/^Everything a connection needs works/) },
+  { name: "check-report", fixture: "check-ok", open: (page) => checkOf(/^Everything/)(page).then(() => seeReport(page)) },
+  { name: "check-offline", fixture: "check-offline", open: checkOf(/offline/) },
+  {
+    name: "check-stopped",
+    fixture: "check-running",
+    open: async (page) => {
+      await checkOf(/step 9 of 18/)(page);
+      await page.getByRole("button", { name: "Stop", exact: true }).click();
+      await page.getByText("Stopped by you.").waitFor();
+    },
+  },
+  {
+    name: "check-notes",
+    open: async (page) => {
+      await nav("Sites")(page);
+      await page.getByRole("gridcell", { name: /^Corner Bakery / }).click();
+      await page.getByRole("button", { name: "Check the connection" }).click();
+      await page.getByText("It works, with 1 note.").waitFor();
+      await page.getByRole("button", { name: /^Note Sign-in header/ }).click();
+    },
+  },
+  {
+    name: "check-ask",
+    open: async (page) => {
+      await page.keyboard.press("Control+k");
+      await page.getByRole("combobox", { name: "Search or run a command" }).fill("check a connection");
+      await page.getByRole("option", { name: "Check a connection" }).click();
+      await page.getByRole("dialog", { name: "Connection check" }).waitFor();
+    },
+  },
+  {
+    name: "check-computer",
+    open: async (page) => {
+      await nav("Settings")(page);
+      await page.getByRole("button", { name: "Check this computer" }).click();
+      await page.getByText("Everything on this computer works.").waitFor();
+    },
+  },
+  {
+    name: "settings-help",
+    open: async (page) => {
+      await nav("Settings")(page);
+      await page.getByRole("button", { name: "Check this computer" }).scrollIntoViewIfNeeded();
     },
   },
   { name: "loading", fixture: "loading" },

@@ -7,6 +7,8 @@ All notable changes to WP Sites HQ. The format follows
 ## [Unreleased]
 
 ### New
+- **Connection check.** When adding a site fails, **Find out why** tries each step a connection needs, from this computer to the site's sign-in page, and stops where it fails. It says what to do and has the button for it: use the address the site really uses, fill in the folder password, download the plugin, use Basic mode, or copy a message for your host. It is also on a connected site that needs a look, in Settings under **Help**, and in the search box as "Check a connection".
+- **Copy the report** of a connection check to send it to your host or with a bug report. It has the site's address and no passwords, and you can read it first.
 - **Alerts.** The bell at the top lists what needs you until it is fixed: a site that is down, a known vulnerability, a certificate or domain close to its end, a site that needs a new sign-in. Each has one button to the place that fixes it.
 - Each problem is told once with a desktop notice, and new ones found together share one. A site that keeps going down and up is told as that, not each time. A certificate is told at 14 days, 3 days and when it has ended; a domain at 30 days, 7 days and when it has ended. The first start after this update tells everything already open in one notice.
 - Settings has a **Notices** card: a switch for each kind, and a test notice that says when your system blocks them. "Don't remind me" hides one problem until it is fixed.
@@ -24,6 +26,7 @@ All notable changes to WP Sites HQ. The format follows
 - If WP Sites HQ closes during a job, the next start says which changes were never sent, and looks at the site to say what a half-finished one left behind.
 
 ### Changes
+- `wpshq doctor <address>` now also checks WordPress, the REST API, the plugin and its sign-in page, and fails when the address isn't a WordPress site it can connect.
 - Monitoring marks a certificate from 14 days before its end (was 30) and as urgent from 3 (was 7), as the alerts do. Domains stay at 30 and 7.
 - When you remove or update a plugin with a known vulnerability, Security shows it as gone at once instead of after the next scan.
 - Reports say what was not measured. A day this computer was off is shown as "Not measured", something that couldn't be read says so in its place, and an update that was rolled back is not counted as made.
@@ -40,10 +43,12 @@ All notable changes to WP Sites HQ. The format follows
 - "Check again" and "Check all sites" stay busy until the answer is settled.
 
 ### Fixes
+- A site with an older WP Sites HQ plugin (0.2.0 or before) whose connection is switched off was told it has no plugin. It now says where the switch is.
 - **Known vulnerabilities in WordPress itself are now found. Every earlier version, 0.7.0 included, missed all of them.** Plugins and themes were compared correctly, but a site on an old WordPress with nothing else wrong was shown as clear in Security, and its client reports said nothing about WordPress. If you relied on that, look at Security after this update: WordPress 7.1.3, for example, has 46 known vulnerabilities. The first check after the update compares every site and tells what it finds in one notice.
 - WordPress counts as one problem on each site, however many vulnerabilities its version has, because one update deals with them. Security opens the row to the full list, with a link for each, and says what to do: the version your site is offered, and how many known vulnerabilities that one still has.
 - Reports for months scanned by an earlier version don't say WordPress was compared. Reports you already saved are not changed; make them again if WordPress matters in them.
 - A site is no longer called clear when part of its scan had no usable answer: a version the list doesn't know, an entry that doesn't say which versions it affects, or a site that doesn't give its WordPress version. Security names what is missing.
+- On Windows, WP Sites HQ could say "Access is denied" when it started just as its background process was stopping. It now waits a moment for it.
 - A vulnerability list or domain registry that was busy, or answered with nothing, could make a known problem or date disappear. What was last known now stays until there is a real answer.
 - The bar at the top broke into two rows in a window under about 1200 pixels wide.
 - Overview, Sites, the sidebar and Monitoring could disagree about whether a site was down. They now show the same check.

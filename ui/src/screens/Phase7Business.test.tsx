@@ -140,7 +140,7 @@ test("exports into Downloads and imports a file, saying what was left out", asyn
     sites_export: (a) => `/home/you/Downloads/sites.${a.csv ? "csv" : "json"}`,
     sites_import: () => ({ sites: 1, clients: 1, costs: 2, not_connected: ["https://gone.test"] }),
   });
-  render(<Settings theme="system" setTheme={() => {}} density="comfortable" setDensity={() => {}} onReports={() => {}} />);
+  render(<Settings theme="system" setTheme={() => {}} density="comfortable" setDensity={() => {}} onReports={() => {}} onCheck={() => {}} />);
   fireEvent.click(screen.getByRole("button", { name: "Export as CSV" }));
   expect(await screen.findByText("Saved /home/you/Downloads/sites.csv")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Show in folder" }));
@@ -154,7 +154,7 @@ test("exports into Downloads and imports a file, saying what was left out", asyn
 
 test("text size is a slider that scales the whole app and is remembered", () => {
   core();
-  render(<Settings theme="system" setTheme={() => {}} density="comfortable" setDensity={() => {}} onReports={() => {}} />);
+  render(<Settings theme="system" setTheme={() => {}} density="comfortable" setDensity={() => {}} onReports={() => {}} onCheck={() => {}} />);
   const slider = screen.getByRole("slider", { name: "Text size" });
   expect(slider).toHaveAttribute("aria-valuetext", "100%");
   fireEvent.change(slider, { target: { value: "120" } });
@@ -173,7 +173,7 @@ test("WP Sites HQ checks for a new version on request and installs only on a cli
     app_update_check: () => now,
     app_update_install: () => Promise.reject("Couldn't install the new version: offline. This version keeps working."),
   });
-  render(<Settings theme="system" setTheme={() => {}} density="comfortable" setDensity={() => {}} onReports={() => {}} />);
+  render(<Settings theme="system" setTheme={() => {}} density="comfortable" setDensity={() => {}} onReports={() => {}} onCheck={() => {}} />);
   expect(await screen.findByText("0.1.0")).toBeInTheDocument();
   expect(screen.getByText("None, you have the newest")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Check for a new version" }));
@@ -204,7 +204,7 @@ test("installing updates automatically is off until switched on, then saved and 
     app_update_status: () => ({ current: "0.1.0", checked_at: null, found: null, ready: false, progress: null }),
     app_update_check: () => ({ current: "0.1.0", checked_at: 1, found: null, ready: false, progress: null }),
   });
-  render(<Settings theme="system" setTheme={() => {}} density="comfortable" setDensity={() => {}} onReports={() => {}} />);
+  render(<Settings theme="system" setTheme={() => {}} density="comfortable" setDensity={() => {}} onReports={() => {}} onCheck={() => {}} />);
   const auto = await screen.findByRole("switch", { name: "Install updates automatically" });
   expect(auto).not.toBeChecked();
   expect(screen.getByText("Not yet")).toBeInTheDocument();

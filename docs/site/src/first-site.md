@@ -38,5 +38,36 @@ header; ask the host to pass it through, or use Classic Monks.
 - **"Sign in again"** on a site: its saved sign-in expired or can't be read.
   Choose **Sign in again**; groups, tags and notes stay.
 
-Run `wpshq doctor https://example.com` in a terminal to check the data folder,
-the keychain, TLS and whether the site answers.
+## When it doesn't connect
+
+When adding a site fails, press **Find out why** under the message. The
+**Connection check** tries each step a connection needs and stops where it
+fails. Nothing on the site is changed.
+
+1. It checks this computer first, then the site: its name, its certificate, a
+   folder password, WordPress and its version, the REST API, the plugin, and
+   the sign-in page.
+2. The first problem opens by itself with **What to do**, and a button when
+   WP Sites HQ can help: use the right address, fill in the folder password,
+   download the plugin, or copy a message for your host.
+3. Fix it, then press **Check again**. **Back to adding the site** returns you
+   to the form with everything you typed.
+
+| It says | What it means |
+|---|---|
+| A firewall or the host blocks the REST API | A security plugin or your host turns the app away. Allow WP Sites HQ there, or send your host the message it gives you. |
+| No WP Sites HQ plugin found | Install the plugin, or use Basic mode. |
+| The plugin is there, but its connection is off | Switch the connection on in the plugin's settings on the site. |
+| The site sends visitors to another address | Add the site with that address. |
+
+You can also start it from a connected site that needs a look (**Check the
+connection**), from **Settings > Help** (**Check this computer**), or with
+**Check a connection** in the search box at the top.
+
+**Copy the report** copies the result as text to your clipboard, for your host
+or for a [bug report](https://github.com/joychetry/wp-sites-hq/issues/new/choose).
+It has the site's address and no passwords. **See what's in it** shows it first.
+WP Sites HQ sends it nowhere.
+
+In a terminal, `wpshq doctor https://example.com` tries the same steps up to the
+plugin and its sign-in page.

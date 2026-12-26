@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A stand-in for the Tauri core so Playwright can drive the UI in a plain
-// browser (vite --mode mock). Pick the data with ?fixture=fleet|fleet300|offline|again|refused|autostart|first|empty|loading|error|crash
+// browser (vite --mode mock). Pick the data with ?fixture=fleet|fleet300|offline|again|refused|autostart|first|empty|loading|error|crash|check-problem|check-firewall|check-moved|check-folder|check-offline|check-running
 // and alerts-none|alerts-hidden|alerts-loading|alerts-error for the Alerts sheet
 // (first: one site, as just after adding it).
 import { version } from "../package.json";
 import { ACF_FIELDS } from "./acf-fixture";
 import { vulnTitle } from "../src/format";
-import type { Action, ActivityRow, Alert, AppSettings, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
+import type { Action, ActivityRow, Alert, AppSettings, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
 
 const now = Math.floor(Date.now() / 1000);
 // Real tool names first, so the screens offer the actions a Classic Monks site has.
@@ -894,6 +894,139 @@ const edit = (id: number, over: Partial<Site>) => {
   return sites.find((s) => s.id === id);
 };
 
+// The connection check (crates/core/src/check.rs), its words as the core says them. ?fixture=check-<which>.
+const checkers: Array<(e: { payload: unknown }) => void> = [];
+type Row = [string, string, CheckStep["level"], string, Partial<CheckFix>?];
+const act = (does: CheckFix["acts"][number]["do"], label: string, value: string | null = null) => ({ do: does, label, value });
+const COMPUTER: Row[] = [
+  ["data", "Data folder", "ok", "~/.local/share/com.goodmonks.wpsiteshq"],
+  ["database", "Database", "ok", "It opens (version 21)."],
+  ["keychain", "Keychain", "ok", "It keeps a secret and gives it back."],
+  ["internet", "Internet", "ok", "This computer is online."],
+  ["certificates", "Certificates", "ok", "This computer's own list is used."],
+];
+const SITE: Row[] = [
+  ["address", "Address", "ok", "example.com"],
+  ["name", "Name", "ok", "The name leads to a server."],
+  ["secure", "Secure connection", "ok", "The certificate is valid."],
+  ["home", "Home page", "ok", "Answered in 0.8 seconds."],
+  ["folder", "Folder password", "ok", "The host doesn't ask for one."],
+  ["redirect", "Address change", "ok", "Visitors stay on this address."],
+  ["wordpress", "WordPress", "ok", "It is a WordPress site."],
+  ["version", "Version", "ok", "Version 7.1.3."],
+  ["rest", "REST API", "ok", "It answers."],
+  ["plugin", "Plugin", "ok", "WP Sites HQ plugin."],
+  ["switch", "Connection on", "ok", "The plugin takes connections."],
+  ["page", "Sign-in page", "ok", "The site's sign-in page answers."],
+  ["posting", "Posting", "ok", "The site takes messages, and asks for a sign-in."],
+];
+const KNOWN: Row[] = [
+  ["header", "Sign-in header", "note", "The host removes the sign-in header.", { title: "The app copes with this by itself", why: "It also sends the sign-in in a header of its own. Nothing to do." }],
+  SITE[12],
+  ["sign_in", "Your sign-in", "ok", "The site accepts it."],
+  ["tools", "Tools", "ok", "184 tools, updates included."],
+];
+const FIREWALL: Partial<CheckFix> = {
+  title: "A firewall is turning the app away",
+  why: "The site refuses requests from this app. A security plugin on the site or the host's own firewall does this.",
+  steps: [
+    "Look at the site's security plugin. For example BBQ Firewall, Wordfence or All In One WP Security. Allow WP Sites HQ there, or turn the firewall off while you add the site.",
+    "No security plugin? Send this message to your host.",
+  ],
+  message: 'Please allow requests to example.com/wp-json/ from the app "WP Sites HQ". Your firewall answers them with 403 (forbidden).',
+};
+const NO_PLUGIN: Partial<CheckFix> = {
+  title: "Put the free plugin on the site",
+  why: "The app works through a small plugin. With it, you can update, undo a plugin or theme update and sign in with one click. Classic Monks does the same job.",
+  steps: [
+    "Download the plugin. It is a zip file: leave it zipped.",
+    "On the site, under Plugins, Add Plugin, press Upload Plugin and choose the file.",
+    "Press Install Now, then Activate.",
+    "Already there? If you use a caching plugin, empty its cache, then check again.",
+  ],
+  acts: [act("download_plugin", "Download the plugin"), act("basic", "Use Basic mode instead")],
+};
+const MOVED: Partial<CheckFix> = { title: "Use the address the site uses", why: "The app must talk to the address WordPress itself uses.", acts: [act("use_address", "Use that address", "https://www.example.com")] };
+const FOLDER: Partial<CheckFix> = {
+  title: "This site is behind a folder password",
+  why: "The hosting asks for it before WordPress loads, often on a test site. It is not your WordPress password. Whoever set up the hosting has it.",
+  acts: [act("folder", "Enter the folder password")],
+};
+const CHECK_STOPS: Record<string, Row> = {
+  "check-problem": ["plugin", "Plugin", "problem", "No WP Sites HQ plugin found.", NO_PLUGIN],
+  "check-firewall": ["rest", "REST API", "problem", "A firewall or the host blocks the REST API (403).", FIREWALL],
+  "check-moved": ["redirect", "Address change", "problem", "The site sends visitors to www.example.com.", MOVED],
+  "check-folder": ["folder", "Folder password", "problem", "The host asks for a folder password.", FOLDER],
+};
+let check: Check | null = null;
+let checkId = 0;
+const tellCheck = () => checkers.forEach((f) => f({ payload: JSON.parse(JSON.stringify(check)) }));
+function startCheck(args: { url?: string; siteId?: number }): number {
+  const site = !!(args.url || args.siteId);
+  const at = CHECK_STOPS[fixture];
+  let rows: Row[] = [...COMPUTER, ...(site ? (args.siteId ? [...SITE.slice(0, 12), ...KNOWN] : SITE) : [])];
+  if (at && site) {
+    const i = rows.findIndex(([id]) => id === at[0]);
+    rows = rows.map((row, n) => (n < i ? row : n === i ? at : [row[0], row[1], "skipped", "Not checked."]));
+  }
+  if (fixture === "check-offline") {
+    const fix = { title: "This computer is offline", why: "Nothing is wrong with the address. Connect to the internet, then check again." };
+    rows = rows.map((row, n) => (row[0] === "internet" ? ["internet", "Internet", "problem", "This computer is offline.", fix] : n > 4 ? [row[0], row[1], "skipped", "Not checked: this computer is offline."] : row));
+  }
+  const id = ++checkId;
+  const steps: CheckStep[] = rows.map(([sid, title], n) => ({ id: sid, group: n < COMPUTER.length ? "computer" : "site", title, level: null, detail: "", fix: null }));
+  const mine: Check = {
+    id,
+    state: "running",
+    said: "",
+    now: 0,
+    host: args.siteId ? sites.find((x) => x.id === args.siteId)!.url.replace(/^https?:\/\//, "") : site ? "example.com" : null,
+    site_id: args.siteId ?? null,
+    steps,
+    found: { home_status: null, home_ms: null, wordpress: null, version: null, plugin: null, plugin_version: null, connector_version: null, folder: null, firewall: false, way: null },
+  };
+  check = mine;
+  const next = (n: number) => {
+    if (check !== mine || mine.state !== "running") return;
+    if (n === rows.length) {
+      const bad = mine.steps.find((s) => s.level === "problem");
+      const notes = mine.steps.filter((s) => s.level === "note").length;
+      Object.assign(mine, {
+        state: "done",
+        now: null,
+        said: bad ? `Stopped at: ${bad.title}. ${bad.detail}` : notes ? `It works, with ${notes} note${notes > 1 ? "s" : ""}.` : site ? "Everything a connection needs works." : "Everything on this computer works.",
+      });
+      return tellCheck();
+    }
+    Object.assign(mine, { now: n, said: `Checking… step ${n + 1} of ${rows.length}` });
+    tellCheck();
+    if (fixture === "check-running" && n === 8) return;
+    setTimeout(() => {
+      if (mine.state !== "running") return;
+      const [, , level, detail, fix] = rows[n];
+      mine.steps[n] = { ...mine.steps[n], level, detail, fix: fix ? { title: "", why: "", steps: [], message: null, acts: [], ...fix } : null };
+      next(n + 1);
+    }, 5);
+  };
+  setTimeout(() => next(0), 5);
+  return id;
+}
+const reportText = () =>
+  [
+    "WP Sites HQ connection check",
+    "",
+    `App          ${version}`,
+    "System       Ubuntu 26.04 LTS, x86_64",
+    "Time         2026-12-27 09:41 UTC",
+    ...(check?.host ? [`Address      https://${check.host}`] : []),
+    `Result       ${check?.said}`,
+    ...(["computer", "site"] as const).flatMap((g) => {
+      const steps = check?.steps.filter((s) => s.group === g) ?? [];
+      return steps.length ? ["", g === "computer" ? "This computer" : check!.host!, ...steps.map((s) => `  ${s.level!.padEnd(8)} ${s.title.padEnd(22)} ${s.detail}`)] : [];
+    }),
+    "",
+  ].join("\n");
+
 const readers: Array<(e: { payload: unknown }) => void> = [];
 const told = (payload: { site: number; what: string }) => readers.forEach((f) => f({ payload }));
 
@@ -1365,6 +1498,20 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return r(null);
     case "link_open":
       return r(null);
+    case "site_add_oauth":
+      if (fixture.startsWith("check-")) throw "This site has no WP Sites HQ connection. Install the WP Sites HQ plugin, Classic Monks or Classic Monks Pro on it and switch its connection on, or add the site in Basic mode with an application password.";
+      return new Promise<T>(() => {});
+    case "check_start":
+      return r(startCheck(args as { url?: string; siteId?: number }));
+    case "check_stop":
+      if (check?.state === "running") {
+        check.steps.forEach((s) => s.level ?? Object.assign(s, { level: "skipped", detail: "Not checked." }));
+        Object.assign(check, { state: "stopped", said: "Stopped by you.", now: null });
+        tellCheck();
+      }
+      return r(null);
+    case "check_report":
+      return r(reportText());
     case "plugin_download":
       await new Promise((ok) => setTimeout(ok, 300));
       return r({ version: "1.2.0", path: "/home/me/Downloads/wp-sites-hq-1.2.0.zip" });
@@ -1392,7 +1539,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
 }
 
 export async function listen(event: string, f: (e: { payload: unknown }) => void) {
-  const to = event === "media-progress" ? progress : event === "report-reading" ? readers : listeners;
+  const to = event === "media-progress" ? progress : event === "report-reading" ? readers : event === "check-step" ? checkers : listeners;
   to.push(f as () => void);
   return () => to.splice(to.indexOf(f as () => void), 1);
 }

@@ -432,9 +432,10 @@ type Props = {
   setDensity: (d: Density) => void;
   /** Opens the Reports page: branding is set on a report. */
   onReports: () => void;
+  onCheck: () => void;
 };
 
-export function Settings({ theme, setTheme, density, setDensity, onReports }: Props) {
+export function Settings({ theme, setTheme, density, setDensity, onReports, onCheck }: Props) {
   const [pct, setPct] = useState(textSize);
   const rs = useReportSettings();
   return (
@@ -493,6 +494,14 @@ export function Settings({ theme, setTheme, density, setDensity, onReports }: Pr
           <Reports onReports={onReports} />
           {rs.s && <DataSources {...rs} s={rs.s} />}
           {rs.s && <Notices {...rs} s={rs.s} />}
+          <Card icon="plug" title="Help" id="set-help">
+            <p className="hint">When something doesn&rsquo;t work, check the folder, database, keychain and internet connection WP Sites HQ needs. It ends with a report you can copy.</p>
+            <div className="row acts-row">
+              <Button small onClick={onCheck}>
+                Check this computer
+              </Button>
+            </div>
+          </Card>
         </div>
       </div>
     </Page>
