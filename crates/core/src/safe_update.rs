@@ -233,7 +233,8 @@ fn check_path(path: &str) -> Result<(), SiteError> {
     let plain_path = path
         .to_ascii_lowercase()
         .replace("%2e", ".")
-        .replace("%2f", "/");
+        .replace("%2f", "/")
+        .replace("%5c", "/");
     let ok = path.starts_with('/')
         && !path.starts_with("//")
         && path != "/"
@@ -2089,6 +2090,7 @@ mod tests {
             "/a\\b",
             "/../wp-login.php",
             "/%2e%2e/x",
+            "/a%5C../b",
             "/x#y",
             "/x?u=https://evil.test",
             "/a\nb",
