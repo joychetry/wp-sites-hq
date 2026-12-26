@@ -21,6 +21,8 @@ All notable changes to WP Sites HQ. The format follows
 
 ### Changes
 - Reports say what was not measured. A day this computer was off is shown as "Not measured", something that couldn't be read says so in its place, and an update that was rolled back is not counted as made.
+- A report gives no uptime percentage or average speed for a site with less than a day of checks. It says since when the site is checked and whether it was up, and still tells when it was down.
+- Files that differ from WordPress.org's copies are not in the report. You are told beside its pages, with a link to Security.
 - WP Sites HQ keeps each day's uptime and each security problem for 25 months, so a report can cover any month since. Raw checks are still removed after 62 days.
 - Report branding moved from Settings to the report. What you set before is kept.
 - **AI agents can no longer update or roll back a single site with only the site's approval.** `run_ability` and `wpshq run` used to allow it; those updates skipped the app's checks. Updates and rollbacks now always go through `plan_changes`, and a person confirms them in the app. Other changes on one site work as before.

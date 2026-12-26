@@ -15,7 +15,9 @@ Honest limits of a desktop app, and of this first beta:
   computer's checks, so a month it was mostly off has gaps, and the report shows
   them. Months from before this version have what was still kept: at most the last
   62 days of checks. Security problems already known when you updated the app count
-  as found before.
+  as found before. A site with less than a day of checks in a month (288) gets no
+  uptime percentage or average speed. The report says so, and still tells when it
+  was down.
 - **Reports are in English**, with the client's own names and words in any
   language. Letters no font on your computer has are shown as boxes, and the app
   tells you which.

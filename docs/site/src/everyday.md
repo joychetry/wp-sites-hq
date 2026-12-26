@@ -35,7 +35,9 @@
 - **What a report says.** A day this computer was off is shown as not measured,
   never as up. Something that couldn't be read says so in its own place. An update
   that was rolled back isn't counted as made. A month that isn't over is reported up
-  to today.
+  to today. The "Hello world!" post a new WordPress starts with isn't listed. Files
+  that differ from WordPress.org's copies are told to you beside the pages, not to
+  your client.
 - **Settings** sets the theme, text size and row height, what reports read from,
   checks for a new version of WP Sites HQ, and can start the app with this
   computer, in the tray.
