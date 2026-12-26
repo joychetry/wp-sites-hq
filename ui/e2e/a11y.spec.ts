@@ -71,7 +71,8 @@ test("the Sites table works from the keyboard", async ({ page }) => {
 
 test("the Plugins matrix is one Tab stop, arrow keys move and Enter opens a cell", async ({ page }) => {
   await show(page, SCREENS.find((s) => s.name === "plugins")!, "light");
-  await page.getByRole("button", { name: /^Status:/ }).focus();
+  // The view buttons (Grid, By plugin, By site) sit between the filters and the grid.
+  await page.getByRole("button", { name: "By site", exact: true }).focus();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: /^WooCommerce on MC A/ })).toBeFocused();
   await page.keyboard.press("ArrowRight");
