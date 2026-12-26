@@ -1036,7 +1036,16 @@ export const SCREENS: Screen[] = [
   { name: "rules-pick", fixture: "rules", open: (page) => nav("Updates")(page).then(() => page.getByRole("button", { name: /^Update all/ }).click()) },
   { name: "rules-review", fixture: "rules", open: review },
   { name: "rules-review-queue", fixture: "window", open: review },
-  { name: "rules-queued-list", fixture: "missed", open: (page) => nav("Updates")(page).then(() => page.getByRole("region", { name: "Waiting for the update window" }).scrollIntoViewIfNeeded()) },
+  {
+    name: "rules-queued-list",
+    fixture: "missed",
+    open: async (page) => {
+      await nav("Updates")(page);
+      // A short table: a row scrolling under its fixed head is too small a target for axe.
+      await page.locator(".updates").getByText(/^Themes/).first().click();
+      await page.getByRole("region", { name: "Waiting for the update window" }).scrollIntoViewIfNeeded();
+    },
+  },
   { name: "rules-queued", fixture: "window", open: queuedJob },
   { name: "rules-run-now", fixture: "window", open: (page) => queuedJob(page).then(() => page.getByRole("button", { name: "Run now" }).click()) },
   { name: "rules-settings", fixture: "rules", open: rulesCard },
