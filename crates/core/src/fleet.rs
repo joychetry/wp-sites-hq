@@ -2012,7 +2012,8 @@ mod tests {
         assert_eq!(
             item.message,
             format!(
-                "Rolled back to 10.3.0. The error log got a new fatal error after the update: {line}."
+                "Rolled back to 10.3.0. The error log got a new fatal error after the update: {}.",
+                line.trim_start_matches("[28-Oct-2026 10:00:00 UTC] ")
             )
         );
     }

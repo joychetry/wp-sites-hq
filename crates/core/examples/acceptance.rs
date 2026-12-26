@@ -17,6 +17,8 @@
 //!   forget-key           delete this data folder's keychain item
 //!   inventory            read every site's plugins and themes, list plugins
 //!   update-plugin <plugin file> <url>...   one job: update the plugin on those sites
+//!   check-pages <url> <path>...            the pages checked around each update
+//!   job <url> <actions JSON>               one job with any actions, as the window sends them
 //!   versions <url> <plugin file>           versions the site can roll back to
 //!   rollback <url> <plugin file> <version> a job that rolls the plugin back
 //!   types <url>                            post types and their taxonomies (JSON)
@@ -296,6 +298,24 @@ async fn main() -> Res<()> {
                     changes,
                 )
                 .await?;
+            print_job(&wait(&core, job.id).await?);
+            Ok(())
+        }
+        "check-pages" => {
+            let id = site_id(&core, arg(1)?)?;
+            show(&core.set_check_pages(id, &args[2..]).await?.not_added)
+        }
+        "job" => {
+            let id = site_id(&core, arg(1)?)?;
+            let actions: Vec<Action> = serde_json::from_str(arg(2)?)?;
+            let changes = actions
+                .into_iter()
+                .map(|action| Change {
+                    site_id: id,
+                    action,
+                })
+                .collect();
+            let job = core.start_job("Live job", changes).await?;
             print_job(&wait(&core, job.id).await?);
             Ok(())
         }
