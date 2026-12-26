@@ -7,8 +7,9 @@
 //! agent may propose a job (a plan); it runs only after a person confirms it
 //! there, and the socket has no way to confirm (plan 5.6).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,7 @@ use crate::activity::{Actor, Outcome};
 use crate::connect::{AppPassword, SiteError, plain, rest_url};
 use crate::net::{self, Retry};
 use crate::packages::installed_message;
+use crate::rules::{Held, WORDPRESS};
 use crate::safe_update::{INTERRUPTED, STEP_BEFORE, blamed};
 use crate::sites::{Mode, Site};
 use crate::{Changed, Core};
@@ -37,6 +39,9 @@ pub struct Item {
     /// The version from before the last update, kept on the site: it can be put back.
     #[serde(default)]
     pub kept_version: Option<String>,
+    /// Why the update isn't run now, by the update rules. Never saved: `inventories` fills it in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<Held>,
 }
 
 /// What a site runs, as last read.
@@ -47,6 +52,8 @@ pub struct Inventory {
     /// The connection says whether WordPress has an update; without it, none offered means nothing.
     #[serde(default)]
     pub wordpress_update_known: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wordpress_held: Option<Held>,
     pub plugins: Vec<Item>,
     pub themes: Vec<Item>,
     /// Translation updates waiting.
@@ -55,6 +62,23 @@ pub struct Inventory {
     pub updates_known: bool,
     /// Installs and updates need FTP details nobody stored (plan M4).
     pub needs_credentials: bool,
+}
+
+impl Inventory {
+    /// What the site runs of a plugin, a theme or WordPress, and what it is offered.
+    pub(crate) fn version_of(&self, kind: &str, package: &str) -> (Option<&str>, Option<&str>) {
+        let items = match kind {
+            "core" => {
+                return (self.wordpress.as_deref(), self.wordpress_update.as_deref());
+            }
+            "plugin" => &self.plugins,
+            _ => &self.themes,
+        };
+        items
+            .iter()
+            .find(|i| i.id == package)
+            .map_or((None, None), |i| (Some(&i.version), i.update.as_deref()))
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -207,6 +231,32 @@ impl Action {
                 | UntrashPost { .. }
                 | UpdateProduct { .. }
         )
+    }
+
+    /// The plugin, theme or WordPress this updates: what an update rule can hold.
+    pub(crate) fn updates(&self) -> Option<(&'static str, &str)> {
+        match self {
+            Action::UpdatePlugin { plugin } => Some(("plugin", plugin)),
+            Action::UpdateTheme { theme } => Some(("theme", theme)),
+            Action::UpdateCore => Some(("core", WORDPRESS)),
+            _ => None,
+        }
+    }
+
+    /// Runs only inside the update window: it puts another version on the site.
+    fn in_window(&self) -> bool {
+        use Action::*;
+        self.updates().is_some()
+            || matches!(
+                self,
+                RollbackPlugin { .. }
+                    | RollbackTheme { .. }
+                    | UpdateTranslations
+                    | InstallZip {
+                        overwrite: true,
+                        ..
+                    }
+            )
     }
 
     /// The Classic Monks tool and its arguments.
@@ -519,6 +569,7 @@ pub fn from_snapshot(s: &Value) -> Inventory {
                 auto_update: p["auto_update"].as_bool(),
                 update: newer(version_or_none(&p["update"]), &text(&p["version"])),
                 kept_version: version_or_none(&p["kept_version"]),
+                held: None,
             })
             .collect()
     };
@@ -530,6 +581,7 @@ pub fn from_snapshot(s: &Value) -> Inventory {
         ),
         wordpress,
         wordpress_update_known: s["core"].get("update").is_some(),
+        wordpress_held: None,
         plugins: items(&s["plugins"], "plugin"),
         themes: items(&s["themes"], "stylesheet"),
         translations: s["updates"]["translations"].as_array().map_or(0, Vec::len),
@@ -552,6 +604,7 @@ pub fn from_older(plugins: &Value, themes: &Value) -> Inventory {
                 active: p["active"] == true,
                 auto_update: None,
                 kept_version: None,
+                held: None,
                 update: newer(
                     (p["update_available"] == true)
                         .then(|| version_or_none(&p["available_version"]))
@@ -570,6 +623,7 @@ pub fn from_older(plugins: &Value, themes: &Value) -> Inventory {
                 version: text(&t["version"]),
                 active: t["active"] == true,
                 kept_version: None,
+                held: None,
                 auto_update: t["auto_update"].as_bool(),
                 update: newer(version_or_none(&t["update_version"]), &text(&t["version"])),
             })
@@ -686,7 +740,8 @@ pub enum ItemState {
     Failed,
     /// A safe update broke the site, so the version before it was put back.
     RolledBack,
-    /// Never sent: an earlier change broke a site, or the app closed before it.
+    /// Never sent: an earlier change broke a site, an update rule holds it, a person
+    /// cancelled it, or the app closed before it.
     Skipped,
 }
 
@@ -737,6 +792,11 @@ pub struct JobItem {
     /// A failed update whose new version is installed all the same: the site broke, or the
     /// app closed. Running it again would do nothing.
     pub landed: bool,
+    /// Waits for its site's update window, which opens then.
+    pub queued_for: Option<i64>,
+    /// An update rule holds it as things are now: it would not run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held: Option<Held>,
 }
 
 /// A plugin a person can turn off to get a site going again.
@@ -761,10 +821,32 @@ pub struct Job {
     pub declined_at: Option<i64>,
     /// An agent's plan nobody answered within [`PLAN_TTL`]. It never runs.
     pub expired: bool,
+    /// A person chose the time: the update window doesn't hold it.
+    pub run_now: bool,
     pub items: Vec<JobItem>,
 }
 
+/// The site's changes wait for its window together, so their order stays.
+fn waits_for_window(items: &[JobItem]) -> bool {
+    items.iter().any(|i| i.action.in_window())
+}
+
 impl Job {
+    /// What still has to run, by site. One nobody can read is with them: it is marked failed.
+    fn waiting(&self) -> BTreeMap<i64, Vec<JobItem>> {
+        let mut out: BTreeMap<i64, Vec<JobItem>> = BTreeMap::new();
+        for i in &self.items {
+            if i.state == ItemState::Waiting
+                || (i.state == ItemState::Failed && i.message == UNREADABLE)
+            {
+                out.entry(i.site_id.unwrap_or_default())
+                    .or_default()
+                    .push(i.clone());
+            }
+        }
+        out
+    }
+
     /// Who makes its changes: the person, or an agent whose plan they confirmed.
     pub(crate) fn runner(&self) -> Actor {
         match self.proposed_by {
@@ -798,11 +880,27 @@ const STOPPED: &str = "This change stopped unexpectedly. Check the site before t
 const BROKE_SITE: &str = "Not run: an earlier change broke this site.";
 const STOPPED_EARLIER: &str = "Not run: an earlier change stopped unexpectedly.";
 const CLOSED_BEFORE: &str = "Not run: WP Sites HQ closed before it changed anything.";
+const NOT_QUEUED: &str = "Nothing in this job waits for an update window any more.";
+const CANCELLED: &str = "Not run: you cancelled it.";
+const WAITS_OFFLINE: &str =
+    "This computer is offline. It starts when it's back, if the update window is still open.";
+
+/// How often the queue looks whether a window opened.
+pub(crate) const QUEUE_EVERY: Duration = Duration::from_secs(30);
+
+/// The sites one job is changing now.
+#[derive(Default)]
+pub(crate) struct Running {
+    sites: HashSet<i64>,
+    /// WordPress can't be put back, so a job updates it on one site at a time.
+    wordpress: Arc<tokio::sync::Mutex<()>>,
+}
+
 const CLOSED: &str = "WP Sites HQ closed before this finished. Check the site, then try again.";
 
 fn job_items(conn: &Connection, job: i64) -> rusqlite::Result<Vec<JobItem>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT id, site_id, site_name, action, label, from_version, to_version, state, message
+        "SELECT id, site_id, site_name, action, label, from_version, to_version, state, message, queued_for
          FROM job_items WHERE job_id = ?1 ORDER BY id",
     )?;
     stmt.query_map([job], |r| {
@@ -829,6 +927,8 @@ fn job_items(conn: &Connection, job: i64) -> rusqlite::Result<Vec<JobItem>> {
             message,
             blamed: None,
             landed: false,
+            queued_for: r.get(9)?,
+            held: None,
         })
     })?
     .collect()
@@ -838,7 +938,7 @@ fn get_job(conn: &Connection, id: i64) -> rusqlite::Result<Option<Job>> {
     conn.query_row(
         "SELECT id, title, created_at, finished_at, proposed_by, confirmed_at, declined_at,
                 proposed_by = 'agent' AND confirmed_at IS NULL AND declined_at IS NULL
-                AND created_at <= unixepoch() - ?2, agent_app
+                AND created_at <= unixepoch() - ?2, agent_app, run_now
          FROM jobs WHERE id = ?1",
         params![id, PLAN_TTL],
         |r| {
@@ -852,6 +952,7 @@ fn get_job(conn: &Connection, id: i64) -> rusqlite::Result<Option<Job>> {
                 declined_at: r.get(6)?,
                 expired: r.get(7)?,
                 agent_app: r.get(8)?,
+                run_now: r.get(9)?,
                 items: Vec::new(),
             })
         },
@@ -903,7 +1004,8 @@ impl Core {
 
     /// Every site's last-read inventory.
     pub fn inventories(&self) -> Result<Vec<SiteInventory>, SiteError> {
-        self.db(|c| {
+        let rules = self.rules()?;
+        let mut all: Vec<SiteInventory> = self.db(|c| {
             let mut stmt = c.prepare_cached(
                 "SELECT site_id, fetched_at, snapshot FROM inventory ORDER BY site_id",
             )?;
@@ -919,7 +1021,11 @@ impl Core {
                     })
                 })
                 .collect())
-        })
+        })?;
+        for i in &mut all {
+            rules.mark(i.site_id, &mut i.inventory);
+        }
+        Ok(all)
     }
 
     /// Read what the site runs and keep it. Old Classic Monks without the
@@ -997,6 +1103,7 @@ impl Core {
                  ON CONFLICT (site_id) DO UPDATE SET snapshot = ?2, fetched_at = unixepoch()",
                 params![id, json],
             )?;
+            crate::rules::saw_offers(c, &inv, self.clock.now().timestamp().as_second())?;
             crate::history::inventoried(c, id, crate::monitor::now(), |kind, item| {
                 crate::history::runs(&inv, site.mode, kind, item)
             })
@@ -1044,7 +1151,8 @@ impl Core {
         Ok(results)
     }
 
-    /// Record a job the human confirmed, then run it in the background.
+    /// Record a job the human confirmed, then run it in the background, or queue it for
+    /// each site's update window.
     /// Sites run side by side; one site's changes run one after another.
     /// Async only so every caller is inside the runtime the job is spawned on.
     pub async fn start_job(
@@ -1053,9 +1161,7 @@ impl Core {
         changes: Vec<Change>,
     ) -> Result<Job, SiteError> {
         let id = self.insert_job(title, &changes, Actor::Human, None)?;
-        let job = self.job(id)?;
-        self.spawn_job(&job);
-        Ok(job)
+        self.start_or_queue(id)
     }
 
     /// An AI agent's plan: recorded, shown in the app, and left waiting for a
@@ -1129,8 +1235,7 @@ impl Core {
             Outcome::Done,
             "Proposed by an AI agent.",
         );
-        self.spawn_job(&job);
-        Ok(job)
+        self.start_or_queue(id)
     }
 
     /// The person in the app turns an agent's plan down, or clears an expired
@@ -1196,11 +1301,173 @@ impl Core {
         ids.into_iter().map(|id| self.job(id)).collect()
     }
 
-    fn spawn_job(self: &Arc<Self>, job: &Job) {
-        let core = self.clone();
-        let (id, items) = (job.id, job.items.clone());
-        let actor = job.runner();
-        tokio::spawn(async move { core.run_job(id, items, actor).await });
+    /// Start the sites whose window is open; the others wait for theirs.
+    fn start_or_queue(self: &Arc<Self>, id: i64) -> Result<Job, SiteError> {
+        let job = self.job(id)?;
+        let rules = self.rules()?;
+        let mut due = vec![];
+        for (site, items) in job.waiting() {
+            let opens = rules.opens(site).filter(|_| waits_for_window(&items));
+            match opens.filter(|_| !job.run_now) {
+                Some(opens) => self.queue(&items, opens)?,
+                None => due.push(site),
+            }
+        }
+        self.spawn_job(id, due);
+        self.job(id)
+    }
+
+    fn spawn_job(self: &Arc<Self>, id: i64, sites: Vec<i64>) {
+        if !sites.is_empty() {
+            let core = self.clone();
+            tokio::spawn(async move { core.run_job(id, sites).await });
+        }
+        let _ = self.changed.send(Changed::Jobs);
+    }
+
+    /// Changes that wait until their site's window opens.
+    fn queue(&self, items: &[JobItem], opens: i64) -> Result<(), SiteError> {
+        self.db(|c| {
+            let tx = c.unchecked_transaction()?;
+            for i in items {
+                tx.execute(
+                    "UPDATE job_items SET queued_for = ?2, message = '' WHERE id = ?1 AND state = 'waiting'",
+                    params![i.id, opens],
+                )?;
+            }
+            tx.commit()
+        })?;
+        Ok(())
+    }
+
+    /// Start every queued change whose window is open now. One whose window went by while
+    /// this computer was off, asleep or offline waits for the next, and the job says so.
+    pub fn run_queue(self: &Arc<Self>) {
+        let Ok(jobs) = self.db(|c| {
+            c.prepare_cached(
+                "SELECT DISTINCT job_id FROM job_items WHERE state = 'waiting' AND queued_for IS NOT NULL",
+            )?
+            .query_map([], |r| r.get::<_, i64>(0))?
+            .collect::<Result<Vec<_>, _>>()
+        }) else {
+            return;
+        };
+        let (Ok(rules), now) = (self.rules(), self.clock.now().timestamp().as_second()) else {
+            return;
+        };
+        for id in jobs {
+            // Read before the items: what a site's own run is about to change isn't waiting.
+            let busy = |site| {
+                let running = self.running.lock().unwrap();
+                running.get(&id).is_some_and(|r| r.sites.contains(&site))
+            };
+            let busy: HashSet<i64> = match self.job(id) {
+                Ok(j) => j.waiting().into_keys().filter(|&s| busy(s)).collect(),
+                Err(_) => continue,
+            };
+            let Ok(job) = self.job(id) else { continue };
+            let (mut due, mut moved) = (vec![], false);
+            for (site, items) in job.waiting() {
+                let Some(was) = items.iter().filter_map(|i| i.queued_for).min() else {
+                    continue;
+                };
+                if busy.contains(&site) {
+                    continue;
+                }
+                match rules.opens(site).filter(|_| !job.run_now) {
+                    None => due.push(site),
+                    Some(opens) if opens == was => {}
+                    Some(opens) => {
+                        // The one it waited for came and went, or a person changed the window.
+                        if was <= now {
+                            let _ = self.db(|c| {
+                                c.execute(
+                                    "UPDATE jobs SET missed_at = coalesce(missed_at, ?2) WHERE id = ?1",
+                                    [id, was],
+                                )
+                            });
+                        }
+                        moved |= self.queue(&items, opens).is_ok();
+                    }
+                }
+            }
+            if moved {
+                self.problems_changed();
+            }
+            if moved || !due.is_empty() {
+                self.spawn_job(id, due);
+            }
+        }
+    }
+
+    /// A person runs a queued job at a time outside the window. Everything else that can
+    /// hold an update still does. Only the window calls this.
+    pub fn job_run_now(self: &Arc<Self>, id: i64) -> Result<Job, SiteError> {
+        let n = self.db(|c| {
+            let tx = c.unchecked_transaction()?;
+            let n = tx.execute(
+                "UPDATE job_items SET queued_for = NULL, message = '' WHERE job_id = ?1
+                 AND state = 'waiting' AND queued_for IS NOT NULL",
+                [id],
+            )?;
+            if n > 0 {
+                tx.execute(
+                    "UPDATE jobs SET run_now = 1, missed_at = NULL WHERE id = ?1",
+                    [id],
+                )?;
+            }
+            tx.commit()?;
+            Ok(n)
+        })?;
+        if n == 0 {
+            return Err(plain(NOT_QUEUED));
+        }
+        let job = self.job(id)?;
+        self.record(
+            Actor::Human,
+            None,
+            &format!("Ran outside the update window: {}", job.title),
+            Outcome::Done,
+            "",
+        );
+        self.problems_changed();
+        self.start_or_queue(id)
+    }
+
+    /// A person takes back what a job still has waiting for a window.
+    pub fn job_cancel(&self, id: i64) -> Result<Job, SiteError> {
+        let n = self.db(|c| {
+            c.execute(
+                "UPDATE job_items SET state = 'skipped', message = ?2, queued_for = NULL
+                 WHERE job_id = ?1 AND state = 'waiting' AND queued_for IS NOT NULL",
+                params![id, CANCELLED],
+            )
+        })?;
+        if n == 0 {
+            return Err(plain(NOT_QUEUED));
+        }
+        self.finish_job(id);
+        let job = self.job(id)?;
+        self.record(
+            Actor::Human,
+            None,
+            &format!("Cancelled: {}", job.title),
+            Outcome::Done,
+            &format!("{} didn't run.", count(n, "change")),
+        );
+        Ok(job)
+    }
+
+    /// The job is over once nothing in it waits or runs.
+    fn finish_job(&self, id: i64) {
+        let _ = self.db(|c| {
+            c.execute(
+                "UPDATE jobs SET finished_at = unixepoch() WHERE id = ?1 AND finished_at IS NULL AND NOT EXISTS
+                     (SELECT 1 FROM job_items WHERE job_id = ?1 AND state IN ('waiting', 'running'))",
+                [id],
+            )
+        });
+        self.problems_changed();
         let _ = self.changed.send(Changed::Jobs);
     }
 
@@ -1253,6 +1520,21 @@ impl Core {
         let mut job = self
             .db(|c| get_job(c, id))?
             .ok_or_else(|| plain("That job isn't in WP Sites HQ any more."))?;
+        let rules = if job.finished_at.is_none() && job.declined_at.is_none() {
+            Some(self.rules()?)
+        } else {
+            None
+        };
+        for item in &mut job.items {
+            if let Some(rules) = &rules
+                && item.state == ItemState::Waiting
+                && let (Some(site), Some((kind, package))) = (item.site_id, item.action.updates())
+                && let Some(inv) = self.inventory_of(site)?
+            {
+                let (runs, offered) = inv.version_of(kind, package);
+                item.held = rules.held(site, kind, package, runs, offered);
+            }
+        }
         for item in &mut job.items {
             if item.state == ItemState::Failed
                 && let Some(site) = item.site_id
@@ -1293,99 +1575,198 @@ impl Core {
         ids.into_iter().map(|id| self.job(id)).collect()
     }
 
-    async fn run_job(self: Arc<Self>, job: i64, items: Vec<JobItem>, actor: Actor) {
+    async fn run_job(self: Arc<Self>, id: i64, sites: Vec<i64>) {
         let _work = self.working().await;
-        let mut by_site: BTreeMap<i64, Vec<JobItem>> = BTreeMap::new();
-        for item in items {
-            by_site
-                .entry(item.site_id.unwrap_or_default())
-                .or_default()
-                .push(item);
-        }
+        // Taken before the changes are read, so whoever asks twice starts them once.
+        let (sites, wordpress) = {
+            let mut running = self.running.lock().unwrap();
+            let r = running.entry(id).or_default();
+            let mine: Vec<i64> = sites.into_iter().filter(|&s| r.sites.insert(s)).collect();
+            (mine, r.wordpress.clone())
+        };
         let mut set = tokio::task::JoinSet::new();
-        // WordPress can't be put back, so it updates one site at a time, and stops
-        // everywhere once it breaks one: this holds that site's name.
-        let wordpress = Arc::new(tokio::sync::Mutex::new(None::<String>));
-        for (site, mut items) in by_site {
-            // Plugins and themes first: their updates are what makes them ready for it.
-            items.sort_by_key(|i| match i.action {
-                Action::UpdateCore => 1,
-                Action::UpdateTranslations => 2,
-                _ => 0,
-            });
-            let core = self.clone();
-            let wordpress = wordpress.clone();
-            let content = items.iter().all(|i| i.action.is_content());
-            set.spawn(async move {
-                let lock = core.site_lock(site);
-                let _one_job_per_site = lock.lock().await;
-                let mut broken = false;
-                for item in items {
-                    if item.state == ItemState::Failed {
-                        core.mark(item.id, ItemState::Failed, &item.message);
-                        continue;
-                    }
-                    if broken {
-                        core.mark(item.id, ItemState::Skipped, BROKE_SITE);
-                        continue;
-                    }
-                    let mut turn = None;
-                    if item.action == Action::UpdateCore {
-                        let held = wordpress.lock().await;
-                        if let Some(name) = &*held {
-                            let why = format!("Not run: the WordPress update broke {name}.");
-                            core.mark(item.id, ItemState::Skipped, &why);
-                            continue;
-                        }
-                        turn = Some(held);
-                    }
-                    core.mark(item.id, ItemState::Running, "");
-                    let result = core.run_action(site, &item).await;
-                    broken = matches!(result, Err(SiteError::Broken(_)));
-                    if broken && let Some(name) = &mut turn {
-                        **name = Some(item.site_name.clone());
-                    }
-                    drop(turn);
-                    let (state, msg) = match result {
-                        Ok(m) => (ItemState::Done, m),
-                        // The site's words are for an agent; a person reads these.
-                        Err(SiteError::NeedsApproval { approve_url, .. }) => (
-                            ItemState::Failed,
-                            format!("{NEEDS_APPROVAL} {approve_url}, then try this change again."),
-                        ),
-                        Err(SiteError::RolledBack(m)) => (ItemState::RolledBack, m),
-                        Err(e) => (ItemState::Failed, e.to_string()),
-                    };
-                    core.mark(item.id, state, &msg);
-                    let outcome = if state == ItemState::Done {
-                        Outcome::Done
-                    } else {
-                        Outcome::Failed
-                    };
-                    core.record(actor, item.site_id, &item.label, outcome, &msg);
-                }
-                // The versions changed: read them again so the screens are right.
-                if !content {
-                    let _ = core.refresh_inventory_inner(site).await;
-                }
-            });
+        let mut of = std::collections::HashMap::new();
+        for &site in &sites {
+            let (core, wordpress) = (self.clone(), wordpress.clone());
+            let task = set.spawn(async move { core.run_site(id, site, &wordpress).await });
+            of.insert(task.id(), site);
         }
-        while set.join_next().await.is_some() {}
-        let _ = self.db(|c| {
+        while let Some(done) = set.join_next_with_id().await {
             // A site's task that panicked left its changes waiting or running.
-            c.execute(
-                "UPDATE job_items SET state = iif(state = 'waiting', 'skipped', 'failed'),
-                 message = iif(state = 'waiting', ?3, ?2),
-                 done_at = iif(state = 'waiting', NULL, unixepoch())
-                 WHERE job_id = ?1 AND state IN ('waiting', 'running')",
-                params![job, STOPPED, STOPPED_EARLIER],
-            )?;
-            c.execute(
-                "UPDATE jobs SET finished_at = unixepoch() WHERE id = ?1",
-                [job],
-            )
+            if let Err(e) = done
+                && let Some(site) = of.get(&e.id())
+            {
+                let _ = self.db(|c| {
+                    c.execute(
+                        "UPDATE job_items SET state = iif(state = 'waiting', 'skipped', 'failed'),
+                         message = iif(state = 'waiting', ?3, ?2),
+                         done_at = iif(state = 'waiting', NULL, unixepoch())
+                         WHERE job_id = ?1 AND state IN ('waiting', 'running') AND coalesce(site_id, 0) = ?4",
+                        params![id, STOPPED, STOPPED_EARLIER, site],
+                    )
+                });
+            }
+        }
+        {
+            let mut running = self.running.lock().unwrap();
+            if let Some(r) = running.get_mut(&id) {
+                r.sites.retain(|s| !sites.contains(s));
+                if r.sites.is_empty() {
+                    running.remove(&id);
+                }
+            }
+        }
+        self.finish_job(id);
+    }
+
+    /// One site's changes in a job, one after another.
+    async fn run_site(&self, id: i64, site: i64, wordpress: &tokio::sync::Mutex<()>) {
+        let lock = self.site_lock(site);
+        let _one_job_per_site = lock.lock().await;
+        let Ok(job) = self.job(id) else { return };
+        let actor = job.runner();
+        let Some(mut items) = job.waiting().remove(&site) else {
+            return;
+        };
+        // Plugins and themes first: their updates are what makes them ready for it.
+        items.sort_by_key(|i| match i.action {
+            Action::UpdateCore => 1,
+            Action::UpdateTranslations => 2,
+            _ => 0,
         });
-        let _ = self.changed.send(Changed::Jobs);
+        let content = items.iter().all(|i| i.action.is_content());
+        // Started by itself, with nobody there to read why it failed: wait for a connection.
+        if items.iter().any(|i| i.queued_for.is_some())
+            && let Ok(s) = self.site(site)
+            && !self.reaches(&s).await
+        {
+            for i in items.iter().filter(|i| i.message != WAITS_OFFLINE) {
+                self.mark(i.id, ItemState::Waiting, WAITS_OFFLINE);
+            }
+            return;
+        }
+        let (mut broken, mut ran) = (false, false);
+        for n in 0..items.len() {
+            let item = &items[n];
+            if item.state == ItemState::Failed {
+                self.mark(item.id, ItemState::Failed, &item.message);
+                let _ = self.db(|c| {
+                    c.execute(
+                        "UPDATE job_items SET queued_for = NULL WHERE id = ?1",
+                        [item.id],
+                    )
+                });
+                continue;
+            }
+            if broken {
+                self.mark(item.id, ItemState::Skipped, BROKE_SITE);
+                continue;
+            }
+            let mut _turn = None;
+            if item.action == Action::UpdateCore {
+                _turn = Some(wordpress.lock().await);
+                // It can't be put back, so it stops everywhere once it breaks one site.
+                if let Some(name) = self.wordpress_broke(id) {
+                    let why = format!("Not run: the WordPress update broke {name}.");
+                    self.mark(item.id, ItemState::Skipped, &why);
+                    continue;
+                }
+            }
+            // The clock is read before each change. Waiting for a turn can take a while.
+            match self.window_closed(id, site, &items[n..]) {
+                Ok(None) => {}
+                Ok(Some(opens)) => {
+                    let _ = self.queue(&items[n..], opens);
+                    break;
+                }
+                Err(e) => {
+                    self.mark(item.id, ItemState::Failed, &e.to_string());
+                    continue;
+                }
+            }
+            // Cancelled in the meantime: not waiting any more.
+            let started = self.db(|c| {
+                c.execute(
+                    "UPDATE job_items SET state = 'running', message = '' WHERE id = ?1 AND state = 'waiting'",
+                    [item.id],
+                )
+            });
+            if !started.is_ok_and(|n| n == 1) {
+                continue;
+            }
+            let _ = self.changed.send(Changed::Jobs);
+            ran = true;
+            let result = self.run_action(site, item).await;
+            broken = matches!(result, Err(SiteError::Broken(_)));
+            if broken {
+                self.broke(item.id);
+            }
+            let (state, msg) = match result {
+                Ok(m) => (ItemState::Done, m),
+                // The site's words are for an agent; a person reads these.
+                Err(SiteError::NeedsApproval { approve_url, .. }) => (
+                    ItemState::Failed,
+                    format!("{NEEDS_APPROVAL} {approve_url}, then try this change again."),
+                ),
+                Err(SiteError::RolledBack(m)) => (ItemState::RolledBack, m),
+                Err(SiteError::Held(m)) => (ItemState::Skipped, m),
+                Err(e) => (ItemState::Failed, e.to_string()),
+            };
+            self.mark(item.id, state, &msg);
+            let outcome = match state {
+                ItemState::Done => Outcome::Done,
+                ItemState::Skipped => Outcome::Refused,
+                _ => Outcome::Failed,
+            };
+            self.record(actor, item.site_id, &item.label, outcome, &msg);
+        }
+        // The versions changed: read them again so the screens are right.
+        if ran && !content {
+            let _ = self.refresh_inventory_inner(site).await;
+        }
+    }
+
+    /// The change left its site broken: what follows in the job doesn't run there.
+    pub(crate) fn broke(&self, item: i64) {
+        let _ = self.db(|c| c.execute("UPDATE job_items SET broke = 1 WHERE id = ?1", [item]));
+    }
+
+    /// The site this job's WordPress update broke.
+    fn wordpress_broke(&self, id: i64) -> Option<String> {
+        let action = serde_json::to_string(&Action::UpdateCore).expect("plain enum");
+        self.db(|c| {
+            c.query_row(
+                "SELECT site_name FROM job_items WHERE job_id = ?1 AND broke AND action = ?2 LIMIT 1",
+                params![id, action],
+                |r| r.get(0),
+            )
+            .optional()
+        })
+        .ok()
+        .flatten()
+    }
+
+    /// When the window opens again, for changes that have to wait for it. Read again each
+    /// time: the clock moves, and a person can change the rules or press Run now.
+    fn window_closed(
+        &self,
+        id: i64,
+        site: i64,
+        rest: &[JobItem],
+    ) -> Result<Option<i64>, SiteError> {
+        if !waits_for_window(rest)
+            || self
+                .db(|c| c.query_row("SELECT run_now FROM jobs WHERE id = ?1", [id], |r| r.get(0)))?
+        {
+            return Ok(None);
+        }
+        Ok(self.rules()?.opens(site))
+    }
+
+    /// The site answers, or something else does: this computer is online.
+    async fn reaches(&self, site: &Site) -> bool {
+        let started = Instant::now();
+        self.load_page(site, &site.url, 1024).await.answered || self.online(site, started).await
     }
 
     pub(crate) fn site_lock(&self, id: i64) -> Arc<tokio::sync::Mutex<()>> {
@@ -1417,8 +1798,21 @@ impl Core {
         })?;
         for id in ids {
             let job = self.job(id)?;
+            // A site it was in the middle of isn't gone on with by itself.
+            let cut: HashSet<_> = job
+                .items
+                .iter()
+                .filter(|i| i.state == ItemState::Running)
+                .map(|i| i.site_id)
+                .collect();
             for item in &job.items {
                 let (state, message) = match item.state {
+                    // It still waits for its window.
+                    ItemState::Waiting
+                        if item.queued_for.is_some() && !cut.contains(&item.site_id) =>
+                    {
+                        continue;
+                    }
                     ItemState::Waiting => (ItemState::Skipped, CLOSED_BEFORE),
                     ItemState::Running if item.message == STEP_BEFORE => {
                         (ItemState::Skipped, CLOSED_BEFORE)
@@ -1440,7 +1834,8 @@ impl Core {
             }
             self.db(|c| {
                 c.execute(
-                    "UPDATE jobs SET finished_at = unixepoch() WHERE id = ?1",
+                    "UPDATE jobs SET finished_at = unixepoch() WHERE id = ?1 AND NOT EXISTS
+                         (SELECT 1 FROM job_items WHERE job_id = ?1 AND state = 'waiting')",
                     [id],
                 )
             })?;

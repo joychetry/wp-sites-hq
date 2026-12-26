@@ -107,6 +107,10 @@ pub struct Site {
     pub folder_user: Option<String>,
     /// Paths loaded before and after an update, besides the home page.
     pub check_pages: Vec<String>,
+    /// Days a new version waits here; None: as in Settings.
+    pub update_wait: Option<u32>,
+    /// When updates may start here; None: as in Settings.
+    pub update_window: Option<crate::rules::Window>,
 }
 
 impl Site {
@@ -192,7 +196,8 @@ pub fn url_string(url: &Url) -> String {
 
 const COLUMNS: &str = "s.id, s.url, s.name, s.mode, s.api_url, s.oauth, s.username, s.wp_version,
     s.php_version, s.cm_version, s.capabilities, s.sign_in_again, s.health, s.health_detail,
-    s.checked_at, g.name, s.added_at, s.agent_oauth, s.client_id, c.name, s.icon, s.check_pages";
+    s.checked_at, g.name, s.added_at, s.agent_oauth, s.client_id, c.name, s.icon, s.check_pages,
+    s.update_wait, s.update_window";
 const JOINS: &str = "sites s LEFT JOIN site_groups g ON g.id = s.group_id LEFT JOIN clients c ON c.id = s.client_id";
 
 fn from_row(r: &Row) -> rusqlite::Result<Site> {
@@ -234,6 +239,10 @@ fn from_row(r: &Row) -> rusqlite::Result<Site> {
         icon: r.get(20)?,
         folder_user: None,
         check_pages: serde_json::from_str(&r.get::<_, String>(21)?).unwrap_or_default(),
+        update_wait: r.get(22)?,
+        update_window: r
+            .get::<_, Option<String>>(23)?
+            .and_then(|w| serde_json::from_str(&w).ok()),
     })
 }
 

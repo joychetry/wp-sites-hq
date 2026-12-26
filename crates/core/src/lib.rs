@@ -24,6 +24,7 @@ pub mod packages;
 pub mod paths;
 pub mod people;
 pub mod report;
+pub mod rules;
 pub mod safe_update;
 pub mod security;
 pub mod seo;
@@ -39,7 +40,7 @@ pub use keyring_core::CredentialStore;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize};
+use std::sync::atomic::{AtomicI64, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -110,6 +111,8 @@ pub struct Options {
     pub retry_after: [Duration; 2],
     /// The same for a page that doesn't answer right after a change to the site.
     pub page_retry_after: [Duration; 2],
+    /// What update rules read the time from.
+    pub clock: rules::Clock,
 }
 
 impl Default for Options {
@@ -128,6 +131,7 @@ impl Default for Options {
             } else {
                 [Duration::from_secs(10), Duration::from_secs(20)]
             },
+            clock: rules::Clock::default(),
         }
     }
 }
@@ -152,6 +156,11 @@ pub struct Core {
     feeds: security::Feeds,
     retry_after: [Duration; 2],
     page_retry_after: [Duration; 2],
+    clock: rules::Clock,
+    /// When the queue last looked at the clock.
+    looked_at: AtomicI64,
+    /// The sites each job is changing now.
+    running: Mutex<HashMap<i64, fleet::Running>>,
     watch: Arc<Mutex<monitor::Watch>>,
     /// One check of a site's home page at a time; others wait for its answer.
     check_locks: Mutex<HashMap<i64, RefreshLock>>,
@@ -202,6 +211,9 @@ impl Core {
             feeds: opts.feeds.clone(),
             retry_after: opts.retry_after,
             page_retry_after: opts.page_retry_after,
+            clock: opts.clock.clone(),
+            looked_at: AtomicI64::new(0),
+            running: Mutex::new(HashMap::new()),
             watch: Default::default(),
             check_locks: Mutex::new(HashMap::new()),
             asking: tokio::sync::Mutex::new(()),

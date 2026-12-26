@@ -25,7 +25,7 @@ fn tools() -> Value {
         {
             "name": "sites_list",
             "title": "List sites",
-            "description": "Every site in WP Sites HQ: its number, name, address, health, WordPress version, the plugin that connects it (WP Sites HQ, Classic Monks or Classic Monks Pro) with its connector version, and whether AI agents may change it.",
+            "description": "Every site in WP Sites HQ: its number, name, address, health, WordPress version, the plugin that connects it (WP Sites HQ, Classic Monks or Classic Monks Pro) with its connector version, the person's update rules, and whether AI agents may change it.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
@@ -55,7 +55,7 @@ fn tools() -> Value {
         {
             "name": "plan_changes",
             "title": "Plan updates and other changes",
-            "description": "Propose plugin, theme or WordPress changes on one or more sites, as one plan. The only way to update or roll back, also on a single site: the pages of each site are checked before and after, and a plugin or theme that breaks one is put back. Any connected site can be in a plan, with or without AI agent access: once confirmed, it runs as the person. Nothing changes until the person confirms the plan in the WP Sites HQ app (AI); you cannot confirm it. Tell them it is waiting there, then follow it with plan_status.",
+            "description": "Propose plugin, theme or WordPress changes on one or more sites, as one plan. The only way to update or roll back, also on a single site: the pages of each site are checked before and after, and a plugin or theme that breaks one is put back. Any connected site can be in a plan, with or without AI agent access: once confirmed, it runs as the person. Nothing changes until the person confirms the plan in the WP Sites HQ app (AI); you cannot confirm it. Tell them it is waiting there, then follow it with plan_status. A change with held is stopped by the person's own update rules and will not run while they hold: tell them the reason; only they can change a rule, in the app.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -99,7 +99,7 @@ fn tools() -> Value {
         {
             "name": "plan_status",
             "title": "Follow a plan",
-            "description": "Whether a plan from plan_changes is still waiting for the person, was declined, expired (unanswered for 7 days), is running, or finished, with each change's result.",
+            "description": "Whether a plan from plan_changes is still waiting for the person, was declined, expired (unanswered for 7 days), is queued for their update window, is running, or finished, with each change's result and held when an update rule stops it.",
             "inputSchema": { "type": "object", "properties": { "plan_id": { "type": "integer" } }, "required": ["plan_id"], "additionalProperties": false },
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
@@ -122,35 +122,45 @@ fn site_summary(s: &Value) -> Value {
         "group": s["group"],
         "tags": s["tags"],
         "agents_may_change": s["agent_access"],
+        // Set by the person in the app; read-only here.
+        "update_rules": s["update_rules"],
         "tools": s["capabilities"]["abilities"].as_array().map_or(0, Vec::len),
     })
 }
 
 fn plan_summary(p: &Value) -> Value {
+    let items = || p["items"].as_array().into_iter().flatten();
     let state = if !p["declined_at"].is_null() {
         "declined: the person turned it down, nothing changed"
     } else if p["expired"] == true {
         "expired: nobody confirmed it within 7 days, it will never run; plan it again if still needed"
     } else if p["confirmed_at"].is_null() {
         "waiting for the person to confirm it in the WP Sites HQ app"
+    } else if p["finished_at"].is_null()
+        && items().any(|i| i["state"] == "waiting" && !i["queued_for"].is_null())
+    {
+        "confirmed by the person; what is still waiting starts when their update window opens"
     } else if p["finished_at"].is_null() {
         "confirmed by the person, running"
     } else {
         "finished"
     };
-    let items: Vec<Value> = p["items"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-        .iter()
+    let changes: Vec<Value> = items()
         .map(|i| {
-            json!({
+            let mut out = json!({
                 "site": i["site_name"], "change": i["label"], "from": i["from_version"],
                 "to": i["to_version"], "state": i["state"], "message": i["message"],
-            })
+            });
+            if i["held"].is_object() {
+                out["held"] = json!({ "reason": i["held"]["reason"], "until": i["held"]["until"] });
+            }
+            if i["state"] == "waiting" && !i["queued_for"].is_null() {
+                out["starts_at_unix"] = i["queued_for"].clone();
+            }
+            out
         })
         .collect();
-    json!({ "plan_id": p["id"], "title": p["title"], "state": state, "changes": items })
+    json!({ "plan_id": p["id"], "title": p["title"], "state": state, "changes": changes })
 }
 
 fn text_result(v: Value, is_error: bool) -> Value {

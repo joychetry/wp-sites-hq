@@ -94,7 +94,7 @@ pub struct Notice {
 struct Problem {
     key: String,
     kind: &'static str,
-    site: i64,
+    site: Option<i64>,
     severity: &'static str,
     stage: i64,
     title: String,
@@ -173,7 +173,7 @@ fn problems(c: &Connection, now: i64) -> rusqlite::Result<Vec<Problem>> {
         out.push(Problem {
             key: format!("down:{site}"),
             kind: "down",
-            site,
+            site: Some(site),
             severity: "danger",
             stage: 0,
             title: format!("{} is down", tidy(&name, NAME)),
@@ -200,7 +200,7 @@ fn problems(c: &Connection, now: i64) -> rusqlite::Result<Vec<Problem>> {
         out.push(Problem {
             key: format!("vuln:{site}:{}:{}:{id}", v.kind, v.id),
             kind: "vulnerability",
-            site,
+            site: Some(site),
             severity: match v.severity.as_deref() {
                 _ if wordpress && v.urgent => "danger",
                 _ if wordpress => "warning",
@@ -243,7 +243,7 @@ fn problems(c: &Connection, now: i64) -> rusqlite::Result<Vec<Problem>> {
             out.push(Problem {
                 key: format!("cert:{site}:{end}"),
                 kind: "certificate",
-                site,
+                site: Some(site),
                 severity: if stage == 0 { "warning" } else { "danger" },
                 stage,
                 title: format!("The certificate {}", ends(end, now, stage)),
@@ -260,7 +260,7 @@ fn problems(c: &Connection, now: i64) -> rusqlite::Result<Vec<Problem>> {
             out.push(Problem {
                 key: format!("domain:{site}:{end}"),
                 kind: "domain",
-                site,
+                site: Some(site),
                 severity: if stage == 0 { "warning" } else { "danger" },
                 stage,
                 title: format!("{} {}", tidy(&domain, NAME), ends(end, now, stage)),
@@ -282,12 +282,59 @@ fn problems(c: &Connection, now: i64) -> rusqlite::Result<Vec<Problem>> {
         out.push(Problem {
             key: format!("sign_in:{site}"),
             kind: "sign_in",
-            site,
+            site: Some(site),
             severity: "warning",
             stage: 0,
             title: format!("{} needs you to sign in again", tidy(&name, NAME)),
             body: "Checks, updates and reports leave it out until then.".into(),
             since: now,
+        });
+    }
+    // An update that started by itself and left the site broken. Over when a person changed
+    // something on the site since; another update that ran by itself doesn't count.
+    // shortcut: mended outside WP Sites HQ, it stays for 7 days or until it is hidden, load the pages again if that bothers people.
+    let mut st = c.prepare_cached(
+        "SELECT i.id, s.id, s.name, i.label, i.message, coalesce(i.done_at, ?1)
+         FROM job_items i JOIN sites s ON s.id = i.site_id
+         WHERE i.broke AND i.state = 'failed' AND i.queued_for IS NOT NULL AND i.done_at > ?1 - 7 * 86400
+           AND NOT EXISTS (SELECT 1 FROM job_items l WHERE l.site_id = i.site_id AND l.id > i.id
+                           AND l.state = 'done' AND l.queued_for IS NULL)",
+    )?;
+    let mut rows = st.query([now])?;
+    while let Some(r) = rows.next()? {
+        let (item, site, name): (i64, i64, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        let (label, why): (String, String) = (r.get(3)?, r.get(4)?);
+        out.push(Problem {
+            key: format!("broke:{item}"),
+            kind: "broke",
+            site: Some(site),
+            severity: "danger",
+            stage: 0,
+            title: format!("{} broke in your update window", tidy(&name, NAME)),
+            body: tidy(&format!("{label}: {why}"), 400),
+            since: r.get(5)?,
+        });
+    }
+    let mut st = c.prepare_cached(
+        "SELECT j.id, j.title, j.missed_at, count(DISTINCT i.site_id), min(i.site_id)
+         FROM jobs j JOIN job_items i ON i.job_id = j.id AND i.state = 'waiting'
+         WHERE j.missed_at IS NOT NULL AND j.finished_at IS NULL GROUP BY j.id",
+    )?;
+    let mut rows = st.query([])?;
+    while let Some(r) = rows.next()? {
+        let (job, title, sites): (i64, String, i64) = (r.get(0)?, r.get(1)?, r.get(3)?);
+        out.push(Problem {
+            key: format!("missed:{job}"),
+            kind: "missed",
+            site: r.get::<_, Option<i64>>(4)?.filter(|_| sites == 1),
+            severity: "warning",
+            stage: 0,
+            title: "Updates missed their window".into(),
+            body: format!(
+                "{}: this computer was off, asleep or offline, or WP Sites HQ wasn't running. It waits for the next window.",
+                tidy(&title, 100)
+            ),
+            since: r.get(2)?,
         });
     }
     Ok(out)
@@ -474,8 +521,8 @@ fn words(told: &[(Row, String)], first: bool) -> Option<Notice> {
     };
     let (back, new): (Vec<_>, Vec<_>) = told.iter().partition(|(r, _)| r.resolved_at.is_some());
     let sites = |of: &[&(Row, String)]| {
-        let ids: std::collections::HashSet<_> = of.iter().map(|(r, _)| r.site).collect();
-        count(ids.len(), "site")
+        let ids: std::collections::HashSet<_> = of.iter().filter_map(|(r, _)| r.site).collect();
+        count(ids.len().max(1), "site")
     };
     // The list's own words, with the shorter name and the site beside words that don't have it.
     let title = |(r, site): &(Row, String)| match (&*r.kind, r.stage) {
@@ -497,7 +544,7 @@ fn words(told: &[(Row, String)], first: bool) -> Option<Notice> {
                 r.body
             )
         }
-        "certificate" | "domain" => format!("On {site}. {}", r.body),
+        "certificate" | "domain" if !site.is_empty() => format!("On {site}. {}", r.body),
         _ => r.body.clone(),
     };
     let backs = match &back[..] {
