@@ -7,8 +7,8 @@ import { askOpenSite, askSignIn, dismiss, Empty, Skeleton, toast } from "../comp
 import { Page } from "../components/page";
 import { Select, Tabs } from "../components/controls";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
-import { ago, api, useInventory, type Entry, type Job, type JobItem, type Site } from "../api";
+import { listen } from "../core";
+import { ago, api, neverSignedIn, signInWord, useInventory, type Entry, type Job, type JobItem, type Site } from "../api";
 import { Button, Details, Glyph, HeadActions, Status } from "../components/ui";
 import { Sheet } from "../components/Sheet";
 import { SiteTile } from "../components/SiteTile";
@@ -218,7 +218,11 @@ function Plans({ plans: all, sites, onWatch, focusPlan, onConnect }: PlansProps)
                     <span>
                       {s.sign_in_again ? (
                         <>
-                          <b>Sign in to {s.name} again</b> before this can run there.
+                          <b>
+                            Sign in to {s.name}
+                            {!neverSignedIn(s) && " again"}
+                          </b>{" "}
+                          before this can run there.
                         </>
                       ) : (
                         <>
@@ -270,7 +274,8 @@ function Diff({ from, to }: { from: string | null; to: string | null }) {
 
 function accessWord(s: Site): string {
   if (s.mode === "basic") return "Needs the WP Sites HQ plugin";
-  if (s.sign_in_again) return "Sign-in expired";
+  if (neverSignedIn(s)) return "Not signed in";
+  if (s.sign_in_again) return neverSignedIn(s) ? "Not signed in" : "Sign-in expired";
   return s.agent_access ? "Can change, with your approval on the site" : "Can read only";
 }
 
@@ -336,7 +341,7 @@ function Access({ sites, full }: { sites: Site[]; full?: boolean }) {
                   !can &&
                   !s.agent_access && (
                     <Button arrow small onClick={() => (s.sign_in_again ? askSignIn(s.id) : askOpenSite(s.id))}>
-                      {s.sign_in_again ? "Sign in again" : "Get the plugin"}
+                      {s.sign_in_again ? signInWord(s) : "Get the plugin"}
                     </Button>
                   )
                 )}

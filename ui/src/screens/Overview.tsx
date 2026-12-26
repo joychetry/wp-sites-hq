@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Overview: what needs you across your sites. The summary sentence is
 // the page head's line; here are the stat cards, the fixes, your sites, the latest changes and versions.
-import { ago, api, noteOf, noTools, siteStatus, slow, type Entry, type Job, type Monitor, type SecurityReport, type Site, type SiteInventory, useInventory } from "../api";
+import { ago, api, neverSignedIn, noteOf, noTools, signInWord, siteStatus, slow, type Entry, type Job, type Monitor, type SecurityReport, type Site, type SiteInventory, useInventory } from "../api";
 import { useEffect, useState, type ReactNode } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../core";
 import { AddSiteButton, Button, Glyph, Kbd, Logo, Status, type GlyphName } from "../components/ui";
 import { PALETTE_KEYS } from "../components/Palette";
 import { SiteStatus, SiteTile } from "../components/SiteTile";
@@ -395,7 +395,7 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
                     action={
                       again ? (
                         <Button arrow small onClick={() => onSignInAgain(s.id)}>
-                          Sign in again
+                          {signInWord(s)}
                         </Button>
                       ) : s.health === "down" ? (
                         <Button small onClick={() => check(s)}>
@@ -410,7 +410,7 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
                     }
                   >
                     {attention(s)}
-                    {s.health === "down" && s.sign_in_again && " It also needs you to sign in again."}
+                    {s.health === "down" && s.sign_in_again && !neverSignedIn(s) && " It also needs you to sign in again."}
                   </Fix>
                 );
               })}

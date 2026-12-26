@@ -41,12 +41,13 @@ export function useConnectPlugin(siteId: number) {
  * site already has one; otherwise open the site in Sites (Basic mode, where the WP Sites HQ plugin is got,
  * or an older plugin to update). `extra` is a second action.
  */
-export function Blocked({ site, reason, title, extra, small }: { site: { id: number; sign_in_again?: boolean; mode: string }; reason: string; title?: string; extra?: ReactNode; small?: boolean }) {
+export function Blocked({ site, reason, title, extra, small }: { site: { id: number; sign_in_again?: boolean; mode: string; api_url?: string }; reason: string; title?: string; extra?: ReactNode; small?: boolean }) {
+  const first = !!site.sign_in_again && site.api_url === "";
   const signIn = site.sign_in_again || /sign in again/i.test(reason);
   const { connect, waiting } = useConnectPlugin(site.id);
   const action = waiting ?? (signIn ? (
     <Button arrow kind="primary" onClick={() => askSignIn(site.id)}>
-      Sign in again
+      {first ? "Sign in" : "Sign in again"}
     </Button>
   ) : site.mode === "basic" && /connect through the plugin/i.test(reason) ? (
     <Button arrow kind="primary" onClick={connect}>
@@ -58,7 +59,7 @@ export function Blocked({ site, reason, title, extra, small }: { site: { id: num
     </Button>
   ));
   return (
-    <Empty picture="lock" title={title ?? (site.sign_in_again ? "Sign-in expired" : "Not available on this site")} small={small} action={<>{action}{extra}</>}>
+    <Empty picture="lock" title={title ?? (first ? "Not signed in yet" : site.sign_in_again ? "Sign-in expired" : "Not available on this site")} small={small} action={<>{action}{extra}</>}>
       <p>{reason}</p>
     </Empty>
   );

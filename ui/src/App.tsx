@@ -2,7 +2,7 @@
 // The shell: sidebar, top bar, page head, Ctrl K palette, theme.
 import { Empty, PageError, Skeleton, Toaster, Tooltips, dismissAll, toast } from "./components/feedback";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { api, contentBlocked, hasTool, useAlerts, useAppUpdate, useInventory, useMonitors, usePlans, useSecurity, useSites, type Alert, type Change, type CheckAsk, type ContentHit, type CoreStatus, type Site } from "./api";
+import { api, contentBlocked, hasTool, neverSignedIn, useAlerts, useAppUpdate, useInventory, useMonitors, usePlans, useSecurity, useSites, type Alert, type Change, type CheckAsk, type ContentHit, type CoreStatus, type Site } from "./api";
 import { useDensity, useTheme, type ThemeChoice } from "./theme";
 import { ago, dayTime, time } from "./format";
 import { AddSiteButton, Button, CmLogo, Glyph, HeadSlot, Kbd, Lockup, type GlyphName } from "./components/ui";
@@ -415,7 +415,7 @@ export default function App() {
       .map((s) => ({ id: `login-${s.id}`, group: "Sites", label: `Log in to ${s.name}'s dashboard`, icon: "dashboard" as const, run: () => login(s) })),
     ...all
       .filter((s) => s.sign_in_again)
-      .map((s) => ({ id: `again-${s.id}`, group: "Sites", label: `Sign in to ${s.name} again`, icon: "login" as const, run: () => signInAgain(s.id) })),
+      .map((s) => ({ id: `again-${s.id}`, group: "Sites", label: `Sign in to ${s.name}${neverSignedIn(s) ? "" : " again"}`, icon: "login" as const, run: () => signInAgain(s.id) })),
     ...SECTIONS.map((s) => ({ id: `go-${s}`, group: "Pages", label: `Go to ${s}`, icon: NAV_ICONS[s] ?? undefined, run: () => setSection(s) })),
   ];
 

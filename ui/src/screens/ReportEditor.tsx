@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A report being made: its real pages on the left, what is in it on the right. Each change is
 // kept for the client's next report and drawn again; only the pages it changed are replaced.
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../core";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api, fileBase64, type DrawnReport, type OpenReport, type ReportAsk, type ReportBranding, type ReportChoices, type ReportEdits, type ReportPart, type SavedReport, type Site } from "../api";
 import { ColorInput, FilePicker, Menu, Select } from "../components/controls";

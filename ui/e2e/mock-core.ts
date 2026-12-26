@@ -77,7 +77,7 @@ function site(over: Partial<Site>): Site {
     url: "https://mc-a.local",
     name: "MC A",
     mode: "classic_monks",
-    api_url: "",
+    api_url: "https://example.com/wp-json/classic-monks/v1/mcp",
     username: null,
     wp_version: "7.1.3",
     php_version: "8.4.26",
@@ -940,7 +940,7 @@ const NO_PLUGIN: Partial<CheckFix> = {
   why: "The app works through a small plugin. With it, you can update, undo a plugin or theme update and sign in with one click. Classic Monks does the same job.",
   steps: [
     "Download the plugin. It is a zip file: leave it zipped.",
-    "On the site, under Plugins, Add Plugin, press Upload Plugin and choose the file.",
+    "Add it to the site. Under Plugins, Add Plugin, press Upload Plugin and choose the file.",
     "Press Install Now, then Activate.",
     "Already there? If you use a caching plugin, empty its cache, then check again.",
   ],

@@ -2,7 +2,7 @@
 // A plugin's icon or a theme's screenshot from WordPress.org, read and cached by the core, or a
 // monogram tile in the design's style (premium, custom and zip installs).
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { inDemo, listen } from "../core";
 import { api, type Action, type Item } from "../api";
 import { initial } from "./SiteTile";
 import { Glyph } from "./ui";
@@ -29,6 +29,8 @@ const load = () =>
       () => {},
     );
 function subscribe(f: () => void) {
+  // The demo has no pictures, and must not teach the app that there are none.
+  if (inDemo()) return () => {};
   subs.add(f);
   if (!started) {
     started = true;
@@ -42,7 +44,7 @@ function subscribe(f: () => void) {
 const reads = new Map<string, Promise<string | null>>();
 
 export function PkgTile({ kind, slug, name, size }: Pkg & { size?: "xs" | "sm" | "lg" }) {
-  const at = useSyncExternalStore(subscribe, () => known[`${kind}/${slug}`]);
+  const at = useSyncExternalStore(subscribe, () => (inDemo() ? undefined : known[`${kind}/${slug}`]));
   const key = at ? `${kind}/${slug}:${at}` : null;
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {

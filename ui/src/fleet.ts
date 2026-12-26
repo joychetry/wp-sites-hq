@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the shell (App.tsx) needs from the screens, kept out of them so each screen loads as its own chunk.
-import { api, blocked, checkingAgain, NO_TOOLS, noTools, siteStatus, type Action, type Monitor, type Site, type SiteInventory } from "./api";
+import { api, blocked, checkingAgain, neverSignedIn, NO_TOOLS, noTools, siteStatus, type Action, type Monitor, type Site, type SiteInventory } from "./api";
 import type { PlanRow } from "./components/JobSheet";
 import { day } from "./format";
 
@@ -54,6 +54,7 @@ export function summary(sites: Site[], offline = false): { lead: string; rest: s
 
 export function attention(s: Site): string | null {
   if (s.health === "down") return s.health_detail || "Down at the last check.";
+  if (neverSignedIn(s)) return "Sign in to see its updates and work on it here.";
   if (s.sign_in_again) return "WP Sites HQ can't reach this site until you sign in again.";
   if (s.health === "warning" && !checkingAgain(s.monitor)) return s.health_detail || "Needs a look.";
   if (noTools(s)) return NO_TOOLS;
