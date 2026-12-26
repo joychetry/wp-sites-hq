@@ -2,7 +2,7 @@
 // The shell: sidebar, top bar, page head, Ctrl K palette, theme.
 import { Empty, PageError, Skeleton, Toaster, Tooltips, dismissAll, toast } from "./components/feedback";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { api, contentBlocked, hasTool, useAlerts, useAppUpdate, useInventory, useMonitors, usePlans, useSecurity, useSites, type Alert, type Change, type ContentHit, type CoreStatus, type Site } from "./api";
+import { api, contentBlocked, hasTool, useAlerts, useAppUpdate, useInventory, useMonitors, usePlans, useSecurity, useSites, type Alert, type Change, type CheckAsk, type ContentHit, type CoreStatus, type Site } from "./api";
 import { useDensity, useTheme, type ThemeChoice } from "./theme";
 import { ago, dayTime, time } from "./format";
 import { AddSiteButton, Button, CmLogo, Glyph, HeadSlot, Kbd, Lockup, type GlyphName } from "./components/ui";
@@ -14,6 +14,7 @@ import { Install, type InstallStart } from "./screens/Install";
 import { attention, endings, leaveGuard, nowOffline, OFFLINE, planTitle, securityFixes, summary, toFix, updatesOf, withMonitors } from "./fleet";
 import { preload, prefetchIdle, SCREENS as S } from "./preload";
 import { JobSheet, type PlanRow, type SheetState } from "./components/JobSheet";
+import { ConnectionCheck, type CheckUse } from "./components/ConnectionCheck";
 import { AlertsSheet } from "./components/AlertsSheet";
 import type { View } from "./screens/Matrix";
 import type { ReportHead } from "./screens/Reports";
@@ -142,7 +143,9 @@ export default function App() {
   const [palette, setPalette] = useState(false);
   // Under 900px wide (and at 200% zoom) the nav folds behind a Menu button, so the page comes first.
   const [menu, setMenu] = useState(false);
-  const [adding, setAdding] = useState<{ again?: Site } | null>(null);
+  const [adding, setAdding] = useState<{ again?: Site; use?: CheckUse } | null>(null);
+  // The connection check: what to check, or "ask" for an address first.
+  const [connecting, setConnecting] = useState<CheckAsk | "ask" | null>(null);
   const [checking, setChecking] = useState(false);
   const [headSlot, setHeadSlot] = useState<HTMLDivElement | null>(null);
   const { choice, setChoice } = useTheme();
@@ -348,6 +351,7 @@ export default function App() {
   const commands: Command[] = [
     { id: "add", group: "Actions", label: "Add a site", keys: "A", icon: "plus", run: () => setAdding({}) },
     { id: "check", group: "Actions", label: "Check all sites", icon: "refresh", run: checkAll },
+    { id: "check-connection", group: "Actions", label: "Check a connection", icon: "plug", run: () => setConnecting("ask") },
     {
       id: "update-all",
       group: "Actions",
@@ -496,6 +500,7 @@ export default function App() {
         setFocusId={setFocusId}
         onAdd={() => setAdding({})}
         onSignInAgain={(s) => setAdding({ again: s })}
+        onFindOut={(s) => setConnecting({ siteId: s.id })}
         onUpdates={() => setSection("Updates")}
       />
     );
@@ -539,7 +544,7 @@ export default function App() {
   } else if (section === "AI") {
     body = <S.Ai tab={aiTab} sites={all} plans={plans ?? []} focusPlan={focusPlan} onWatch={(job) => setSheet({ title: job.title, jobId: job.id })} onApprovals={() => setSection("Classic Monks")} />;
   } else {
-    body = <S.Settings theme={choice} setTheme={setChoice} density={density} setDensity={setDensity} onReports={() => setSection("Reports")} />;
+    body = <S.Settings theme={choice} setTheme={setChoice} density={density} setDensity={setDensity} onReports={() => setSection("Reports")} onCheck={() => setConnecting({})} />;
   }
 
   return (
@@ -752,9 +757,17 @@ export default function App() {
       )}
       <Toaster />
       <Tooltips />
+      {connecting && (
+        <ConnectionCheck
+          start={connecting === "ask" ? null : connecting}
+          onUse={(use, asked) => setAdding({ use: { url: asked.url, ...use } })}
+          onClose={() => setConnecting(null)}
+        />
+      )}
       {adding && (
         <AddSite
           again={adding.again}
+          use={adding.use}
           onClose={() => setAdding(null)}
           onDone={(site) => {
             setAdding(null);

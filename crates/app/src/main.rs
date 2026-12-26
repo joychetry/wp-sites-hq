@@ -11,6 +11,7 @@ use std::sync::Arc;
 use monks_core::activity::{Actor, Entry};
 use monks_core::alerts::{Alert, Notice};
 use monks_core::business::{AppSettings, Client, Cost, Imported};
+use monks_core::check;
 use monks_core::connect::{AppPassword, Removed, SiteError};
 use monks_core::content::{
     AcfSaved, Draft, Found as ContentFound, Listing, Post, PostType, Query, Revision, Term,
@@ -225,16 +226,49 @@ async fn site_connect_plugin(state: State<'_, AppCore>, id: i64) -> Res<Site> {
 /// The WP Sites HQ plugin's newest release, checksum checked, saved in Downloads
 /// for the site's Upload Plugin page.
 #[tauri::command]
-async fn plugin_download(app: AppHandle, state: State<'_, AppCore>, id: i64) -> Res<PluginZip> {
+async fn plugin_download(
+    app: AppHandle,
+    state: State<'_, AppCore>,
+    id: Option<i64>,
+) -> Res<PluginZip> {
     let core = core(&state)?;
     let dir = app.path().download_dir().map_err(|e| e.to_string())?;
     let r = core.save_plugin(&dir).await;
-    done(
-        &core,
-        Some(id),
-        "Saved the WP Sites HQ plugin in Downloads",
-        r,
-    )
+    done(&core, id, "Saved the WP Sites HQ plugin in Downloads", r)
+}
+
+/// Starts a connection check; each step is told in `check-step`, with everything so far.
+#[tauri::command]
+async fn check_start(
+    app: AppHandle,
+    state: State<'_, AppCore>,
+    url: Option<String>,
+    site_id: Option<i64>,
+    folder: Option<AppPassword>,
+    basic: Option<bool>,
+) -> Res<u64> {
+    let ask = check::Ask {
+        url,
+        site_id,
+        folder,
+        basic: basic.unwrap_or_default(),
+    };
+    core(&state)?
+        .check_start(ask, move |c| {
+            let _ = app.emit("check-step", c);
+        })
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn check_stop(state: State<'_, AppCore>, id: u64) -> Res<()> {
+    core(&state)?.check_stop(id);
+    Ok(())
+}
+
+#[tauri::command]
+async fn check_report(state: State<'_, AppCore>, id: u64) -> Res<String> {
+    core(&state)?.check_report(id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1630,6 +1664,9 @@ fn main() {
             site_sign_in_again,
             site_connect_plugin,
             plugin_download,
+            check_start,
+            check_stop,
+            check_report,
             site_remove,
             site_check,
             site_open,

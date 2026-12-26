@@ -2,6 +2,8 @@
 /* Add a site and Sign in again (D02). */
 .addsite { display: grid; gap: var(--sp-4); }
 .addsite .field, .addsite .alert { margin: 0; }
+.addsite .failed { display: grid; justify-items: start; gap: var(--sp-2); }
+.addsite .failed .alert { width: 100%; }
 .addsite .field .err.reserve { min-height: 0; }
 .addsite .field .err.reserve:empty { display: none; }
 .addsite .lead { margin: 0; color: var(--text-2); line-height: 1.5; }

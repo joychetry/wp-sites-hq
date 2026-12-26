@@ -1,0 +1,45 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The connection check: one line a step, each as tall before its answer as after it. */
+.check { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-5); }
+.check h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-md); font-weight: 600; overflow-wrap: anywhere; }
+.check ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.ck-ask { display: flex; align-items: end; gap: var(--sp-2); }
+.ck-ask .field { flex: 1; margin: 0; }
+.ck-ask .btn { height: var(--control); }
+/* Stays in sight while the lines scroll under it: the first problem scrolls itself into view. */
+.ck-said { position: sticky; top: -20px; z-index: 1; margin: 0 calc(-1 * var(--sp-5)); padding: var(--sp-2) var(--sp-5); background: var(--bg); min-height: calc(var(--fs-md) * 1.45); font-size: var(--fs-md); font-weight: 600; line-height: 1.45; }
+.ck-said .st { align-items: flex-start; white-space: normal; color: var(--text); font-size: inherit; }
+.ck-said .st > svg { flex: none; margin-top: 0.2em; }
+.ck-said.ok svg { color: var(--ok); }
+.ck-said.danger svg { color: var(--danger); }
+.ck-line { scroll-margin-top: 56px; }
+.ck-line + .ck-line { border-top: 1px solid var(--line); }
+.ck-line:not(:has(> button)), .ck-line > button { display: grid; grid-template-columns: 104px minmax(0, 1fr) 16px; align-items: center; gap: var(--sp-3); width: 100%; min-height: 56px; padding: var(--sp-2) 14px; }
+.ck-line > button { border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ck-line > button:hover { background: var(--panel); }
+.ck-line > button:focus-visible { outline-offset: -2px; }
+.ck-line > button > .glyph { width: 16px; height: 16px; color: var(--text-3); transition: transform var(--dur) var(--ease); }
+.ck-line.open > button > .glyph { transform: rotate(180deg); }
+.ck-line .st { font-size: var(--fs-sm); }
+.ck-words { display: grid; min-width: 0; }
+.ck-words b { font-weight: 600; }
+/* A line's height never follows its words: what is cut off is in the tooltip, and whole once the line is open. */
+.ck-words span { min-height: 1.45em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); line-height: 1.45; color: var(--text-2); }
+.ck-line.open .ck-words span { white-space: normal; overflow-wrap: anywhere; }
+.ck-fix { display: grid; gap: var(--sp-3); padding: var(--sp-1) 14px var(--sp-4) calc(14px + 104px + var(--sp-3)); line-height: 1.5; }
+.ck-fix h4 { margin: 0; font-size: var(--fs); font-weight: 600; }
+.ck-fix p, .ck-fix ol { margin: 0; color: var(--text-2); }
+.ck-fix p b { color: var(--text); font-weight: 600; }
+.ck-fix ol { display: grid; gap: var(--sp-1); padding-left: 1.4em; }
+.ck-fix blockquote { margin: 0; padding: var(--sp-3) 14px; border-radius: var(--radius); background: var(--panel); overflow-wrap: anywhere; }
+.ck-off { margin: 0; color: var(--text-2); }
+.ck-report { display: grid; gap: var(--sp-2); }
+.ck-report p { margin: 0; font-size: var(--fs-sm); color: var(--text-2); }
+.ck-report pre { margin: 0; max-height: 320px; overflow: auto; padding: 14px; border-radius: var(--radius); background: var(--code-bg); color: var(--code-fg); font: var(--fs-xs)/1.6 var(--mono); user-select: text; }
+.sheet footer .push { display: flex; gap: var(--sp-1); }
+@media (max-width: 600px) {
+  .ck-line:not(:has(> button)), .ck-line > button { grid-template-columns: minmax(0, 1fr) 16px; }
+  .ck-line .ck-words { grid-column: 1; }
+  .ck-line > button > .glyph { grid-area: 1 / 2; }
+  .ck-fix { padding-left: 14px; }
+}
