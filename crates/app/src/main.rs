@@ -22,6 +22,7 @@ use monks_core::monitor::{Monitor, PageSpeed};
 use monks_core::packages::{Bundle, PluginZip, Staged};
 use monks_core::people::{Comments, NewUser, User, Users};
 use monks_core::report::{ReportAsk, Saved};
+use monks_core::safe_update::CheckPages;
 use monks_core::security::Report;
 use monks_core::seo::GscStatus;
 use monks_core::shop::{Overview, ProductQuery, Products};
@@ -277,6 +278,19 @@ fn site_set_folder(state: State<'_, AppCore>, id: i64, folder: Option<AppPasswor
 #[tauri::command]
 fn site_set_tags(state: State<'_, AppCore>, id: i64, tags: Vec<String>) -> Res<Site> {
     core(&state)?.set_tags(id, &tags).map_err(|e| e.to_string())
+}
+
+/// Save the pages to check around updates; new ones that don't answer are left out.
+#[tauri::command]
+async fn site_set_check_pages(
+    state: State<'_, AppCore>,
+    id: i64,
+    pages: Vec<String>,
+) -> Res<CheckPages> {
+    let core = core(&state)?;
+    core.set_check_pages(id, &pages)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1524,6 +1538,7 @@ fn main() {
             site_open,
             site_set_group,
             site_set_tags,
+            site_set_check_pages,
             site_set_folder,
             site_add_note,
             site_delete_note,

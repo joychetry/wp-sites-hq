@@ -15,7 +15,8 @@ const PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-
 const INSTRUCTIONS: &str = "WP Sites HQ manages the person's WordPress sites. Start with sites_list. \
 Reading is always allowed. A change on one site runs only where the person gave AI agents access in the \
 WP Sites HQ app, and the site asks them to approve it first: give them the approval link, and after they \
-approve, call run_ability again with exactly the same arguments. For changes on many sites, use plan_changes: \
+approve, call run_ability again with exactly the same arguments. Updates and rollbacks, on one site or many, only run \
+through plan_changes: WP Sites HQ checks each site's pages around them. Use it for changes on many sites too: \
 the plan waits until the person confirms it in the WP Sites HQ app. You cannot confirm a plan yourself.";
 
 fn tools() -> Value {
@@ -38,7 +39,7 @@ fn tools() -> Value {
         {
             "name": "run_ability",
             "title": "Run a Classic Monks tool on one site",
-            "description": "Run one Classic Monks tool (from site_describe) on one site. Tools that only read run at once. A change runs only where the person gave AI agents access in the WP Sites HQ app, and the site asks them to approve it first: you get a link to give them; after they approve, call again with exactly the same arguments.",
+            "description": "Run one Classic Monks tool (from site_describe) on one site. Tools that only read run at once. A change runs only where the person gave AI agents access in the WP Sites HQ app, and the site asks them to approve it first: you get a link to give them; after they approve, call again with exactly the same arguments. Updating or rolling back a plugin, a theme or WordPress is refused here: use plan_changes.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -53,8 +54,8 @@ fn tools() -> Value {
         },
         {
             "name": "plan_changes",
-            "title": "Plan changes on many sites",
-            "description": "Propose plugin, theme or WordPress changes on one or more sites, as one plan. Any connected site can be in a plan, with or without AI agent access: once confirmed, it runs as the person. Nothing changes until the person confirms the plan in the WP Sites HQ app (AI); you cannot confirm it. Tell them it is waiting there, then follow it with plan_status.",
+            "title": "Plan updates and other changes",
+            "description": "Propose plugin, theme or WordPress changes on one or more sites, as one plan. The only way to update or roll back, also on a single site: the pages of each site are checked before and after, and a plugin or theme that breaks one is put back. Any connected site can be in a plan, with or without AI agent access: once confirmed, it runs as the person. Nothing changes until the person confirms the plan in the WP Sites HQ app (AI); you cannot confirm it. Tell them it is waiting there, then follow it with plan_status.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -74,11 +75,11 @@ fn tools() -> Value {
                                         "do": { "type": "string", "enum": [
                                             "update_plugin", "rollback_plugin", "activate_plugin", "deactivate_plugin",
                                             "delete_plugin", "auto_update_plugin", "install_plugin", "update_theme",
-                                            "activate_theme", "delete_theme", "update_core", "update_translations",
+                                            "rollback_theme", "activate_theme", "delete_theme", "update_core", "update_translations",
                                         ] },
                                         "plugin": { "type": "string" },
                                         "theme": { "type": "string" },
-                                        "version": { "type": "string", "description": "rollback_plugin: the version to go back to." },
+                                        "version": { "type": "string", "description": "rollback_plugin and rollback_theme: the version to go back to. A theme goes back only to its kept_version, from get-site-snapshot." },
                                         "on": { "type": "boolean", "description": "auto_update_plugin: on or off." },
                                         "source": { "type": "string", "description": "install_plugin: a WordPress.org slug." },
                                         "activate": { "type": "boolean", "description": "install_plugin: activate it too." },
@@ -372,6 +373,14 @@ mod tests {
             ]
         );
         assert!(!names.iter().any(|n| n.contains("confirm")));
+        let actions = &list["result"]["tools"][3]["inputSchema"]["properties"]["changes"]["items"]
+            ["properties"]["action"]["properties"]["do"]["enum"];
+        assert!(
+            actions
+                .as_array()
+                .unwrap()
+                .contains(&json!("rollback_theme"))
+        );
 
         let tool =
             |name: &str, args: Value| rpc("tools/call", json!({ "name": name, "arguments": args }));
