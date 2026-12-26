@@ -13,6 +13,9 @@ your content or your passwords.
 - Each site's sign-in (OAuth tokens or an application password), encrypted with
   XChaCha20-Poly1305. The key for that encryption is kept in your system keychain
   (macOS Keychain, Windows Credential Manager, the Linux Secret Service).
+- The connection check's report. **Copy the report** puts it on your clipboard and
+  nowhere else: you decide who gets it. It has the site's address, versions and
+  what each step found, and no passwords, user names or sign-ins.
 - Reports and exports you save, in your Downloads folder (a report goes to
   Documents if you choose that when Downloads can't take it). Reports are made on
   this computer; nothing is sent or downloaded to make one. Exports never contain
@@ -26,7 +29,7 @@ Only these, and only for the reason given:
 |---|---|---|
 | Your own WordPress sites | Everything the app does with them | When you act, and on a schedule while the app runs (checks every 15 minutes, uptime every 5) |
 | api.wordpress.org | Plugin search | When you search |
-| api.wordpress.org, then wordpress.org | Whether this computer is online, so its own lost connection isn't recorded as your site being down (one small request with no data about you or your sites) | Only when a site doesn't answer and no other site has just answered |
+| api.wordpress.org, then wordpress.org | Whether this computer is online, so its own lost connection isn't recorded as your site being down (one small request with no data about you or your sites) | When a site doesn't answer and no other site has just answered, and when you run a connection check |
 | wpvulnerability.net | Known vulnerabilities in your WordPress, plugins and themes, and plugins WordPress.org closed (sends names and versions, nothing else, including the WordPress version your site is offered) | Once a day, when you scan, and when you open the list for a WordPress version |
 | rdap.org and your domain's registry | When each domain expires | Once a day |
 | Google PageSpeed | Speed of a public page you picked | Only when you click |
