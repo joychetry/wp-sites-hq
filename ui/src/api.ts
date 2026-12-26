@@ -207,6 +207,8 @@ export type JobItem = {
   message: string;
   /** The plugin a broken WordPress update's error comes from, while it is still on. */
   blamed?: { plugin: string; name: string } | null;
+  /** A failed update whose new version is installed all the same, so trying again does nothing. */
+  landed?: boolean;
 };
 
 export type Job = {

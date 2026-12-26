@@ -730,6 +730,9 @@ pub struct JobItem {
     pub message: String,
     /// The plugin a broken WordPress update's error comes from, while it is still on.
     pub blamed: Option<Blamed>,
+    /// A failed update whose new version is installed all the same: the site broke, or the
+    /// app closed. Running it again would do nothing.
+    pub landed: bool,
 }
 
 /// A plugin a person can turn off to get a site going again.
@@ -821,6 +824,7 @@ fn job_items(conn: &Connection, job: i64) -> rusqlite::Result<Vec<JobItem>> {
             state,
             message,
             blamed: None,
+            landed: false,
         })
     })?
     .collect()
@@ -1235,15 +1239,31 @@ impl Core {
             .db(|c| get_job(c, id))?
             .ok_or_else(|| plain("That job isn't in WP Sites HQ any more."))?;
         for item in &mut job.items {
-            if item.action == Action::UpdateCore
-                && item.state == ItemState::Failed
+            if item.state == ItemState::Failed
                 && let Some(site) = item.site_id
                 && let Some(inv) = self.inventory_of(site)?
             {
-                item.blamed = blamed(&item.message, &inv).map(|p| Blamed {
-                    plugin: p.id.clone(),
-                    name: p.name.clone(),
-                });
+                if item.action == Action::UpdateCore {
+                    item.blamed = blamed(&item.message, &inv).map(|p| Blamed {
+                        plugin: p.id.clone(),
+                        name: p.name.clone(),
+                    });
+                }
+                let runs = match &item.action {
+                    Action::UpdatePlugin { plugin } => inv
+                        .plugins
+                        .iter()
+                        .find(|p| p.id == *plugin)
+                        .map(|p| &p.version),
+                    Action::UpdateTheme { theme } => inv
+                        .themes
+                        .iter()
+                        .find(|t| t.id == *theme)
+                        .map(|t| &t.version),
+                    Action::UpdateCore => inv.wordpress.as_ref(),
+                    _ => None,
+                };
+                item.landed = runs.is_some() && runs == item.to_version.as_ref();
             }
         }
         Ok(job)

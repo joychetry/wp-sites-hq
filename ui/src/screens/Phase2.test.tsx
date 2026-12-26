@@ -350,7 +350,7 @@ test("a broken WordPress update names the plugin to turn off; what wasn't run is
   const [one, two] = job().items;
   const items: Job["items"] = [
     one,
-    { ...two, id: 2, action: { do: "update_core" }, message: "WordPress 7.2 is installed, but /shop/ now answers 500.", blamed: { plugin: WOO, name: "WooCommerce" } },
+    { ...two, id: 2, action: { do: "update_core" }, message: "WordPress 7.2 is installed, but /shop/ now answers 500.", blamed: { plugin: WOO, name: "WooCommerce" }, landed: true },
     { ...two, id: 3, state: "skipped", message: "Not run: the WordPress update broke Beta." },
     { ...two, id: 4, state: "rolled_back", message: "Rolled back to 10.2.0." },
   ];
@@ -361,12 +361,21 @@ test("a broken WordPress update names the plugin to turn off; what wasn't run is
   expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuetext", "4 of 4 finished: 1 done, 1 failed, 1 rolled back, 1 not run");
   fireEvent.click(screen.getByRole("button", { name: "Open the site" }));
   expect(mockInvoke).toHaveBeenCalledWith("site_open", { id: 2 });
-  fireEvent.click(screen.getByRole("button", { name: "Try the failed change again" }));
-  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("job_start", { title: "Try again: Updates", changes: [{ site_id: 2, action: { do: "update_core" } }] }));
-  fireEvent.click(await screen.findByRole("button", { name: "Turn off WooCommerce" }));
+  // 7.2 is installed, so trying again would do nothing.
+  expect(screen.queryByRole("button", { name: /^Try / })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Turn off WooCommerce" }));
   await waitFor(() =>
     expect(mockInvoke).toHaveBeenCalledWith("job_start", { title: "Turn off WooCommerce on Beta", changes: [{ site_id: 2, action: { do: "deactivate_plugin", plugin: WOO } }] }),
   );
+});
+
+test("only the failed changes that didn't land are tried again", async () => {
+  const [, two] = job().items;
+  const theme = { do: "update_theme", theme: "storefront" } as const;
+  mockInvoke.mockImplementation(async () => job({ items: [{ ...two, id: 1, landed: true }, { ...two, id: 2, action: theme }] }));
+  render(<JobSheet state={{ title: "Updates", jobId: 9 }} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Try 1 of the 2 failed changes again" }));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("job_start", { title: "Try again: Updates", changes: [{ site_id: 2, action: theme }] }));
 });
 
 test("a theme with a kept version can be put back, and one without can't", () => {

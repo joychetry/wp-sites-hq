@@ -301,6 +301,7 @@ const BROKEN = (it: Job["items"][0]): Partial<Job["items"][0]> => {
       state: "failed",
       message: `WordPress 7.1.4 is installed, but /shop/ now answers 500: ${WOO_FATAL}. The error comes from WooCommerce. WP Sites HQ doesn't put WordPress back. Open the site, or ask your host to restore a backup.`,
       blamed: { plugin: WOO, name: "WooCommerce" },
+      landed: true,
     };
   if (it.action.do === "update_translations") return { state: "skipped", message: "Not run: an earlier change broke this site." };
   if (it.action.do === "deactivate_plugin") return { state: "done", message: "Done." };
@@ -317,7 +318,7 @@ if (fixture === "closed")
         ["Update WooCommerce", "10.2.0", "10.3.0", "failed", `WP Sites HQ closed during this change. 10.3.0 is installed now. /shop/ now answers 500: ${WOO_FATAL}. Put 10.2.0 back under Plugins.`],
         ["Update Akismet Anti-spam: Spam Protection", "5.3", "5.5", "skipped", "Not run: WP Sites HQ closed before it changed anything."],
       ] as const
-    ).map(([label, from_version, to_version, state, message], i) => ({ id: i + 1, site_id: 1, site_name: "MC A", action: { do: "update_plugin", plugin: i === 1 ? WOO : "x/x.php" }, label, from_version, to_version, state, message })),
+    ).map(([label, from_version, to_version, state, message], i) => ({ id: i + 1, site_id: 1, site_name: "MC A", action: { do: "update_plugin", plugin: i === 1 ? WOO : "x/x.php" }, label, from_version, to_version, state, message, landed: state === "failed" })),
   });
 /** Runs the job a step at a time; the second change fails, so the screens show both. */
 function startJob(title: string, changes: Change[], labels: string[] = []): Job {

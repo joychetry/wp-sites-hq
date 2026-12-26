@@ -377,7 +377,9 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
   const skipped = items.filter((i) => i.state === "skipped").length;
   const notDone = [failed.length && `${failed.length} failed`, back && `${back} rolled back`, skipped && `${skipped} not run`].filter(Boolean).join(", ");
   const over = job?.finished_at != null;
-  const retry = over && failed.length > 0;
+  // An update that is installed but broke a page can't be tried again; its row has the way out.
+  const again = failed.filter((i) => i.site_id != null && !i.landed);
+  const retry = over && again.length > 0;
   const summary = !job
     ? "Starting…"
     : over
@@ -417,12 +419,16 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
               kind="primary"
               onClick={() =>
                 onRetry(
-                  failed.filter((i) => i.site_id != null).map((i) => ({ site_id: i.site_id!, action: i.action })),
+                  again.map((i) => ({ site_id: i.site_id!, action: i.action })),
                   `Try again: ${title}`,
                 )
               }
             >
-              {failed.length === 1 ? "Try the failed change again" : `Try the ${failed.length} failed changes again`}
+              {again.length < failed.length
+                ? `Try ${again.length} of the ${failed.length} failed changes again`
+                : failed.length === 1
+                  ? "Try the failed change again"
+                  : `Try the ${failed.length} failed changes again`}
               <Glyph name="refresh" />
             </Button>
           )}

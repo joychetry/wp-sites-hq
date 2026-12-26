@@ -1845,6 +1845,7 @@ mod tests {
                 "WordPress 7.2 is installed, but /shop/ now answers 500: {BOOM}. The error comes from WooCommerce. WP Sites HQ doesn't put WordPress back. Open the site, or ask your host to restore a backup."
             )
         );
+        assert!(broke[0].landed, "7.2 is installed: nothing to try again");
         let blamed = broke[0].blamed.as_ref().unwrap();
         assert_eq!(
             (blamed.plugin.as_str(), blamed.name.as_str()),
