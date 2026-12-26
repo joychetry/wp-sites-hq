@@ -107,7 +107,31 @@ fn stamp(c: &Connection, at: i64) -> rusqlite::Result<Stamp> {
     })
 }
 
-/// "UTC+5:30", for a window that didn't name its zone.
+/// What this computer calls its time zone ("Europe/London"), where the clock SQLite
+/// cuts days by comes from: TZ, or else the system's own setting.
+// shortcut: none on Windows, which has names of its own; the window gives the zone there.
+pub fn system_zone() -> Option<String> {
+    if let Some(tz) = std::env::var_os("TZ") {
+        return zone_in(tz.to_str()?);
+    }
+    let link = std::fs::read_link("/etc/localtime").ok();
+    link.and_then(|l| zone_in(l.to_str()?)).or_else(|| {
+        // Where /etc/localtime is a copy of the zone's file.
+        zone_in(std::fs::read_to_string("/etc/timezone").ok()?.trim())
+    })
+}
+
+/// "Asia/Kolkata" from that, ":Asia/Kolkata" or "../usr/share/zoneinfo/Asia/Kolkata".
+/// "IST-5:30" and "Etc/GMT-5" name no place, and the last one means UTC+5.
+fn zone_in(s: &str) -> Option<String> {
+    let s = s.strip_prefix(':').unwrap_or(s);
+    let s = s.rsplit_once("zoneinfo/").map_or(s, |x| x.1);
+    let fits = |c: char| c.is_ascii_alphanumeric() || "/_+-".contains(c);
+    let ok = s.contains('/') && !s.starts_with(['/', '.']) && !s.starts_with("Etc/");
+    (ok && s.chars().all(fits)).then(|| s.into())
+}
+
+/// "UTC+5:30", when nothing names the zone.
 fn offset(c: &Connection, at: i64) -> rusqlite::Result<String> {
     let secs: i64 = c.query_row(
         "SELECT unixepoch(datetime(?1, 'unixepoch', 'localtime')) - ?1",
@@ -534,11 +558,10 @@ impl Core {
             made,
             start: span.0,
             end: span.1,
-            zone: if ask.zone.is_empty() {
-                zone
-            } else {
-                ask.zone.clone()
-            },
+            zone: Some(ask.zone.clone())
+                .filter(|z| !z.is_empty())
+                .or_else(system_zone)
+                .unwrap_or(zone),
             every: UPTIME_EVERY.as_secs() as i64 / 60,
             sites: read.into_iter().map(|r| r.1).collect(),
         };
@@ -875,6 +898,28 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn the_systems_zone_is_a_place_or_nothing() {
+        for (from, zone) in [
+            ("/usr/share/zoneinfo/Asia/Kolkata", Some("Asia/Kolkata")),
+            ("../usr/share/zoneinfo/Europe/London", Some("Europe/London")),
+            (
+                "/var/db/timezone/zoneinfo/America/Argentina/Buenos_Aires",
+                Some("America/Argentina/Buenos_Aires"),
+            ),
+            (":Europe/London", Some("Europe/London")),
+            ("Asia/Kolkata", Some("Asia/Kolkata")),
+            ("", None),
+            ("UTC", None),
+            ("Etc/GMT-5", None),
+            ("IST-5:30", None),
+            ("EST5EDT,M3.2.0/2,M11.1.0/2", None),
+            ("/etc/my-zone", None),
+        ] {
+            assert_eq!(zone_in(from).as_deref(), zone, "{from:?}");
+        }
+    }
+
+    #[test]
     fn file_names_keep_the_clients_own_letters() {
         let m = Month { y: 2026, m: 11 };
         assert_eq!(stem("Corner Bakery", m), "corner-bakery-november-2026");
@@ -1108,7 +1153,11 @@ mod tests {
             "not still down: nobody looked"
         );
         assert!(!words::misses(&o.facts).is_empty());
-        assert!(o.facts.zone.starts_with("UTC"), "{}", o.facts.zone);
+        // The window didn't say its zone: the system's own name, and an offset only without one.
+        match system_zone() {
+            Some(z) => assert_eq!(o.facts.zone, z),
+            None => assert!(o.facts.zone.starts_with("UTC"), "{}", o.facts.zone),
+        }
 
         let dir = tempfile::tempdir().unwrap();
         let gone = dir.path().join("not-there");

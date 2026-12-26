@@ -755,6 +755,8 @@ async fn main() -> Res<()> {
             let ask = monks_core::report::ReportAsk {
                 client_id: Some(c.id),
                 month: arg(1)?.into(),
+                // As the window names it.
+                zone: monks_core::report::system_zone().unwrap_or_default(),
                 ..Default::default()
             };
             let o = core
