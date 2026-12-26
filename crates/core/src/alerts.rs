@@ -274,7 +274,8 @@ fn problems(c: &Connection, now: i64) -> rusqlite::Result<Vec<Problem>> {
             });
         }
     }
-    let mut st = c.prepare_cached("SELECT id, name FROM sites WHERE sign_in_again = 1")?;
+    let mut st =
+        c.prepare_cached("SELECT id, name FROM sites WHERE sign_in_again = 1 AND api_url <> ''")?;
     let mut rows = st.query([])?;
     while let Some(r) = rows.next()? {
         let (site, name): (i64, String) = (r.get(0)?, r.get(1)?);

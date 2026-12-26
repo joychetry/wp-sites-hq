@@ -667,7 +667,7 @@ fn install_plugin(folder: bool) -> Fix {
         },
     )
     .step("Download the plugin. It is a zip file: leave it zipped.")
-    .step("On the site, under Plugins, Add Plugin, press Upload Plugin and choose the file.")
+    .step("Add it to the site. Under Plugins, Add Plugin, press Upload Plugin and choose the file.")
     .step("Press Install Now, then Activate.")
     .step("Already there? If you use a caching plugin, empty its cache, then check again.")
     .act(Do::DownloadPlugin, "Download the plugin");

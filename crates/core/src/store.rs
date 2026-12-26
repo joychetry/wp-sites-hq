@@ -81,6 +81,7 @@ fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", i as u32 + 1)?;
     }
+    crate::onboarding::decide(&tx, found == 0)?;
     tx.commit()?;
     Ok(())
 }

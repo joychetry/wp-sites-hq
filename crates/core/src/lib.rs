@@ -19,6 +19,7 @@ pub mod media;
 pub mod monitor;
 pub mod net;
 pub mod oauth;
+pub mod onboarding;
 pub mod packages;
 pub mod paths;
 pub mod people;
