@@ -571,6 +571,11 @@ fn a_shop_without_decimals_or_orders_or_a_readable_amount() {
         !s.contains("GBP") && !s.contains("£") && s.contains("The shop took  €10.00"),
         "{s}"
     );
+    // On a phone the web page never cuts an amount in two: "£8,428.0" over "0" is another one.
+    let h = crate::html(&case("base").doc());
+    assert!(
+        h.contains("<td class=\"r\">£8,428.00</td>") && h.contains(".r,.n{white-space:nowrap}")
+    );
 }
 
 #[test]

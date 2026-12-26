@@ -335,7 +335,7 @@
   }
   let many = d.glance != none
   for (i, s) in d.sites.enumerate() {
-    out.push((what: "site", s: s, small: many, ruled: many and i > 0, keep: true, page: not many or i == 0, of: none))
+    out.push((what: "site", s: s, small: many, keep: true, page: not many or i == 0, of: none))
     for x in s.sections { out += section-rows(x, 2, if many { s.name } else { none }) }
   }
   for s in d.back { out += section-rows(s, 1, none) }
@@ -344,7 +344,7 @@
 
 #let height-of(r) = {
   let tall(body, w) = measure(block(width: w, body)).height
-  if r.what == "cover" { tall(cover, full) } else if r.what == "figure" { tall(ledger(r.f, r.last), full) } else if r.what == "glance" { tall(glance-head(false), full) } else if r.what == "glance-head" { tall(table-of("glance", d.glance.head, ()), full) } else if r.what == "glance-row" { tall(table-of("glance", none, (r.row,)), full) } else if r.what == "site" { tall(site-head(r.s, r.small, r.ruled), full) } else {
+  if r.what == "cover" { tall(cover, full) } else if r.what == "figure" { tall(ledger(r.f, r.last), full) } else if r.what == "glance" { tall(glance-head(false), full) } else if r.what == "glance-head" { tall(table-of("glance", d.glance.head, ()), full) } else if r.what == "glance-row" { tall(table-of("glance", none, (r.row,)), full) } else if r.what == "site" { tall(site-head(r.s, r.small, false), full) } else {
     let h = tall(main-of(r), main-w) + if r.what == "head" and not r.first { 4mm } else { 0mm }
     if r.first { h = calc.max(h, tall(section-title(r.s.title, none), side-w)) + TOP }
     h + if r.last { 8mm } else { 0mm }
@@ -388,7 +388,7 @@
       out.push(table-of("glance", d.glance.head, body.map(x => x.row), total: body.last().last))
       i = j + 1
     } else {
-      out.push(if r.what == "cover" { cover } else if r.what == "figure" { ledger(r.f, r.last and i + 1 < rs.len()) } else if r.what == "glance" { glance-head(false) } else { site-head(r.s, r.small, r.ruled and i > 0) })
+      out.push(if r.what == "cover" { cover } else if r.what == "figure" { ledger(r.f, r.last and i + 1 < rs.len()) } else if r.what == "glance" { glance-head(false) } else { site-head(r.s, r.small, i > 0) })
       i += 1
     }
   }

@@ -254,8 +254,11 @@ fn table(t: &Table, total: bool) -> String {
         _ => &[],
     };
     let class = |i: usize| {
+        // Numbers and dates are never cut in two: "£8,428.0" over "0" is another amount.
         if right.contains(&i) {
             " class=\"r\""
+        } else if i == 0 && matches!(t.kind.as_str(), "outages" | "posts") {
+            " class=\"n\""
         } else {
             ""
         }
@@ -326,9 +329,9 @@ figure{margin:18px 0 12px}figcaption{font-weight:600;margin-bottom:8px}figcaptio
 .ic{display:inline-block;width:14px;height:14px;margin-right:6px;vertical-align:-2px;fill:none;stroke:#15181a;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}\
 .key{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:8px}.key i{display:inline-block;width:10px;height:14px;border-radius:2px;margin-right:6px;vertical-align:-2px}.up{background:var(--tint)}.dn{background:#15181a}.no{border:1px dashed #7d868a}\
 .prob{margin:12px 0}.prob :is(h3,h4){font-size:16px;margin:0}.prob p{margin:0 0 4px}.prob.open{border:1.5px solid #15181a;border-radius:4px;padding:14px 16px}\
-.wide{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:15px;margin-top:8px}th{font-weight:400;font-size:14px;text-align:left}td,th{padding:7px 16px 7px 0;vertical-align:top}td{border-top:1px solid #d9dddb}td:last-child,th:last-child{padding-right:0}.r{text-align:right}td small{display:block}.total td{border-top:1.5px solid #15181a}\
+.wide{overflow-x:auto}table{width:100%;overflow-wrap:break-word;border-collapse:collapse;font-size:15px;margin-top:8px}th{font-weight:400;font-size:14px;text-align:left}td,th{padding:7px 16px 7px 0;vertical-align:top}td{border-top:1px solid #d9dddb}td:last-child,th:last-child{padding-right:0}.r{text-align:right}.r,.n{white-space:nowrap}td small{display:block}.total td{border-top:1.5px solid #15181a}\
 dl{display:grid;grid-template-columns:120px 1fr;gap:16px;margin:0 0 6px}dt{font-weight:600}dd{margin:0}footer{border-top:1px solid #d9dddb;padding-top:12px;font-size:14px;color:#545c60}\
-@media (max-width:640px){section,.fig{grid-template-columns:minmax(0,1fr)}.fig dd{grid-template-columns:1fr 1fr}dl{grid-template-columns:1fr;gap:0}}\
+@media (max-width:640px){section,.fig{grid-template-columns:minmax(0,1fr)}.fig dd{grid-template-columns:1fr 1fr}td,th{padding-right:10px}dl{grid-template-columns:1fr;gap:0}}\
 @media print{section,figure,.prob,tr{break-inside:avoid}main{padding:0}}";
 
 /// The whole report as one file.

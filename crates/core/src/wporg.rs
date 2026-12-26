@@ -16,7 +16,6 @@ use reqwest::Url;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::fleet::Inventory;
 use crate::icons::{image_mime, save};
 use crate::net::{self, Retry};
 use crate::{Changed, Core};
@@ -290,7 +289,7 @@ mod tests {
     use serde_json::json;
 
     use crate::Options;
-    use crate::fleet::Item;
+    use crate::fleet::{Inventory, Item};
     use crate::security::Feeds;
     use crate::sites::{self, Details, Mode, NewSite};
 
