@@ -21,6 +21,7 @@ use monks_core::fleet::{Change, Found, Job, SiteInventory};
 use monks_core::ipc::{self, Role};
 use monks_core::media::{self, Details, Library, Media, MediaQuery, Moved};
 use monks_core::monitor::{Monitor, PageSpeed};
+use monks_core::onboarding::{Line, Onboarding};
 use monks_core::packages::{Bundle, PluginZip, Staged};
 use monks_core::people::{Comments, NewUser, User, Users};
 use monks_core::safe_update::CheckPages;
@@ -1092,6 +1093,38 @@ fn sites_import(state: State<'_, AppCore>, text: String) -> Res<Imported> {
     core(&state)?.import(&text).map_err(|e| e.to_string())
 }
 
+/// The sites in a CSV file or a MainWP export. Nothing is added yet.
+#[tauri::command]
+fn site_list_read(state: State<'_, AppCore>, text: String) -> Res<Vec<Line>> {
+    core(&state)?
+        .read_site_list(&text)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn site_list_add(state: State<'_, AppCore>, list: Vec<Line>) -> Res<usize> {
+    let core = core(&state)?;
+    let r = core.add_site_list(&list);
+    let what = match &r {
+        Ok(1) => "Added 1 site from a file".to_string(),
+        Ok(n) => format!("Added {n} sites from a file"),
+        Err(_) => "Add sites from a file".into(),
+    };
+    done(&core, None, &what, r)
+}
+
+#[tauri::command]
+fn onboarding_get(state: State<'_, AppCore>) -> Res<Onboarding> {
+    core(&state)?.onboarding().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn onboarding_save(state: State<'_, AppCore>, at: Onboarding) -> Res<Onboarding> {
+    core(&state)?
+        .save_onboarding(&at)
+        .map_err(|e| e.to_string())
+}
+
 /// Show a saved file in the file manager.
 #[tauri::command]
 fn file_show(state: State<'_, AppCore>, path: String) -> Res<()> {
@@ -1183,9 +1216,12 @@ fn link_open(state: State<'_, AppCore>, url: String, site: Option<i64>) -> Res<(
     browser(&url).map_err(|e| e.to_string())
 }
 
-/// https, or http for a site's own address (a local test site the person added over http).
+/// https, or http for a local test site.
 fn link_scheme_ok(url: &str, site: Option<i64>) -> bool {
-    url.starts_with("https://") || (site.is_some() && url.starts_with("http://"))
+    // A typed address follows the same rule as adding it: plain http only on this computer or network.
+    url.starts_with("https://")
+        || (url.starts_with("http://")
+            && (site.is_some() || monks_core::sites::normalize_url(url).is_ok()))
 }
 
 /// The window only ever shows the app's own pages: a link in site content can't take it elsewhere.
@@ -1507,6 +1543,47 @@ fn notice_test(app: AppHandle) -> Res<()> {
     test_notice(notices_shown(), |n| show_notice(&app, n))
 }
 
+/// The program with this system's notification settings, or None when there is no known way in.
+#[cfg(target_os = "linux")]
+fn notice_settings() -> Option<std::process::Command> {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    let (cmd, page) = match desktop.to_uppercase() {
+        d if d.contains("GNOME") => ("gnome-control-center", "notifications"),
+        d if d.contains("KDE") => ("systemsettings", "kcm_notifications"),
+        _ => return None,
+    };
+    let paths = std::env::var_os("PATH")?;
+    let found = std::env::split_paths(&paths).any(|d| d.join(cmd).is_file());
+    let mut c = std::process::Command::new(cmd);
+    c.arg(page);
+    found.then_some(c)
+}
+
+/// Whether the system's notification settings can be opened from here; `open` opens them.
+#[tauri::command(async)]
+fn notice_settings_open(open: bool) -> Res<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        let Some(mut c) = notice_settings() else {
+            return Ok(false);
+        };
+        if open {
+            let mut child = c.spawn().map_err(|e| format!("They didn't open: {e}"))?;
+            std::thread::spawn(move || child.wait());
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    if open {
+        const PAGE: &str = if cfg!(windows) {
+            "ms-settings:notifications"
+        } else {
+            "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
+        };
+        open_detached(PAGE.as_ref()).map_err(|e| format!("They didn't open: {e}"))?;
+    }
+    Ok(true)
+}
+
 /// The open alerts, or with `past` the ones that are over.
 #[tauri::command]
 fn alerts_list(state: State<'_, AppCore>, past: bool) -> Res<Vec<Alert>> {
@@ -1522,6 +1599,27 @@ fn alerts_seen(state: State<'_, AppCore>) -> Res<()> {
 #[tauri::command]
 fn alert_hide(state: State<'_, AppCore>, id: i64, on: bool) -> Res<()> {
     core(&state)?.hide_alert(id, on).map_err(|e| e.to_string())
+}
+
+/// The window's size on a screen with this much room, all in logical pixels: what the first
+/// steps are drawn for, or as much of it as fits under the title bar.
+fn window_size(width: f64, height: f64) -> (f64, f64) {
+    const TITLE_BAR: f64 = 40.0;
+    (width.min(1280.0), (height - TITLE_BAR).min(800.0))
+}
+
+fn fit_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main")
+        && let Ok(Some(screen)) = w.primary_monitor()
+    {
+        let room = screen
+            .work_area()
+            .size
+            .to_logical::<f64>(screen.scale_factor());
+        let (width, height) = window_size(room.width, room.height);
+        let _ = w.set_size(tauri::LogicalSize::new(width, height));
+        let _ = w.center();
+    }
 }
 
 fn main() {
@@ -1575,12 +1673,20 @@ fn main() {
                 let app = window.app_handle();
                 if app.try_state::<TrayHinted>().is_none() {
                     app.manage(TrayHinted);
-                    let _ = app
-                        .notification()
-                        .builder()
-                        .title("WP Sites HQ is still watching your sites")
-                        .body("It keeps checking them from the tray. To stop, choose Quit in the tray menu.")
-                        .show();
+                    let none = self::core(&app.state::<AppCore>())
+                        .is_ok_and(|c| c.sites().is_ok_and(|s| s.is_empty()));
+                    let (title, body) = if none {
+                        (
+                            "WP Sites HQ is still open",
+                            "Open it again from the tray. To close it, choose Quit in the tray menu.",
+                        )
+                    } else {
+                        (
+                            "WP Sites HQ is still watching your sites",
+                            "It keeps checking them from the tray. To stop, choose Quit in the tray menu.",
+                        )
+                    };
+                    let _ = app.notification().builder().title(title).body(body).show();
                 }
             }
         })
@@ -1643,6 +1749,7 @@ fn main() {
                     }
                 });
             }
+            fit_window(app.handle());
             // Hidden only with a core that runs: a problem at start is shown.
             if hidden && watching {
                 window_unless_tray(app.handle().clone());
@@ -1718,6 +1825,10 @@ fn main() {
             app_update_install,
             sites_export,
             sites_import,
+            site_list_read,
+            site_list_add,
+            onboarding_get,
+            onboarding_save,
             file_show,
             content_search,
             bundles_list,
@@ -1748,6 +1859,7 @@ fn main() {
             reports::report_own_branding,
             reports::report_logo,
             reports::report_example,
+            reports::report_branding,
             file_open,
             gsc_status,
             gsc_set_client,
@@ -1773,6 +1885,7 @@ fn main() {
             alerts_seen,
             alert_hide,
             notice_test,
+            notice_settings_open,
             autostart_get,
             autostart_set,
         ])
@@ -1825,6 +1938,15 @@ mod tests {
     }
 
     #[test]
+    fn the_window_fits_small_screens() {
+        assert_eq!(window_size(2560.0, 1400.0), (1280.0, 800.0));
+        // 1280 x 720, with and without a 48 px panel.
+        assert_eq!(window_size(1280.0, 720.0), (1280.0, 680.0));
+        assert_eq!(window_size(1280.0, 672.0), (1280.0, 632.0));
+        assert_eq!(window_size(1024.0, 768.0), (1024.0, 728.0));
+    }
+
+    #[test]
     fn the_window_stays_on_the_apps_own_pages() {
         let page = |u: &str| app_page(&u.parse().unwrap());
         assert!(page("tauri://localhost/index.html") && page("http://tauri.localhost/"));
@@ -1843,7 +1965,8 @@ mod tests {
     #[test]
     fn http_links_open_only_for_a_sites_own_address() {
         assert!(link_scheme_ok("https://x.test/", None));
-        assert!(!link_scheme_ok("http://x.test/", None));
+        assert!(!link_scheme_ok("http://example.com/", None));
+        assert!(link_scheme_ok("http://mc-a.local/wp-admin/", None));
         assert!(link_scheme_ok(
             "http://mc-a.local/?p=1&preview=true",
             Some(1)
