@@ -31,6 +31,7 @@ use monks_core::{Core, Options, paths, vault};
 use serde_json::Value;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
 
 mod update;
@@ -138,6 +139,17 @@ fn groups_list(state: State<'_, AppCore>) -> Res<Vec<String>> {
     core(&state)?.groups().map_err(|e| e.to_string())
 }
 
+/// A site just connected: check its home page now, not at the next round. Its
+/// retries can take a minute, so nobody waits for them.
+fn check_home(core: &Arc<Core>, r: &Result<Site, SiteError>) {
+    if let Ok(site) = r {
+        let (core, id) = (core.clone(), site.id);
+        tauri::async_runtime::spawn(async move {
+            let _ = core.check_monitor(id).await;
+        });
+    }
+}
+
 #[tauri::command]
 async fn site_add_oauth(
     state: State<'_, AppCore>,
@@ -146,6 +158,7 @@ async fn site_add_oauth(
 ) -> Res<Site> {
     let core = core(&state)?;
     let r = core.add_site_oauth_folder(&url, folder, browser).await;
+    check_home(&core, &r);
     done(&core, None, &format!("Added {url}"), r)
 }
 
@@ -161,6 +174,7 @@ async fn site_add_basic(
     let r = core
         .add_site_basic_folder(&url, &username, &password, folder)
         .await;
+    check_home(&core, &r);
     done(&core, None, &format!("Added {url} in Basic mode"), r)
 }
 
@@ -190,6 +204,7 @@ async fn site_sign_in_again(
             .await
         }
     };
+    check_home(&core, &r);
     done(&core, Some(id), "Signed in again", r)
 }
 
@@ -199,6 +214,7 @@ async fn site_sign_in_again(
 async fn site_connect_plugin(state: State<'_, AppCore>, id: i64) -> Res<Site> {
     let core = core(&state)?;
     let r = core.sign_in_again_oauth(id, browser).await;
+    check_home(&core, &r);
     done(&core, Some(id), "Connected through the site's plugin", r)
 }
 
@@ -1087,7 +1103,8 @@ fn monitors_list(state: State<'_, AppCore>) -> Res<Vec<Monitor>> {
     core(&state)?.monitors().map_err(|e| e.to_string())
 }
 
-/// Load every home page and look up every domain now; with `id`, only that site's.
+/// Check every home page and look up every domain now; with `id`, only that site's.
+/// Answers once each home page is settled, retries included.
 #[tauri::command]
 async fn monitors_check(state: State<'_, AppCore>, id: Option<i64>) -> Res<()> {
     match id {
@@ -1160,6 +1177,119 @@ async fn security_scan(state: State<'_, AppCore>, id: Option<i64>) -> Res<()> {
             Ok(())
         }
     }
+}
+
+/// Whether the system starts WP Sites HQ with this computer. Always the system's
+/// own answer: people change it there too.
+#[tauri::command(async)]
+fn autostart_get(app: AppHandle) -> Res<bool> {
+    let on = app.autolaunch().is_enabled().map_err(|e| {
+        format!(
+            "Couldn't read whether WP Sites HQ starts with this computer. Your system said: {e}"
+        )
+    })?;
+    // The plugin only looks for the entry; GNOME and KDE keep it and mark it off.
+    #[cfg(target_os = "linux")]
+    let on = on
+        && !app.path().home_dir().is_ok_and(|home| {
+            let entry = format!(".config/autostart/{}.desktop", app.package_info().name);
+            std::fs::read_to_string(home.join(entry)).is_ok_and(|e| marked_off(&e))
+        });
+    Ok(on)
+}
+
+/// Whether a desktop's own startup settings switched this autostart entry off.
+#[cfg(target_os = "linux")]
+fn marked_off(entry: &str) -> bool {
+    entry.lines().any(|l| {
+        let l = l.replace(' ', "").to_lowercase();
+        l == "hidden=true" || l == "x-gnome-autostart-enabled=false"
+    })
+}
+
+/// Answers with what the system says after the change.
+#[tauri::command(async)]
+fn autostart_set(app: AppHandle, on: bool) -> Res<bool> {
+    let auto = app.autolaunch();
+    let said = if on { auto.enable() } else { auto.disable() };
+    said.map_err(|e| {
+        let what = if on { "turn on" } else { "turn off" };
+        format!("Couldn't {what} starting with this computer. Your system said: {e}")
+    })?;
+    match autostart_get(app.clone())? {
+        now if now == on => Ok(now),
+        _ => Err(
+            "Your system didn't keep the change. Look for WP Sites HQ in its startup apps.".into(),
+        ),
+    }
+}
+
+/// How the system starts the app: in the tray, without its window.
+const HIDDEN: &str = "--hidden";
+
+/// Left in the data folder when an update restarts the app with its window open:
+/// the restart repeats `--hidden`, and the window should still come back.
+fn window_mark() -> Option<std::path::PathBuf> {
+    paths::data_dir().ok().map(|d| d.join("show-window"))
+}
+
+/// Whether this desktop shows tray icons now. Adding an icon works without one, so ask.
+#[cfg(target_os = "linux")]
+fn tray_shown() -> bool {
+    const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+    const PATH: &str = "/StatusNotifierWatcher";
+    const HOST: &str = "IsStatusNotifierHostRegistered";
+    const GET: &str = "org.freedesktop.DBus.Properties.Get";
+    let asks: [(&str, &[&str]); 2] = [
+        (
+            "busctl",
+            &["--user", "get-property", WATCHER, PATH, WATCHER, HOST],
+        ),
+        (
+            "gdbus",
+            &[
+                "call",
+                "--session",
+                "--timeout",
+                "2",
+                "--dest",
+                WATCHER,
+                "--object-path",
+                PATH,
+                "--method",
+                GET,
+                WATCHER,
+                HOST,
+            ],
+        ),
+    ];
+    asks.iter().any(|(cmd, args)| {
+        std::process::Command::new(cmd)
+            .args(*args)
+            .output()
+            .is_ok_and(|o| {
+                o.status.success() && String::from_utf8_lossy(&o.stdout).contains("true")
+            })
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn tray_shown() -> bool {
+    true
+}
+
+/// Started in the tray: give the desktop time to draw one after sign-in, and
+/// open the window when it has none, so the app is never out of reach.
+fn window_unless_tray(app: AppHandle) {
+    std::thread::spawn(move || {
+        for _ in 0..20 {
+            if app.tray_by_id("main").is_some() && tray_shown() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        show_window(&app);
+    });
 }
 
 /// The "still watching from the tray" notice was shown this run.
@@ -1249,6 +1379,8 @@ fn monitors_changed(app: &AppHandle, core: &Core, was_down: &mut std::collection
 }
 
 fn main() {
+    let updated = window_mark().is_some_and(|m| std::fs::remove_file(m).is_ok());
+    let hidden = std::env::args().any(|a| a == HIDDEN) && !updated;
     let core = tauri::async_runtime::block_on(async {
         let home = paths::data_dir().map_err(|e| e.to_string())?;
         let opts = Options {
@@ -1261,9 +1393,22 @@ fn main() {
             .await
             .map_err(|e| e.to_string())
     });
+    // Already running: that one shows its window, and this one goes. The system's own
+    // start changes nothing.
+    if core.is_err()
+        && let Ok(home) = paths::data_dir()
+    {
+        let ask = if hidden { "status" } else { "app.show" };
+        let open = ipc::call(&home, ask, Value::Null);
+        // A core without a window (the command line tool's) can't show one: say so in ours.
+        if tauri::async_runtime::block_on(open).is_ok_and(|s| s["headless"] != true) {
+            return;
+        }
+    }
     let background = core.clone().ok();
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::Builder::new().arg(HIDDEN).build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("stay-in-app")
@@ -1293,6 +1438,7 @@ fn main() {
             }
         })
         .setup(move |app| {
+            let watching = background.is_some();
             // New versions: at start, then every six hours, window open or not.
             let handle = app.handle().clone();
             let core = background.clone();
@@ -1310,7 +1456,14 @@ fn main() {
                     eprintln!("WP Sites HQ couldn't add its tray icon: {e}");
                 }
                 tauri::async_runtime::spawn(async move {
-                    let mut was_down = std::collections::HashSet::new();
+                    // Down since before this start: said then, not again now.
+                    let mut was_down: std::collections::HashSet<i64> = core
+                        .monitors()
+                        .unwrap_or_default()
+                        .iter()
+                        .filter(|m| m.up == Some(false))
+                        .map(|m| m.site_id)
+                        .collect();
                     let mut changed = core.subscribe();
                     // Renew every grant, then check sites every 15 minutes.
                     core.start_background();
@@ -1333,6 +1486,10 @@ fn main() {
                             Err(RecvError::Closed) => break,
                         };
                         for c in events {
+                            if c == Changed::Show {
+                                show_window(&handle);
+                                continue;
+                            }
                             if c == Changed::Monitors {
                                 monitors_changed(&handle, &core, &mut was_down);
                             }
@@ -1340,6 +1497,12 @@ fn main() {
                         }
                     }
                 });
+            }
+            // Hidden only with a core that runs: a problem at start is shown.
+            if hidden && watching {
+                window_unless_tray(app.handle().clone());
+            } else {
+                show_window(app.handle());
             }
             Ok(())
         })
@@ -1449,14 +1612,37 @@ fn main() {
             monitors_list,
             monitors_check,
             pagespeed_run,
+            autostart_get,
+            autostart_set,
         ])
-        .run(tauri::generate_context!())
-        .expect("WP Sites HQ couldn't open its window");
+        .build(tauri::generate_context!())
+        .expect("WP Sites HQ couldn't open its window")
+        .run(|_app, _event| {
+            // macOS starts no second copy: opening the app again says so here.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                show_window(_app);
+            }
+        });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_autostart_entry_the_desktop_switched_off_is_off() {
+        let entry = "[Desktop Entry]\nType=Application\nExec=wp-sites-hq --hidden\n";
+        assert!(!marked_off(entry));
+        assert!(!marked_off(&format!(
+            "{entry}X-GNOME-Autostart-enabled=true"
+        )));
+        assert!(marked_off(&format!(
+            "{entry}X-GNOME-Autostart-enabled=false"
+        )));
+        assert!(marked_off(&format!("{entry}Hidden=true")));
+    }
 
     #[test]
     fn the_window_stays_on_the_apps_own_pages() {

@@ -193,8 +193,20 @@ fn put_in(app: &AppHandle) -> Result<(), String> {
     let (Some(u), Some(b)) = (&h.update, &h.bytes) else {
         return Err("The new version isn't downloaded yet.".into());
     };
-    u.install(b)
-        .map_err(|e| format!("Couldn't install the new version: {e}. This version keeps working."))
+    // Windows restarts from inside install, so the mark comes first.
+    let open = app
+        .get_webview_window("main")
+        .is_some_and(|w| w.is_visible().unwrap_or(false));
+    let mark = crate::window_mark().filter(|_| open);
+    if let Some(m) = &mark {
+        let _ = std::fs::write(m, "");
+    }
+    u.install(b).map_err(|e| {
+        if let Some(m) = &mark {
+            let _ = std::fs::remove_file(m);
+        }
+        format!("Couldn't install the new version: {e}. This version keeps working.")
+    })
 }
 
 /// Install the new version and restart. `when_idle` is installing by itself:
