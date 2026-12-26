@@ -20,6 +20,7 @@ pub mod packages;
 pub mod paths;
 pub mod people;
 pub mod report;
+pub mod safe_update;
 pub mod security;
 pub mod seo;
 pub mod shop;
@@ -100,6 +101,8 @@ pub struct Options {
     pub feeds: security::Feeds,
     /// How long to wait before each new try of a home page that didn't load.
     pub retry_after: [Duration; 2],
+    /// The same for a page that doesn't answer right after a change to the site.
+    pub page_retry_after: [Duration; 2],
 }
 
 impl Default for Options {
@@ -112,6 +115,11 @@ impl Default for Options {
                 [Duration::from_millis(20); 2]
             } else {
                 [Duration::from_secs(20), Duration::from_secs(40)]
+            },
+            page_retry_after: if cfg!(test) {
+                [Duration::from_millis(20); 2]
+            } else {
+                [Duration::from_secs(10), Duration::from_secs(20)]
             },
         }
     }
@@ -136,6 +144,7 @@ pub struct Core {
     probe: reqwest::Client,
     feeds: security::Feeds,
     retry_after: [Duration; 2],
+    page_retry_after: [Duration; 2],
     watch: Arc<Mutex<monitor::Watch>>,
     /// One check of a site's home page at a time; others wait for its answer.
     check_locks: Mutex<HashMap<i64, RefreshLock>>,
@@ -179,6 +188,7 @@ impl Core {
             probe,
             feeds: opts.feeds.clone(),
             retry_after: opts.retry_after,
+            page_retry_after: opts.page_retry_after,
             watch: Default::default(),
             check_locks: Mutex::new(HashMap::new()),
             asking: tokio::sync::Mutex::new(()),

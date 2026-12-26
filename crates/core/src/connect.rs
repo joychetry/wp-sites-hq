@@ -46,6 +46,9 @@ pub enum SiteError {
     /// A safe update broke the site, so the version before it was put back.
     #[error("{0}")]
     RolledBack(String),
+    /// The change left the site broken: nothing else may run on it in this job.
+    #[error("{0}")]
+    Broken(String),
 }
 
 pub(crate) fn plain(msg: impl Into<String>) -> SiteError {
@@ -1267,7 +1270,7 @@ impl Core {
         self.refresh_package_icons().await;
     }
 
-    /// At start: close jobs a closed app left, renew every grant, check every
+    /// At start: close jobs a closed app left (and look at what they changed), renew every grant, check every
     /// site (and read its plugins), then check again every 15 minutes. Each
     /// site's security scan runs once a day. Home pages load every 5 minutes.
     pub fn start_background(self: &Arc<Self>) {
@@ -1292,6 +1295,7 @@ impl Core {
             }
             loop {
                 let Some(core) = weak.upgrade() else { return };
+                core.explain_interrupted().await;
                 core.check_all().await;
                 // Sites not scanned for a day.
                 core.scan_all_security(true).await;

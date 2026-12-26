@@ -119,7 +119,7 @@ fn is_staged_name(file: &str) -> bool {
 }
 
 /// The site's words for a finished install.
-fn installed_message(out: &Value, name: &str) -> String {
+pub(crate) fn installed_message(out: &Value, name: &str) -> String {
     let what = out["name"]
         .as_str()
         .filter(|n| !n.is_empty())
@@ -366,7 +366,7 @@ impl Core {
         kind: &str,
         activate: bool,
         overwrite: bool,
-    ) -> Result<String, SiteError> {
+    ) -> Result<Value, SiteError> {
         let site = self.site(id)?;
         if site.mode == Mode::Basic {
             return Err(plain(NEEDS_CM_ZIP));
@@ -408,7 +408,7 @@ impl Core {
             };
             offset += chunk.len();
             if last {
-                return Ok(installed_message(&out, name));
+                return Ok(out);
             }
             upload = out["upload_id"].as_str().map(String::from);
             if upload.is_none() {
@@ -637,10 +637,8 @@ mod tests {
             .install_zip(s.id, &staged.file, "mc-hello.zip", "plugin", false, true)
             .await
             .unwrap();
-        assert!(
-            replaced.starts_with("Replaced with MC Hello 1.0"),
-            "{replaced}"
-        );
+        let said = installed_message(&replaced, "mc-hello.zip");
+        assert!(said.starts_with("Replaced with MC Hello 1.0"), "{said}");
 
         // A file that isn't staged, or an older Classic Monks, is refused.
         let e = core

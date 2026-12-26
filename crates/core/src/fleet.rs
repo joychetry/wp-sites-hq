@@ -17,6 +17,8 @@ use serde_json::{Value, json};
 use crate::activity::{Actor, Outcome};
 use crate::connect::{AppPassword, SiteError, plain, rest_url};
 use crate::net::{self, Retry};
+use crate::packages::installed_message;
+use crate::safe_update::{INTERRUPTED, STEP_BEFORE, blamed};
 use crate::sites::{Mode, Site};
 use crate::{Changed, Core};
 
@@ -32,6 +34,9 @@ pub struct Item {
     pub auto_update: Option<bool>,
     /// The newer version waiting, if any.
     pub update: Option<String>,
+    /// The version from before the last update, kept on the site: it can be put back.
+    #[serde(default)]
+    pub kept_version: Option<String>,
 }
 
 /// What a site runs, as last read.
@@ -87,6 +92,11 @@ pub enum Action {
     },
     UpdateTheme {
         theme: String,
+    },
+    /// Put back the version the site kept from before the last update.
+    RollbackTheme {
+        theme: String,
+        version: String,
     },
     ActivateTheme {
         theme: String,
@@ -169,6 +179,7 @@ impl Action {
             | DeletePlugin { .. }
             | AutoUpdatePlugin { .. }
             | UpdateTheme { .. }
+            | RollbackTheme { .. }
             | ActivateTheme { .. }
             | DeleteTheme { .. }
             | UpdateCore
@@ -196,7 +207,7 @@ impl Action {
     }
 
     /// The Classic Monks tool and its arguments.
-    fn classic_monks(&self) -> (&'static str, Value) {
+    pub(crate) fn classic_monks(&self) -> (&'static str, Value) {
         use Action::*;
         match self {
             UpdatePlugin { plugin } => ("update-plugin", json!({ "plugin_file": plugin })),
@@ -220,6 +231,10 @@ impl Action {
                 json!({ "slug": source, "activate": activate }),
             ),
             UpdateTheme { theme } => ("update-theme", json!({ "stylesheet": theme })),
+            RollbackTheme { theme, version } => (
+                "restore-previous-version",
+                json!({ "type": "theme", "id": theme, "version": version, "reason": "Put back from WP Sites HQ." }),
+            ),
             ActivateTheme { theme } => ("activate-theme", json!({ "stylesheet": theme })),
             DeleteTheme { theme } => ("delete-theme", json!({ "stylesheet": theme })),
             UpdateCore => ("update-core", json!({})),
@@ -270,7 +285,10 @@ impl Action {
             | AutoUpdatePlugin { plugin, .. } => {
                 *plugin = find(&inv.plugins, plugin).ok_or(format!("plugin {plugin}"))?;
             }
-            UpdateTheme { theme } | ActivateTheme { theme } | DeleteTheme { theme } => {
+            UpdateTheme { theme }
+            | RollbackTheme { theme, .. }
+            | ActivateTheme { theme }
+            | DeleteTheme { theme } => {
                 *theme = find(&inv.themes, theme).ok_or(format!("theme {theme}"))?;
             }
             InstallPlugin { .. } | InstallZip { .. } | UpdateCore | UpdateTranslations => {}
@@ -335,6 +353,17 @@ impl Action {
                     format!("Update the {} theme", name(t, id)),
                     version(t),
                     t.and_then(|t| t.update.clone()),
+                )
+            }
+            RollbackTheme {
+                theme: id,
+                version: to,
+            } => {
+                let t = theme(id);
+                (
+                    format!("Roll back the {} theme", name(t, id)),
+                    version(t),
+                    Some(to.clone()),
                 )
             }
             ActivateTheme { theme: id } => {
@@ -486,6 +515,7 @@ pub fn from_snapshot(s: &Value) -> Inventory {
                 active: p["active"] == true,
                 auto_update: p["auto_update"].as_bool(),
                 update: newer(version_or_none(&p["update"]), &text(&p["version"])),
+                kept_version: version_or_none(&p["kept_version"]),
             })
             .collect()
     };
@@ -517,6 +547,7 @@ pub fn from_older(plugins: &Value, themes: &Value) -> Inventory {
                 version: text(&p["version"]),
                 active: p["active"] == true,
                 auto_update: None,
+                kept_version: None,
                 update: newer(
                     (p["update_available"] == true)
                         .then(|| version_or_none(&p["available_version"]))
@@ -534,6 +565,7 @@ pub fn from_older(plugins: &Value, themes: &Value) -> Inventory {
                 name: text(&t["name"]),
                 version: text(&t["version"]),
                 active: t["active"] == true,
+                kept_version: None,
                 auto_update: t["auto_update"].as_bool(),
                 update: newer(version_or_none(&t["update_version"]), &text(&t["version"])),
             })
@@ -650,6 +682,8 @@ pub enum ItemState {
     Failed,
     /// A safe update broke the site, so the version before it was put back.
     RolledBack,
+    /// Never sent: an earlier change broke a site, or the app closed before it.
+    Skipped,
 }
 
 impl ItemState {
@@ -660,6 +694,7 @@ impl ItemState {
             ItemState::Done => "done",
             ItemState::Failed => "failed",
             ItemState::RolledBack => "rolled_back",
+            ItemState::Skipped => "skipped",
         }
     }
 
@@ -669,6 +704,7 @@ impl ItemState {
             "done" => ItemState::Done,
             "failed" => ItemState::Failed,
             "rolled_back" => ItemState::RolledBack,
+            "skipped" => ItemState::Skipped,
             _ => ItemState::Waiting,
         }
     }
@@ -692,6 +728,15 @@ pub struct JobItem {
     pub to_version: Option<String>,
     pub state: ItemState,
     pub message: String,
+    /// The plugin a broken WordPress update's error comes from, while it is still on.
+    pub blamed: Option<Blamed>,
+}
+
+/// A plugin a person can turn off to get a site going again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Blamed {
+    pub plugin: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -710,6 +755,16 @@ pub struct Job {
     /// An agent's plan nobody answered within [`PLAN_TTL`]. It never runs.
     pub expired: bool,
     pub items: Vec<JobItem>,
+}
+
+impl Job {
+    /// Who makes its changes: the person, or an agent whose plan they confirmed.
+    pub(crate) fn runner(&self) -> Actor {
+        match self.proposed_by {
+            Actor::Human => Actor::Human,
+            _ => Actor::AgentConfirmed,
+        }
+    }
 }
 
 /// A site whose Classic Monks doesn't treat this app as its operator asks a person first.
@@ -733,6 +788,10 @@ pub const AGENT_PLAN_ONLY: &str = "An AI agent's plan can only update, roll back
 const UNREADABLE: &str =
     "This change couldn't be read (another version of WP Sites HQ saved it). Nothing was sent.";
 const STOPPED: &str = "This change stopped unexpectedly. Check the site before trying again.";
+const BROKE_SITE: &str = "Not run: an earlier change broke this site.";
+const STOPPED_EARLIER: &str = "Not run: an earlier change stopped unexpectedly.";
+const CLOSED_BEFORE: &str = "Not run: WP Sites HQ closed before it changed anything.";
+const CLOSED: &str = "WP Sites HQ closed before this finished. Check the site, then try again.";
 
 fn job_items(conn: &Connection, job: i64) -> rusqlite::Result<Vec<JobItem>> {
     let mut stmt = conn.prepare_cached(
@@ -761,6 +820,7 @@ fn job_items(conn: &Connection, job: i64) -> rusqlite::Result<Vec<JobItem>> {
             to_version: r.get(6)?,
             state,
             message,
+            blamed: None,
         })
     })?
     .collect()
@@ -805,7 +865,7 @@ fn set_item(conn: &Connection, id: i64, state: ItemState, message: &str) -> rusq
 }
 
 /// The site's own words about a finished change, or a plain "Done."
-fn done_message(out: &Value) -> String {
+pub(crate) fn done_message(out: &Value) -> String {
     out["message"]
         .as_str()
         .filter(|m| !m.is_empty())
@@ -1120,10 +1180,7 @@ impl Core {
     fn spawn_job(self: &Arc<Self>, job: &Job) {
         let core = self.clone();
         let (id, items) = (job.id, job.items.clone());
-        let actor = match job.proposed_by {
-            Actor::Human => Actor::Human,
-            _ => Actor::AgentConfirmed,
-        };
+        let actor = job.runner();
         tokio::spawn(async move { core.run_job(id, items, actor).await });
         let _ = self.changed.send(Changed::Jobs);
     }
@@ -1174,8 +1231,22 @@ impl Core {
     }
 
     pub fn job(&self, id: i64) -> Result<Job, SiteError> {
-        self.db(|c| get_job(c, id))?
-            .ok_or_else(|| plain("That job isn't in WP Sites HQ any more."))
+        let mut job = self
+            .db(|c| get_job(c, id))?
+            .ok_or_else(|| plain("That job isn't in WP Sites HQ any more."))?;
+        for item in &mut job.items {
+            if item.action == Action::UpdateCore
+                && item.state == ItemState::Failed
+                && let Some(site) = item.site_id
+                && let Some(inv) = self.inventory_of(site)?
+            {
+                item.blamed = blamed(&item.message, &inv).map(|p| Blamed {
+                    plugin: p.id.clone(),
+                    name: p.name.clone(),
+                });
+            }
+        }
+        Ok(job)
     }
 
     /// The latest jobs, newest first.
@@ -1197,19 +1268,50 @@ impl Core {
                 .push(item);
         }
         let mut set = tokio::task::JoinSet::new();
-        for (site, items) in by_site {
+        // WordPress can't be put back, so it updates one site at a time, and stops
+        // everywhere once it breaks one: this holds that site's name.
+        let wordpress = Arc::new(tokio::sync::Mutex::new(None::<String>));
+        for (site, mut items) in by_site {
+            // Plugins and themes first: their updates are what makes them ready for it.
+            items.sort_by_key(|i| match i.action {
+                Action::UpdateCore => 1,
+                Action::UpdateTranslations => 2,
+                _ => 0,
+            });
             let core = self.clone();
+            let wordpress = wordpress.clone();
             let content = items.iter().all(|i| i.action.is_content());
             set.spawn(async move {
                 let lock = core.site_lock(site);
                 let _one_job_per_site = lock.lock().await;
+                let mut broken = false;
                 for item in items {
                     if item.state == ItemState::Failed {
                         core.mark(item.id, ItemState::Failed, &item.message);
                         continue;
                     }
+                    if broken {
+                        core.mark(item.id, ItemState::Skipped, BROKE_SITE);
+                        continue;
+                    }
+                    let mut turn = None;
+                    if item.action == Action::UpdateCore {
+                        let held = wordpress.lock().await;
+                        if let Some(name) = &*held {
+                            let why = format!("Not run: the WordPress update broke {name}.");
+                            core.mark(item.id, ItemState::Skipped, &why);
+                            continue;
+                        }
+                        turn = Some(held);
+                    }
                     core.mark(item.id, ItemState::Running, "");
-                    let (state, msg) = match core.run_action(site, &item.action).await {
+                    let result = core.run_action(site, &item).await;
+                    broken = matches!(result, Err(SiteError::Broken(_)));
+                    if broken && let Some(name) = &mut turn {
+                        **name = Some(item.site_name.clone());
+                    }
+                    drop(turn);
+                    let (state, msg) = match result {
                         Ok(m) => (ItemState::Done, m),
                         // The site's words are for an agent; a person reads these.
                         Err(SiteError::NeedsApproval { approve_url, .. }) => (
@@ -1237,9 +1339,10 @@ impl Core {
         let _ = self.db(|c| {
             // A site's task that panicked left its changes waiting or running.
             c.execute(
-                "UPDATE job_items SET state = 'failed', message = ?2
+                "UPDATE job_items SET state = iif(state = 'waiting', 'skipped', 'failed'),
+                 message = iif(state = 'waiting', ?3, ?2)
                  WHERE job_id = ?1 AND state IN ('waiting', 'running')",
-                params![job, STOPPED],
+                params![job, STOPPED, STOPPED_EARLIER],
             )?;
             c.execute(
                 "UPDATE jobs SET finished_at = unixepoch() WHERE id = ?1",
@@ -1258,38 +1361,70 @@ impl Core {
             .clone()
     }
 
-    fn mark(&self, item: i64, state: ItemState, message: &str) {
+    pub(crate) fn mark(&self, item: i64, state: ItemState, message: &str) {
         let _ = self.db(|c| set_item(c, item, state, message));
         let _ = self.changed.send(Changed::Jobs);
     }
 
-    /// Jobs a closed app left unfinished: say so instead of "running" forever.
+    /// Jobs a closed app left unfinished: say how far each change got, instead of
+    /// "running" forever. One that was sent is looked at later (`explain_interrupted`).
     pub fn close_unfinished_jobs(&self) -> Result<(), SiteError> {
-        self.db(|c| {
-            // Plans still waiting for a person stay waiting.
-            c.execute(
-                "UPDATE job_items SET state = 'failed',
-                 message = 'WP Sites HQ closed before this finished. Check the site, then try again.'
-                 WHERE state IN ('waiting', 'running')
-                 AND job_id IN (SELECT id FROM jobs WHERE proposed_by = 'human' OR confirmed_at IS NOT NULL)",
-                [],
-            )?;
-            c.execute(
-                "UPDATE jobs SET finished_at = unixepoch()
-                 WHERE finished_at IS NULL AND (proposed_by = 'human' OR confirmed_at IS NOT NULL)",
-                [],
-            )
+        // Plans still waiting for a person stay waiting.
+        let ids: Vec<i64> = self.db(|c| {
+            c.prepare(
+                "SELECT id FROM jobs WHERE (proposed_by = 'human' OR confirmed_at IS NOT NULL)
+                 AND (finished_at IS NULL OR id IN
+                      (SELECT job_id FROM job_items WHERE state = 'running'))",
+            )?
+            .query_map([], |r| r.get(0))?
+            .collect()
         })?;
+        for id in ids {
+            let job = self.job(id)?;
+            for item in &job.items {
+                let (state, message) = match item.state {
+                    ItemState::Waiting => (ItemState::Skipped, CLOSED_BEFORE),
+                    ItemState::Running if item.message == STEP_BEFORE => {
+                        (ItemState::Skipped, CLOSED_BEFORE)
+                    }
+                    ItemState::Running if item.action.is_content() => (ItemState::Failed, CLOSED),
+                    ItemState::Running => (ItemState::Failed, INTERRUPTED),
+                    _ => continue,
+                };
+                self.db(|c| set_item(c, item.id, state, message))?;
+                if state == ItemState::Failed {
+                    self.record(
+                        job.runner(),
+                        item.site_id,
+                        &item.label,
+                        Outcome::Failed,
+                        message,
+                    );
+                }
+            }
+            self.db(|c| {
+                c.execute(
+                    "UPDATE jobs SET finished_at = unixepoch() WHERE id = ?1",
+                    [id],
+                )
+            })?;
+        }
         Ok(())
     }
 
-    /// Make one change on one site, as the operator. Returns the site's message.
-    async fn run_action(&self, id: i64, action: &Action) -> Result<String, SiteError> {
+    /// Make one change on one site, as the operator. Returns what to tell the person.
+    /// The only gate for updates: each goes through `update_safely`.
+    async fn run_action(&self, id: i64, item: &JobItem) -> Result<String, SiteError> {
+        let action = &item.action;
         if let Action::UpdateProduct { .. } = action {
             return self.run_product(id, action).await;
         }
         if action.is_content() {
             return self.run_content(id, action).await;
+        }
+        let site = self.site(id)?;
+        if action.writes_files() && self.inventory_of(id)?.is_some_and(|i| i.needs_credentials) {
+            return Err(plain(FTP_NEEDED));
         }
         if let Action::InstallZip {
             file,
@@ -1299,126 +1434,37 @@ impl Core {
             overwrite,
         } = action
         {
-            if self.inventory_of(id)?.is_some_and(|i| i.needs_credentials) {
-                return Err(plain(FTP_NEEDED));
+            if *overwrite && site.mode == Mode::ClassicMonks && has_tool(&site, "install-zip") {
+                return self.update_safely(&site, item).await;
             }
             return self
                 .install_zip(id, file, name, kind, *activate, *overwrite)
-                .await;
+                .await
+                .map(|out| installed_message(&out, name));
         }
-        let site = self.site(id)?;
-        if action.writes_files() && self.inventory_of(id)?.is_some_and(|i| i.needs_credentials) {
-            return Err(plain(FTP_NEEDED));
+        if site.mode == Mode::Basic {
+            return self.run_basic(&site, action).await;
         }
-        match site.mode {
-            Mode::ClassicMonks => {
-                let (tool, args) = action.classic_monks();
-                if let Action::UpdatePlugin { plugin } = action
-                    && has_tool(&site, "get-http-status")
-                {
-                    return self.update_plugin_safely(&site, plugin).await;
-                }
-                if !has_tool(&site, tool) {
-                    return Err(plain(format!(
-                        "This connection can't do that: it has no {tool} tool. Update Classic Monks on the site, or sign in again and tick the plugin and theme tool groups."
-                    )));
-                }
-                let out = self.call_ability_inner(id, tool, args).await?;
-                if out["updated"] == false {
-                    return Err(plain(done_message(&out)));
-                }
-                Ok(done_message(&out))
-            }
-            Mode::Basic => self.run_basic(&site, action).await,
-        }
-    }
-
-    /// Update a plugin with Classic Monks' checks (M10). The site checks itself
-    /// in the same request and puts the old version back if the new one fails
-    /// to load, since a fatal error there would stop every later request too.
-    /// Then WP Sites HQ looks at the home page from outside and at the error
-    /// log, and rolls back over MCP if either shows the update broke the site.
-    async fn update_plugin_safely(&self, site: &Site, plugin: &str) -> Result<String, SiteError> {
-        let id = site.id;
-        let before = self
-            .call_ability_inner(id, "get-http-status", json!({}))
-            .await?;
-        if before["ok"] != true {
+        let (tool, args) = action.classic_monks();
+        if !has_tool(&site, tool) {
             return Err(plain(format!(
-                "Not updated: the site wasn't working before the update ({}), so WP Sites HQ couldn't tell whether the update broke it. Fix the site, then try again.",
-                http_problem(&before)
+                "This connection can't do that: it has no {tool} tool. Update Classic Monks on the site, or sign in again and tick the plugin and theme tool groups."
             )));
         }
-        let mark = self
-            .call_ability_inner(id, "get-error-log-since", json!({}))
-            .await?;
-        let out = self
-            .call_ability_inner(
-                id,
-                "update-plugin",
-                json!({ "plugin_file": plugin, "safe": true }),
-            )
-            .await?;
-        let previous = out["previous_version"].as_str().unwrap_or_default();
-        if out["rolled_back"] == true {
-            return Err(SiteError::RolledBack(format!(
-                "Rolled back to {previous}. {}",
-                text(&out["reason"])
-            )));
+        match action {
+            Action::UpdatePlugin { .. } | Action::UpdateTheme { .. } | Action::UpdateCore => {
+                return self.update_safely(&site, item).await;
+            }
+            Action::RollbackPlugin { .. } | Action::RollbackTheme { .. } => {
+                return self.roll_back(&site, item).await;
+            }
+            _ => {}
         }
+        let out = self.call_ability_inner(id, tool, args).await?;
         if out["updated"] == false {
             return Err(plain(done_message(&out)));
         }
-        let Some(reason) = self.broken_after_update(site, plugin, &mark).await else {
-            return Ok("Updated. The site works after the update.".into());
-        };
-        let back = self
-            .call_ability_inner(
-                id,
-                "rollback-plugin",
-                json!({ "plugin": plugin, "version": previous, "note": format!("Safe update from WP Sites HQ: {reason}") }),
-            )
-            .await;
-        match back {
-            Ok(_) => Err(SiteError::RolledBack(format!(
-                "Rolled back to {previous}. {reason}"
-            ))),
-            Err(e) => Err(plain(format!(
-                "{reason} Putting {previous} back failed too ({e}). Roll it back by hand in wp-admin."
-            ))),
-        }
-    }
-
-    /// What shows the update broke the site, from outside: the home page as a
-    /// visitor gets it, and new fatal errors from the plugin in the error log.
-    async fn broken_after_update(&self, site: &Site, plugin: &str, mark: &Value) -> Option<String> {
-        if let Ok(home) = self.limits.execute(self.http.get(&site.url)).await {
-            let status = home.status().as_u16();
-            let body = home.text().await.unwrap_or_default();
-            if status >= 500 || body.contains(CRITICAL_ERROR) {
-                return Some(format!(
-                    "After the update the home page answered {status} with WordPress' critical error page."
-                ));
-            }
-        }
-        let folder = plugin.split('/').next().unwrap_or(plugin);
-        let log = self
-            .call_ability_inner(
-                site.id,
-                "get-error-log-since",
-                json!({ "offset": mark["offset"] }),
-            )
-            .await
-            .ok()?;
-        log["lines"]
-            .as_array()?
-            .iter()
-            .filter_map(Value::as_str)
-            .find(|l| {
-                (l.contains("PHP Fatal error") || l.contains("PHP Parse error"))
-                    && l.contains(&format!("plugins/{folder}/"))
-            })
-            .map(|l| format!("After the update the error log shows: {}", l.trim()))
+        Ok(done_message(&out))
     }
 
     /// Core REST can activate, deactivate, delete and install from WordPress.org.
@@ -1483,24 +1529,6 @@ impl Core {
                 })))
             }
         }
-    }
-}
-
-/// WordPress' page for a PHP fatal error (WP_Fatal_Error_Handler).
-const CRITICAL_ERROR: &str = "There has been a critical error on this website";
-
-/// Why `get-http-status` says the site isn't working, in a few words.
-fn http_problem(v: &Value) -> String {
-    if let Some(f) = v["fatal"].as_str() {
-        return f.to_string();
-    }
-    if let Some(e) = v["error"].as_str() {
-        return e.to_string();
-    }
-    match v["status"].as_u64() {
-        Some(503) if v["maintenance"] == true => "it is in maintenance mode".into(),
-        Some(0) | None => "it didn't answer".into(),
-        Some(s) => format!("the home page answered {s}"),
     }
 }
 
@@ -1916,17 +1944,15 @@ mod tests {
             item.message
         );
         assert!(item.message.contains("Call to undefined function boom()"));
-        let calls: Vec<_> = site.state().calls.iter().map(|c| c.0.clone()).collect();
-        assert_eq!(
-            calls[calls.len() - 4..],
-            [
-                "get-http-status",
-                "get-error-log-since",
-                "update-plugin",
-                "get-site-snapshot"
-            ]
+        let calls = site.state().calls.clone();
+        let at = calls.iter().position(|c| c.0 == "update-plugin").unwrap();
+        assert_eq!(calls[at].1["safe"], true);
+        assert_eq!(calls[at].1["expect_version"], "10.3.0");
+        assert!(calls[..at].iter().any(|c| c.0 == "get-http-status"));
+        assert!(
+            calls[at..].iter().any(|c| c.0 == "get-http-status"),
+            "loaded again before it is called rolled back"
         );
-        assert_eq!(site.state().calls[calls.len() - 2].1["safe"], true);
         assert_eq!(site.state().plugins[0]["version"], "10.2.0");
         let log = core.activity_log(None).unwrap();
         assert_eq!(
@@ -1940,11 +1966,13 @@ mod tests {
         assert_eq!(item.state, ItemState::RolledBack, "{}", item.message);
         assert_eq!(
             item.message,
-            "Rolled back to 10.2.0. After the update the home page answered 500 with WordPress' critical error page."
+            "Rolled back to 10.2.0. The home page answered 500 after the update: PHP Fatal error: Uncaught Error in ABSPATH/wp-content/plugins/x/x.php on line 3."
         );
-        assert_eq!(
-            site.state().calls.iter().rev().nth(1).unwrap().0,
-            "rollback-plugin"
+        assert!(
+            site.state()
+                .calls
+                .iter()
+                .any(|c| c.0 == "restore-previous-version")
         );
         assert_eq!(site.state().plugins[0]["version"], "10.2.0");
 
@@ -1963,12 +1991,14 @@ mod tests {
         assert_eq!(item.state, ItemState::RolledBack, "{}", item.message);
         assert_eq!(
             item.message,
-            format!("Rolled back to 10.3.0. After the update the error log shows: {line}")
+            format!(
+                "Rolled back to 10.3.0. The error log got a new fatal error after the update: {line}."
+            )
         );
     }
 
     #[tokio::test]
-    async fn a_safe_update_needs_a_working_site_first_and_older_sites_update_unchecked() {
+    async fn a_safe_update_needs_a_working_site_first_and_older_sites_are_checked_from_here() {
         let (_h, core) = core().await;
         let site = TestSite::start().await;
         let s = core.add_site_oauth(&site.url, browser).await.unwrap();
@@ -1995,20 +2025,7 @@ mod tests {
         let item = update_woo(&core, s.id).await;
         assert_eq!(
             (item.state, item.message.as_str()),
-            (ItemState::Done, "Updated.")
-        );
-        assert_eq!(site.state().calls.last().unwrap().0, "get-site-snapshot");
-        assert!(
-            site.state()
-                .calls
-                .iter()
-                .rev()
-                .nth(1)
-                .unwrap()
-                .1
-                .get("safe")
-                .is_none(),
-            "a plain update"
+            (ItemState::Done, "Updated. The home page works.")
         );
     }
 
@@ -2021,7 +2038,7 @@ mod tests {
         for s in [sa.id, sb.id] {
             core.refresh_inventory(s).await.unwrap();
         }
-        let mut events = core.subscribe();
+        let events = core.subscribe();
         let job = core
             .start_job(
                 "Update WooCommerce on 2 sites",
@@ -2049,11 +2066,8 @@ mod tests {
             "{:?}",
             job.items
         );
-        assert_eq!(
-            job.items[0].message,
-            "Updated. The site works after the update."
-        );
-        assert!(matches!(events.recv().await, Ok(Changed::Jobs)));
+        assert_eq!(job.items[0].message, "Updated. The home page works.");
+        assert!(!events.is_empty(), "the screens were told");
         for s in [sa.id, sb.id] {
             let inv = core.inventory_of(s).unwrap().unwrap();
             assert_eq!(inv.plugins[0].version, "10.3.0", "read again after the job");
@@ -2128,7 +2142,7 @@ mod tests {
         assert_eq!(job.items[0].message, "The update could not be installed.");
         assert_eq!(job.items[1].state, ItemState::Done);
         assert!(
-            job.items[2].message.contains("no update-theme tool"),
+            job.items[2].message.contains("It isn't installed."),
             "{}",
             job.items[2].message
         );
@@ -2304,7 +2318,7 @@ mod tests {
         let err = core
             .agent_call(
                 &s.id.to_string(),
-                "update-plugin",
+                "activate-plugin",
                 json!({ "plugin_file": woo() }),
             )
             .await
@@ -2371,7 +2385,7 @@ mod tests {
         assert!(job.finished_at.is_some());
         assert_eq!(job.items[0].state, ItemState::Failed);
         assert_eq!(job.items[0].action, Action::UpdateCore);
-        assert!(job.items[0].message.contains("closed"));
+        assert_eq!(job.items[0].message, INTERRUPTED);
     }
 
     #[tokio::test]

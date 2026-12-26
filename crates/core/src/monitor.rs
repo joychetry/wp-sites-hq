@@ -79,7 +79,7 @@ pub struct Hour {
     pub up: bool,
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
@@ -152,7 +152,7 @@ fn rfc3339(d: &str) -> Option<i64> {
 }
 
 /// The host, if it's a public name a registry could know.
-fn public_host(url: &str) -> Option<String> {
+pub(crate) fn public_host(url: &str) -> Option<String> {
     let host = reqwest::Url::parse(url).ok()?.host_str()?.to_lowercase();
     let local = [
         ".local",
@@ -251,17 +251,19 @@ impl Watch {
     }
 }
 
-/// One load of a home page.
-struct Load {
-    started: Instant,
+/// One load of a page.
+pub(crate) struct Load {
+    pub(crate) started: Instant,
     at: i64,
     /// An HTTP answer came back, whatever it said.
-    answered: bool,
+    pub(crate) answered: bool,
+    /// The start of the page, as much as was asked for.
+    pub(crate) head: Vec<u8>,
     up: bool,
-    status: u16,
+    pub(crate) status: u16,
     ms: i64,
     /// Why it's down, or the note on a site that refused the check.
-    said: String,
+    pub(crate) said: String,
     cert: Option<i64>,
 }
 
@@ -307,22 +309,23 @@ fn judge(status: u16, fatal: bool) -> (bool, String) {
 }
 
 /// Far more time went by than the wait: the computer slept in between.
-fn slept(before: i64, after: i64, wait: Duration) -> bool {
+pub(crate) fn slept(before: i64, after: i64, wait: Duration) -> bool {
     after - before > wait.as_secs() as i64 + 60
 }
 
 impl Core {
-    /// Load the home page once, as a visitor would.
-    async fn load_home(&self, site: &Site) -> Load {
+    /// Load one of the site's pages once, as a visitor would, reading `max` bytes of it.
+    pub(crate) async fn load_page(&self, site: &Site, url: &str, max: usize) -> Load {
         let _permits = self.limits.acquire(&site.url).await;
         let (started, at) = (Instant::now(), now());
-        let r = match self.limits.execute(self.probe.get(&site.url)).await {
+        let r = match self.limits.execute(self.probe.get(url)).await {
             Ok(r) => r,
             Err(e) => {
                 return Load {
                     started,
                     at,
                     answered: e.is_redirect(),
+                    head: Vec::new(),
                     up: false,
                     status: 0,
                     ms: started.elapsed().as_millis() as i64,
@@ -340,7 +343,7 @@ impl Core {
         // The start of the page: a PHP fatal error with status 200 is printed there.
         let mut r = r;
         let mut head = Vec::new();
-        while head.len() < PAGE_HEAD {
+        while head.len() < max {
             match r.chunk().await {
                 Ok(Some(c)) => head.extend_from_slice(&c),
                 _ => break,
@@ -351,6 +354,7 @@ impl Core {
             started,
             at,
             answered: true,
+            head,
             up,
             status,
             ms: started.elapsed().as_millis() as i64,
@@ -359,7 +363,7 @@ impl Core {
         }
     }
 
-    fn heard(&self, id: i64, public: bool) {
+    pub(crate) fn heard(&self, id: i64, public: bool) {
         let public_ids = self
             .sites()
             .unwrap_or_default()
@@ -477,7 +481,7 @@ impl Core {
             if self.changing(site.id) {
                 return Settled::Busy;
             }
-            let load = self.load_home(site).await;
+            let load = self.load_page(site, &site.url, PAGE_HEAD).await;
             if load.answered {
                 self.heard(site.id, public_host(&site.url).is_some());
             } else if !self.online(site, load.started).await {

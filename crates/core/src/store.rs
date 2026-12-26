@@ -19,6 +19,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0010_site_icon.sql"),
     include_str!("../migrations/0011_plan_agent_app.sql"),
     include_str!("../migrations/0012_uptime_failed_at.sql"),
+    include_str!("../migrations/0013_check_pages.sql"),
 ];
 
 /// Schema version this build writes.
@@ -175,6 +176,82 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert_eq!(rows, [(100, true, 200, None), (400, false, 503, None)]);
+    }
+
+    #[test]
+    fn jobs_from_version_12_keep_their_rows_ids_and_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("monks.db");
+        let conn = Connection::open(&path).unwrap();
+        for sql in &MIGRATIONS[..12] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 12).unwrap();
+        conn.execute_batch(
+            "INSERT INTO sites (id, url, name, mode, api_url) VALUES (4, 'https://a.test', 'A', 'basic', 'x');
+             INSERT INTO jobs (id, title) VALUES (7, 'Update'), (8, 'Other');
+             INSERT INTO job_items (id, job_id, site_id, site_name, action, label, from_version, to_version, state, message)
+             VALUES (31, 7, 4, 'A', '{\"do\":\"update_core\"}', 'Update WordPress', '7.1', '7.2', 'rolled_back', 'm'),
+                    (33, 8, NULL, 'Gone', '{}', 'Update X', NULL, NULL, 'waiting', '');",
+        )
+        .unwrap();
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        let c = store.conn();
+        type Row = (i64, i64, Option<i64>, String, Option<String>, String);
+        let rows: Vec<Row> = c
+            .prepare(
+                "SELECT id, job_id, site_id, label, to_version, state FROM job_items ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [
+                (
+                    31,
+                    7,
+                    Some(4),
+                    "Update WordPress".into(),
+                    Some("7.2".into()),
+                    "rolled_back".into()
+                ),
+                (33, 8, None, "Update X".into(), None, "waiting".into()),
+            ]
+        );
+        let pages: String = c
+            .query_row("SELECT check_pages FROM sites", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pages, "[]");
+        c.execute("UPDATE job_items SET state = 'skipped' WHERE id = 33", [])
+            .unwrap();
+        // The links still hold: a removed site leaves the record, a removed job takes its items.
+        c.execute("DELETE FROM sites", []).unwrap();
+        let left: Option<i64> = c
+            .query_row("SELECT site_id FROM job_items WHERE id = 31", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(left, None);
+        c.execute("DELETE FROM jobs WHERE id = 7", []).unwrap();
+        let n: i64 = c
+            .query_row("SELECT count(*) FROM job_items", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1);
+        assert!(c.execute("INSERT INTO job_items (job_id, site_name, action, label) VALUES (99, 'x', '{}', 'x')", []).is_err());
     }
 
     #[test]
