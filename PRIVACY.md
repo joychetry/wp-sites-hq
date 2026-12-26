@@ -7,11 +7,14 @@ your content or your passwords.
 ## What stays on your computer
 
 - Your site list, groups, tags, notes, clients, costs, jobs and the activity log,
-  in one SQLite file in the app's data folder (see [the install guide](https://github.com/joychetry/wp-sites-hq/blob/main/docs/install.md#uninstall)).
+  daily uptime and security history for reports (25 months), the reports you made
+  and your report logos, in one SQLite file in the app's data folder (see [the install guide](https://github.com/joychetry/wp-sites-hq/blob/main/docs/install.md#uninstall)).
 - Each site's sign-in (OAuth tokens or an application password), encrypted with
   XChaCha20-Poly1305. The key for that encryption is kept in your system keychain
   (macOS Keychain, Windows Credential Manager, the Linux Secret Service).
-- Reports and exports you save, in your Downloads folder. Exports never contain
+- Reports and exports you save, in your Downloads folder (a report goes to
+  Documents if you choose that when Downloads can't take it). Reports are made on
+  this computer; nothing is sent or downloaded to make one. Exports never contain
   passwords or tokens.
 
 ## Who WP Sites HQ talks to

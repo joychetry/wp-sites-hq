@@ -9,13 +9,20 @@ All notable changes to WP Sites HQ. The format follows
 ### New
 - Start WP Sites HQ with this computer: a switch in Settings, off by default, and a button on Monitoring. It starts in the tray without its window and begins checking. On a desktop without a tray it opens its window instead.
 - Opening WP Sites HQ while it already runs brings its window forward, instead of saying it couldn't start.
-
+- Client reports are new from the ground up. Open **Reports**, pick a month and a client, and see the pages exactly as they will be saved. The report opens with a summary in plain sentences, then the month in figures, then each site: uptime by day, speed, updates, security, what was published, shop sales and Google searches. Choose what is in it and in which order, write a note and what you suggest next, and save a PDF and the same report as a web page.
+- Report branding is on the report itself, with each change shown on the pages: a PNG, JPG or SVG logo, name, colour and contact line, for every report or for one client. A colour too light to read is darkened for words only.
+- A report on many sites begins with one table of all of them. You can also pick sites from different clients, or from none.
+- **Past reports** lists every report you saved. Make one again and it says which numbers have changed since.
+- Reports are PDFs people can search, copy from and use with a screen reader, on A4 or US Letter. Names in any writing show as they are: before, letters outside Western European ones became question marks.
 - Every plugin, theme and WordPress update is now checked, on more than the home page. Under Sites, add up to five pages to check on each site, such as the shop and checkout. They are loaded before and after each update. If one breaks, the plugin or theme is put back, and it is called rolled back only after the page was loaded again and works. Putting a version back needs connector 1.1.0 on the site (or, for plugins, Classic Monks Pro); update the plugin on your sites first.
 - Put a theme back to the version from before its last update, under Themes.
 - WordPress updates run after a site's plugins and themes, one site at a time. If one breaks a site, the rest of that site's changes and every WordPress update not yet started are not run. WordPress itself can't be put back; the app says what broke and can turn off the plugin behind it.
 - If WP Sites HQ closes during a job, the next start says which changes were never sent, and looks at the site to say what a half-finished one left behind.
 
 ### Changes
+- Reports say what was not measured. A day this computer was off is shown as "Not measured", something that couldn't be read says so in its place, and an update that was rolled back is not counted as made.
+- WP Sites HQ keeps each day's uptime and each security problem for 25 months, so a report can cover any month since. Raw checks are still removed after 62 days.
+- Report branding moved from Settings to the report. What you set before is kept.
 - **AI agents can no longer update or roll back a single site with only the site's approval.** `run_ability` and `wpshq run` used to allow it; those updates skipped the app's checks. Updates and rollbacks now always go through `plan_changes`, and a person confirms them in the app. Other changes on one site work as before.
 - An update installs only the version you reviewed. If another one is offered by then, nothing is changed and the app says so.
 - A site whose host blocks its calls to itself can be updated: its pages are checked from this computer only, and the result says so.

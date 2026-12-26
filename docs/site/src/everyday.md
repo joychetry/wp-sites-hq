@@ -26,8 +26,17 @@
   failures in a row mean down. "Not found" (404) counts as down. A site that
   answers but refuses the check (401, 403 or 429) is up, with a note. When this
   computer is offline, checks pause and every site keeps its last known state.
-- **Reports** makes a monthly report per client, as HTML and PDF.
-- **Settings** sets the theme, text size and row height, your report branding,
+- **Reports** makes a monthly report for each client. Pick the month, choose
+  **Make the report**, and see the pages as they will be saved. Beside them, choose
+  what is in the report, write your note and what you suggest next, and set your
+  logo, name and colour for every report or for this client only. **Save as PDF**
+  puts the PDF, and the same report as a web page, in Downloads. Each one is kept
+  under **Past reports**; **Make again** says which numbers have changed since.
+- **What a report says.** A day this computer was off is shown as not measured,
+  never as up. Something that couldn't be read says so in its own place. An update
+  that was rolled back isn't counted as made. A month that isn't over is reported up
+  to today.
+- **Settings** sets the theme, text size and row height, what reports read from,
   checks for a new version of WP Sites HQ, and can start the app with this
   computer, in the tray.
 

@@ -11,6 +11,14 @@ Honest limits of a desktop app, and of this first beta:
 - **A notice about a site going down comes about a minute after the first failed
   check.** A failed check is tried again twice first, so one lost connection is
   never called downtime.
+- **A report can only say what was measured.** Uptime and speed come from this
+  computer's checks, so a month it was mostly off has gaps, and the report shows
+  them. Months from before this version have what was still kept: at most the last
+  62 days of checks. Security problems already known when you updated the app count
+  as found before.
+- **Reports are in English**, with the client's own names and words in any
+  language. Letters no font on your computer has are shown as boxes, and the app
+  tells you which.
 - **Unsigned installers.** macOS and Windows warn you once; see
   [Install](install.md).
 - **Keychain needed.** Linux needs GNOME Keyring or KWallet running.
