@@ -573,7 +573,7 @@ impl Core {
                 who: "The error log".into(),
                 then: "got a new fatal error".into(),
                 now: "has a new fatal error".into(),
-                reason: line.trim().into(),
+                reason: without_time(line).into(),
             });
         }
     }
@@ -600,7 +600,7 @@ impl Core {
                 .await
             && let Some(line) = log_lines(&log).find(|l| is_fatal(l))
         {
-            b.reason = line.trim().into();
+            b.reason = without_time(line).into();
         }
         b
     }
@@ -1209,6 +1209,14 @@ fn other_version(offered: &str, planned: &str) -> SiteError {
 
 fn version_in(v: &Value) -> Option<String> {
     v.as_str().filter(|s| !s.is_empty()).map(String::from)
+}
+
+/// A log line without the time PHP puts in front: "[26-Dec-2026 16:27:10 UTC] PHP Fatal error: ...".
+fn without_time(line: &str) -> &str {
+    let line = line.trim();
+    line.strip_prefix('[')
+        .and_then(|l| l.split_once("] "))
+        .map_or(line, |(_, said)| said.trim_start())
 }
 
 fn log_lines(log: &Value) -> impl Iterator<Item = &str> {
