@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use monks_core::activity::{Actor, Entry};
+use monks_core::alerts::{Alert, Notice};
 use monks_core::business::{AppSettings, Client, Cost, Imported};
 use monks_core::connect::{AppPassword, Removed, SiteError};
 use monks_core::content::{
@@ -1365,9 +1366,8 @@ fn tray(app: &AppHandle, core: Arc<Core>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// After a round of checks: the tray line, and a notice per site that went
-/// down or came back.
-fn monitors_changed(app: &AppHandle, core: &Core, was_down: &mut std::collections::HashSet<i64>) {
+/// The tray line, changed as checks come in.
+fn monitors_changed(app: &AppHandle, core: &Core) {
     let (Ok(monitors), Ok(sites)) = (core.monitors(), core.sites()) else {
         return;
     };
@@ -1379,9 +1379,106 @@ fn monitors_changed(app: &AppHandle, core: &Core, was_down: &mut std::collection
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray.set_tooltip(Some(format!("WP Sites HQ: {line}")));
     }
-    for (title, body) in monks_core::monitor::news(was_down, &monitors, &names) {
-        let _ = app.notification().builder().title(title).body(body).show();
+}
+
+/// What is new since the last notice, handed to `show`. The core saved it as told first, so
+/// closing the app in between loses one notice and never repeats one.
+fn tell(core: &Core, show: impl FnOnce(Notice)) {
+    if let Some(n) = core.alerts_to_tell() {
+        show(n);
     }
+}
+
+fn show_notice(app: &AppHandle, n: Notice) -> tauri_plugin_notification::Result<()> {
+    app.notification()
+        .builder()
+        .title(n.title)
+        .body(n.body)
+        .show()
+}
+
+/// Whether something on this desktop shows notices. The notification plugin shows them in the
+/// background and never says when nothing did. `None`: no way to ask.
+#[cfg(target_os = "linux")]
+fn notices_shown() -> Option<bool> {
+    const NAME: &str = "org.freedesktop.Notifications";
+    const PATH: &str = "/org/freedesktop/Notifications";
+    let method = format!("{NAME}.GetServerInformation");
+    let asks: [(&str, &[&str]); 2] = [
+        (
+            "busctl",
+            &[
+                "--user",
+                "--timeout=3",
+                "call",
+                NAME,
+                PATH,
+                NAME,
+                "GetServerInformation",
+            ],
+        ),
+        (
+            "gdbus",
+            &[
+                "call",
+                "--session",
+                "--timeout",
+                "3",
+                "--dest",
+                NAME,
+                "--object-path",
+                PATH,
+                "--method",
+                &method,
+            ],
+        ),
+    ];
+    asks.iter()
+        .filter_map(|(cmd, args)| std::process::Command::new(cmd).args(*args).output().ok())
+        .map(|o| o.status.success())
+        .reduce(|a, b| a || b)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn notices_shown() -> Option<bool> {
+    None
+}
+
+const BLOCKED: &str =
+    "Your system blocks notices from WP Sites HQ. Allow them in its notification settings.";
+
+/// The test notice, or why the person won't see it.
+fn test_notice<E>(shown: Option<bool>, show: impl FnOnce(Notice) -> Result<(), E>) -> Res<()> {
+    let notice = Notice {
+        title: "WP Sites HQ".into(),
+        body: "WP Sites HQ can reach you. This is a test.".into(),
+    };
+    if shown == Some(false) || show(notice).is_err() {
+        return Err(BLOCKED.into());
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn notice_test(app: AppHandle) -> Res<()> {
+    test_notice(notices_shown(), |n| show_notice(&app, n))
+}
+
+/// The open alerts, or with `past` the ones that are over.
+#[tauri::command]
+fn alerts_list(state: State<'_, AppCore>, past: bool) -> Res<Vec<Alert>> {
+    core(&state)?.alerts(past).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn alerts_seen(state: State<'_, AppCore>) -> Res<()> {
+    core(&state)?.alerts_seen().map_err(|e| e.to_string())
+}
+
+/// "Don't remind me", or its undo.
+#[tauri::command]
+fn alert_hide(state: State<'_, AppCore>, id: i64, on: bool) -> Res<()> {
+    core(&state)?.hide_alert(id, on).map_err(|e| e.to_string())
 }
 
 fn main() {
@@ -1465,14 +1562,6 @@ fn main() {
                     eprintln!("WP Sites HQ couldn't add its tray icon: {e}");
                 }
                 tauri::async_runtime::spawn(async move {
-                    // Down since before this start: said then, not again now.
-                    let mut was_down: std::collections::HashSet<i64> = core
-                        .monitors()
-                        .unwrap_or_default()
-                        .iter()
-                        .filter(|m| m.up == Some(false))
-                        .map(|m| m.site_id)
-                        .collect();
                     let mut changed = core.subscribe();
                     // Renew every grant, then check sites every 15 minutes.
                     core.start_background();
@@ -1490,6 +1579,7 @@ fn main() {
                                     Changed::Activity,
                                     Changed::Security,
                                     Changed::Monitors,
+                                    Changed::Alerts,
                                 ]
                             }
                             Err(RecvError::Closed) => break,
@@ -1500,7 +1590,10 @@ fn main() {
                                 continue;
                             }
                             if c == Changed::Monitors {
-                                monitors_changed(&handle, &core, &mut was_down);
+                                monitors_changed(&handle, &core);
+                            }
+                            if matches!(c, Changed::Monitors | Changed::Alerts) {
+                                tell(&core, |n| drop(show_notice(&handle, n)));
                             }
                             let _ = handle.emit(c.event(), ());
                         }
@@ -1629,6 +1722,10 @@ fn main() {
             monitors_list,
             monitors_check,
             pagespeed_run,
+            alerts_list,
+            alerts_seen,
+            alert_hide,
+            notice_test,
             autostart_get,
             autostart_set,
         ])
@@ -1659,6 +1756,25 @@ mod tests {
             "{entry}X-GNOME-Autostart-enabled=false"
         )));
         assert!(marked_off(&format!("{entry}Hidden=true")));
+    }
+
+    /// No test shows a real notice: what would show one is passed in.
+    #[test]
+    fn a_test_notice_says_when_the_system_shows_none() {
+        let mut seen = None;
+        let show = |n: Notice| {
+            seen = Some(n.body);
+            Ok::<_, ()>(())
+        };
+        assert_eq!(test_notice(Some(true), show), Ok(()));
+        assert_eq!(
+            seen.as_deref(),
+            Some("WP Sites HQ can reach you. This is a test.")
+        );
+        assert_eq!(test_notice(None, |_| Ok::<_, ()>(())), Ok(()));
+        assert_eq!(test_notice(None, |_| Err(())), Err(BLOCKED.into()));
+        let never = |_| -> Result<(), ()> { panic!("nobody would see it") };
+        assert_eq!(test_notice(Some(false), never), Err(BLOCKED.into()));
     }
 
     #[test]

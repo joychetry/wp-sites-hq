@@ -1,0 +1,28 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The bell: the count sits on its corner, so the bar is as wide with one as without. */
+.icon-btn.bell { position: relative; width: var(--control); height: var(--control); flex: none; border: 1px solid var(--control-line); }
+.icon-btn.bell .glyph { width: 17px; height: 17px; }
+.icon-btn.bell .n { position: absolute; top: -6px; right: -6px; min-width: 20px; height: 20px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-pill); background: var(--danger-bg); color: var(--danger); box-shadow: 0 0 0 2px var(--bg); font: 600 var(--fs-xs)/1 var(--mono); }
+
+/* The sheet: the tabs run edge to edge under the head and stay while the list scrolls */
+.sheet .content:has(> .al-panel) { padding: 0; }
+.sheet .content:has(> .al-panel) > .tabs { position: sticky; top: 0; z-index: 1; padding: 0 var(--sp-4) 0 var(--sp-3); background: var(--bg); }
+.al-panel > .callout { margin: var(--sp-4) var(--sp-5) var(--sp-2); }
+.al-panel > .skel { padding: var(--sp-4) var(--sp-5); }
+
+.alerts { list-style: none; margin: 0; padding: 0; }
+.alerts > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-4); padding: var(--sp-4) var(--sp-5); }
+.alerts > li + li { border-top: 1px solid var(--line); }
+.al-top { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--fs-sm); color: var(--text-2); }
+.al-site { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.al-top time { flex: none; color: var(--text-3); }
+.al-words { min-width: 0; overflow-wrap: anywhere; }
+.al-words:last-child { grid-column: 1 / -1; }
+.al-words b { font-weight: 600; }
+.al-words p { margin: 2px 0 0; font-size: var(--fs-sm); color: var(--text-2); }
+.al-acts { display: flex; align-items: center; align-self: end; gap: var(--sp-1); }
+.al-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin: 0; padding: var(--sp-3) var(--sp-5); border-block: 1px solid var(--line); background: var(--panel); font-size: var(--fs-sm); color: var(--text-2); }
+[data-density="compact"] .alerts > li { padding-block: var(--sp-3); }
+@media (max-width: 600px) {
+  .alerts > li { grid-template-columns: minmax(0, 1fr); }
+}

@@ -268,9 +268,10 @@ impl Core {
         }
     }
 
-    fn mark_sign_in_again(&self, id: i64) -> Result<(), SiteError> {
+    pub(crate) fn mark_sign_in_again(&self, id: i64) -> Result<(), SiteError> {
         self.db(|c| sites::set_sign_in_again(c, id, true))?;
         self.notify();
+        self.problems_changed();
         Ok(())
     }
 
@@ -636,6 +637,7 @@ impl Core {
     async fn after_connect(&self, id: i64) -> Result<Site, SiteError> {
         // The home page's own check, with its retries, comes after: nobody waits for it here.
         self.check_connected(id, None).await;
+        self.problems_changed();
         self.site(id)
     }
 
@@ -847,6 +849,7 @@ impl Core {
     /// Renew every grant (at start, plan 5.4). Sites that need a sign-in are skipped.
     pub async fn refresh_all(&self) {
         let Ok(all) = self.sites() else { return };
+        let _batch = self.batch();
         for site in all
             .into_iter()
             .filter(|s| s.mode == Mode::ClassicMonks && !s.sign_in_again)
@@ -1134,7 +1137,9 @@ impl Core {
     pub async fn check_site(&self, id: i64) {
         let Ok(site) = self.site(id) else { return };
         // Before the work guard: its retries can take a minute, and Quit waits for the guard.
-        let said = match self.settle(&site).await {
+        let settled = self.settle(&site).await;
+        self.problems_changed();
+        let said = match settled {
             Settled::Offline => return,
             Settled::Down(why) => {
                 let _ = self.db(|c| sites::set_health(c, id, Health::Down, &why));
@@ -1260,6 +1265,7 @@ impl Core {
     /// Check every site, a few at a time (the request limits pace them).
     pub async fn check_all(self: &Arc<Self>) {
         let Ok(all) = self.sites() else { return };
+        let _batch = self.batch();
         let mut set = tokio::task::JoinSet::new();
         for site in all {
             let core = self.clone();
@@ -1276,33 +1282,46 @@ impl Core {
     pub fn start_background(self: &Arc<Self>) {
         let weak: Weak<Self> = Arc::downgrade(self);
         let _ = self.close_unfinished_jobs();
+        // The first home page round and the first check of every site.
+        self.starting.store(2, Ordering::SeqCst);
         let monitors = weak.clone();
         tokio::spawn(async move {
             // A round with retries doesn't push the next one back, and a longer one never overlaps it.
             let mut round = tokio::time::interval(crate::monitor::UPTIME_EVERY);
             round.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut first = true;
             loop {
                 round.tick().await;
                 let Some(core) = monitors.upgrade() else {
                     return;
                 };
                 core.check_monitors(false).await;
+                core.started(&mut first);
             }
         });
         tokio::spawn(async move {
             if let Some(core) = weak.upgrade() {
                 core.refresh_all().await;
             }
+            let mut first = true;
             loop {
                 let Some(core) = weak.upgrade() else { return };
                 core.explain_interrupted().await;
                 core.check_all().await;
+                core.started(&mut first);
                 // Sites not scanned for a day.
                 core.scan_all_security(true).await;
                 drop(core);
                 tokio::time::sleep(CHECK_EVERY).await;
             }
         });
+    }
+
+    /// One of the first rounds is over; what waited for them can be told now.
+    fn started(&self, first: &mut bool) {
+        if std::mem::take(first) && self.starting.fetch_sub(1, Ordering::SeqCst) == 1 {
+            let _ = self.changed.send(Changed::Alerts);
+        }
     }
 
     /// Sign out on the site (`oauth/revoke`), then delete the secret and the site.
@@ -1339,6 +1358,8 @@ impl Core {
             .unwrap()
             .retain(|(site, _), _| *site != id);
         self.notify();
+        // Its alerts went with it.
+        let _ = self.changed.send(Changed::Alerts);
         Ok(Removed {
             signed_out,
             message,

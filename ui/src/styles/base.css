@@ -156,10 +156,15 @@ small { font-size: var(--fs-sm); }
 .kbar { display: inline-flex; align-items: center; gap: 10px; width: clamp(220px, 22vw, 296px); max-width: 100%; height: var(--control); padding: 0 var(--sp-2) 0 var(--sp-3); border: 1px solid var(--control-line); border-radius: var(--radius-pill); background: var(--panel); color: var(--text-3); font-size: var(--fs-sm); text-align: left; }
 .kbar span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kbar:hover { border-color: var(--line-ui); color: var(--text-2); }
-/* Under 1100px the top bar keeps one row: the search button is its icon and key (its name stays for screen readers). */
+/* The top bar keeps one row: its search is an icon first, then "Check all sites" too (their names stay for screen readers and tips). */
+@media (min-width: 901px) and (max-width: 1279px) {
+  .kbar { width: var(--control); padding: 0; justify-content: center; background: none; color: var(--text-2); }
+  .kbar .kbd { display: none; }
+  .kbar span:nth-child(2) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 @media (min-width: 901px) and (max-width: 1100px) {
-  .kbar { width: auto; }
-  .kbar span:nth-child(2) { display: none; }
+  .top-end .btn { width: var(--control); padding: 0; justify-content: center; }
+  .top-end .btn > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 /* No bottom padding here: the scroller runs to the window's edge and its content ends with its own margin. */
 .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: var(--head-gap) 0; padding: 28px var(--sp-6) 0; }
@@ -732,7 +737,9 @@ fieldset.field legend { font-size: var(--fs-sm); color: var(--text); font-weight
   /* The whole page scrolls down; a wide table scrolls sideways inside it, never the window. */
   .page, .page-main { overflow: auto hidden; max-height: none; }
   .top { padding: var(--sp-2) var(--sp-4); }
-  .kbar { width: 100%; }
+  .top-end { width: 100%; flex-wrap: nowrap; }
+  .kbar { flex: 1; width: auto; min-width: 0; }
+  .top-end .btn { flex: none; }
   .selbar { flex-wrap: wrap; }
   .toggles > li { flex-wrap: wrap; }
   .kpis { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }

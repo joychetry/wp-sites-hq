@@ -3,6 +3,7 @@
 
 pub mod activity;
 pub mod agents;
+pub mod alerts;
 pub mod blocks;
 pub mod business;
 pub mod connect;
@@ -36,7 +37,7 @@ pub use keyring_core::CredentialStore;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -72,6 +73,8 @@ pub enum Changed {
     Security,
     /// Home pages were loaded, or a domain or PageSpeed result came in.
     Monitors,
+    /// An alert opened, changed or is over, or a window may tell what waited.
+    Alerts,
     /// The app was started again: bring its window forward.
     Show,
 }
@@ -86,6 +89,7 @@ impl Changed {
             Changed::Activity => "activity-changed",
             Changed::Security => "security-changed",
             Changed::Monitors => "monitors-changed",
+            Changed::Alerts => "alerts-changed",
             Changed::Show => "app-show",
         }
     }
@@ -157,6 +161,10 @@ pub struct Core {
     site_locks: Mutex<HashMap<i64, RefreshLock>>,
     sign_in: Mutex<Option<oneshot::Sender<()>>>,
     changed: broadcast::Sender<Changed>,
+    /// Rounds over many sites under way; each brings the alerts up to date at its end.
+    batches: AtomicUsize,
+    /// The first rounds after `start_background` still to finish, before anything is told.
+    starting: AtomicUsize,
     shutdown: Notify,
     /// Site work holds a read guard; `finish` takes the write guard.
     work: RwLock<()>,
@@ -198,6 +206,8 @@ impl Core {
             site_locks: Mutex::new(HashMap::new()),
             sign_in: Mutex::new(None),
             changed: broadcast::channel(16).0,
+            batches: AtomicUsize::new(0),
+            starting: AtomicUsize::new(0),
             shutdown: Notify::new(),
             work: RwLock::new(()),
             socket: Mutex::new(None),

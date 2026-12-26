@@ -5,11 +5,16 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::fleet::Inventory;
 use crate::monitor::UPTIME_EVERY;
-use crate::security::{Report, Vulnerability};
+use crate::security::{Report, Vulnerability, version_cmp};
+use crate::sites::Mode;
 
 /// So long without a check, nobody can say what the site did. (0014 has the same number.)
 pub(crate) const GAP: i64 = 4 * UPTIME_EVERY.as_secs() as i64;
+/// A vulnerability the list no longer has, on a version that didn't change, is taken back
+/// only when a later answer agrees. Answers are kept a day (`security::LOOKUP_FOR`).
+const TAKEN_BACK_AFTER: i64 = 24 * 3600;
 /// Two years, and the month being written about.
 const KEEP: &str = "-25 months";
 
@@ -203,14 +208,88 @@ pub fn downs(c: &Connection, site: i64, start: i64, end: i64) -> rusqlite::Resul
     .collect()
 }
 
+/// What the site has now of one plugin, theme or WordPress (`kind`, `id`): its version,
+/// `Some(None)` when it was removed, `None` when the inventory can't say.
+pub fn runs(inv: &Inventory, mode: Mode, kind: &str, id: &str) -> Option<Option<String>> {
+    let list = match kind {
+        // It can't be removed: no version means it couldn't be read.
+        "wordpress" => return inv.wordpress.clone().map(Some),
+        "plugin" => &inv.plugins,
+        _ => &inv.themes,
+    };
+    // Every site has a theme, and one connected through a plugin has that plugin.
+    if list.is_empty() && (kind != "plugin" || mode == Mode::ClassicMonks) {
+        return None;
+    }
+    Some(list.iter().find(|i| i.id == id).map(|i| i.version.clone()))
+}
+
+/// The site's plugins and themes were read again: what was removed, or is past the version
+/// that fixes it, is no longer a problem. Returns whether anything was.
+pub fn inventoried(
+    c: &Connection,
+    site: i64,
+    now: i64,
+    runs: impl Fn(&str, &str) -> Option<Option<String>>,
+) -> rusqlite::Result<bool> {
+    let open: Vec<(i64, String, String, Option<String>)> = c
+        .prepare_cached(
+            "SELECT id, kind, item, fixed_in FROM security_found WHERE site_id = ?1 AND gone_at IS NULL",
+        )?
+        .query_map([site], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut any = false;
+    for (id, kind, item, fixed_in) in open {
+        let gone_to = match runs(&kind, &item) {
+            None => continue,
+            Some(Some(v)) if !fixed_in.is_some_and(|f| version_cmp(&v, &f).is_ge()) => continue,
+            Some(to) => to,
+        };
+        c.execute(
+            "UPDATE security_found SET gone_at = ?2, gone_to = ?3 WHERE id = ?1",
+            params![id, now, gone_to],
+        )?;
+        any = true;
+    }
+    Ok(any)
+}
+
+/// The vulnerabilities still open, as (site, problem): what every screen, alert and report means by that.
+pub fn open_problems(
+    c: &Connection,
+    site: Option<i64>,
+) -> rusqlite::Result<Vec<(i64, Vulnerability)>> {
+    let mut st = c.prepare_cached(
+        "SELECT site_id, kind, item, name, installed, title, severity, fixed_in, link FROM security_found
+         WHERE gone_at IS NULL AND (?1 IS NULL OR site_id = ?1) ORDER BY site_id, id",
+    )?;
+    st.query_map([site], |r| {
+        Ok((
+            r.get(0)?,
+            Vulnerability {
+                kind: r.get(1)?,
+                id: r.get(2)?,
+                name: r.get(3)?,
+                installed: r.get(4)?,
+                title: r.get(5)?,
+                severity: r.get(6)?,
+                fixed_in: r.get(7)?,
+                link: r.get(8)?,
+            },
+        ))
+    })?
+    .collect()
+}
+
 /// A security scan is done: keep what it found, and what the one before found that is gone.
-/// `missed` are the (kind, id) that got no answer; `runs` gives the version of what the
-/// site has now, or `None`.
+/// `missed` are the (kind, id) that got no answer; `runs` is what the site has now.
 pub fn scanned(
     c: &Connection,
     r: &Report,
     missed: &[(String, String)],
-    runs: impl Fn(&str, &str) -> Option<String>,
+    runs: impl Fn(&str, &str) -> Option<Option<String>>,
 ) -> rusqlite::Result<()> {
     let changed = r.checksums.as_ref().map(|s| {
         let names: Vec<&str> = s.changed.iter().map(|d| d.name.as_str()).collect();
@@ -220,14 +299,30 @@ pub fn scanned(
         "INSERT INTO security_scans (site_id, at, missed, changed) VALUES (?1, ?2, ?3, ?4)",
         params![r.site_id, r.checked_at, missed.len() as i64, changed],
     )?;
-    type Open = (i64, String, String, String, String);
+    type Open = (
+        i64,
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<i64>,
+    );
     let open: Vec<Open> = c
         .prepare_cached(
-            "SELECT id, kind, item, title, installed FROM security_found
+            "SELECT id, kind, item, title, installed, fixed_in, missing_since FROM security_found
              WHERE site_id = ?1 AND gone_at IS NULL ORDER BY id",
         )?
         .query_map([r.site_id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
         })?
         .collect::<Result<_, _>>()?;
     let same = |o: &Open, v: &Vulnerability| o.1 == v.kind && o.2 == v.id && o.3 == v.title;
@@ -238,42 +333,52 @@ pub fn scanned(
         .collect();
     let save = |id: i64, v: &Vulnerability| {
         c.execute(
-            "UPDATE security_found SET title = ?2, name = ?3, severity = ?4, installed = ?5, fixed_in = ?6
-             WHERE id = ?1",
-            params![id, v.title, v.name, v.severity, v.installed, v.fixed_in],
+            "UPDATE security_found SET title = ?2, name = ?3, severity = ?4, installed = ?5, fixed_in = ?6,
+                 link = ?7, missing_since = NULL WHERE id = ?1",
+            params![id, v.title, v.name, v.severity, v.installed, v.fixed_in, v.link],
         )
     };
     for o in &open {
-        let (id, kind, item, _, was) = o;
+        let (id, kind, item, _, was, fixed_in, missing_since) = o;
         if let Some(v) = r.vulnerabilities.iter().find(|v| same(o, v)) {
             save(*id, v)?;
             continue;
         }
-        let version = runs(kind, item);
-        if kind == "wordpress" && version.is_none() {
-            continue; // Its version couldn't be read. It wasn't removed.
-        }
+        let Some(version) = runs(kind, item) else {
+            continue;
+        };
         if version.is_some() && missed.iter().any(|(k, i)| k == kind && i == item) {
             continue; // Nobody answered for it: not fixed, not known.
         }
-        if version.as_ref() != Some(was) {
+        let fixed = match (&version, fixed_in) {
+            (None, _) => true,
+            (Some(v), Some(f)) => version_cmp(v, f).is_ge(),
+            (Some(v), None) => v != was,
+        };
+        if fixed {
             c.execute(
                 "UPDATE security_found SET gone_at = ?2, gone_to = ?3 WHERE id = ?1",
                 params![id, r.checked_at, version],
             )?;
         } else if let Some(i) = new.iter().position(|v| v.kind == *kind && v.id == *item) {
-            // The same version, under other words: the list reworded it.
+            // A version that still has it, under other words: the list reworded it.
             save(*id, new.remove(i))?;
-        } else {
-            // The same version, and the list took it back: it never was one.
+        } else if missing_since.is_some_and(|t| r.checked_at - t >= TAKEN_BACK_AFTER) {
+            // Two answers a day apart took it back: it never was one.
             c.execute("DELETE FROM security_found WHERE id = ?1", [id])?;
+        } else {
+            // Once can be a list that answered with nothing: it stays open until the next answer.
+            c.execute(
+                "UPDATE security_found SET missing_since = min(coalesce(missing_since, ?2), ?2) WHERE id = ?1",
+                params![id, r.checked_at],
+            )?;
         }
     }
     for v in new {
         c.execute(
-            "INSERT INTO security_found (site_id, kind, item, name, title, severity, installed, fixed_in, found_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![r.site_id, v.kind, v.id, v.name, v.title, v.severity, v.installed, v.fixed_in, r.checked_at],
+            "INSERT INTO security_found (site_id, kind, item, name, title, severity, installed, fixed_in, found_at, link)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![r.site_id, v.kind, v.id, v.name, v.title, v.severity, v.installed, v.fixed_in, r.checked_at, v.link],
         )?;
     }
     Ok(())
@@ -568,6 +673,65 @@ mod tests {
     }
 
     #[test]
+    fn a_new_inventory_ends_what_was_removed_or_updated_past_the_fix() {
+        let (_d, s) = db();
+        let c = s.conn();
+        let r = Report {
+            site_id: 1,
+            checked_at: 10,
+            vulnerabilities: vec![
+                vuln("a", "1.0", "Hole"),
+                vuln("b", "1.0", "Hole"),
+                Vulnerability {
+                    fixed_in: None,
+                    ..vuln("c", "1.0", "Hole")
+                },
+            ],
+            ..Default::default()
+        };
+        let item = |id: &str, version: &str| crate::fleet::Item {
+            id: id.into(),
+            version: version.into(),
+            ..Default::default()
+        };
+        let inv = |plugins: Vec<crate::fleet::Item>| Inventory {
+            plugins,
+            ..Default::default()
+        };
+        let before = inv(vec![item("a", "1.0"), item("b", "1.0"), item("c", "1.0")]);
+        scanned(c, &r, &[], |k, i| runs(&before, Mode::ClassicMonks, k, i)).unwrap();
+        let read = |t: i64, inv: &Inventory, mode: Mode| {
+            inventoried(c, 1, t, |k, i| runs(inv, mode, k, i)).unwrap();
+            let open = open_problems(c, Some(1)).unwrap();
+            open.into_iter().map(|(_, v)| v.id).collect::<Vec<_>>()
+        };
+        assert_eq!(read(20, &before, Mode::ClassicMonks), ["a", "b", "c"]);
+        // The plugin list couldn't be read: nothing was removed.
+        assert_eq!(read(25, &inv(vec![]), Mode::ClassicMonks), ["a", "b", "c"]);
+        // Updated, but not far enough; updated to the fix; and to a version nobody asked about yet.
+        let after = inv(vec![item("a", "1.9"), item("b", "2.0"), item("c", "3.0")]);
+        assert_eq!(read(30, &after, Mode::ClassicMonks), ["a", "c"]);
+        // Removed.
+        assert_eq!(
+            read(40, &inv(vec![item("c", "3.0")]), Mode::ClassicMonks),
+            ["c"]
+        );
+        assert!(
+            read(50, &inv(vec![]), Mode::Basic).is_empty(),
+            "its last plugin"
+        );
+        let f = found(c, 1, 0, i64::MAX).unwrap();
+        let gone: Vec<_> = f
+            .iter()
+            .map(|f| (f.gone_at, f.gone_to.as_deref()))
+            .collect();
+        assert_eq!(
+            gone,
+            [(Some(40), None), (Some(30), Some("2.0")), (Some(50), None)]
+        );
+    }
+
+    #[test]
     fn a_problem_is_only_fixed_when_the_version_changed_and_somebody_answered() {
         let (_d, s) = db();
         let c = s.conn();
@@ -583,7 +747,7 @@ mod tests {
                 .map(|m| ("plugin".into(), m.to_string()))
                 .collect();
             scanned(c, &r, &missed, |_, id| {
-                runs.iter().find(|x| x.0 == id).map(|x| x.1.to_string())
+                Some(runs.iter().find(|x| x.0 == id).map(|x| x.1.to_string()))
             })
             .unwrap();
             found(c, 1, 0, i64::MAX).unwrap()
@@ -622,9 +786,15 @@ mod tests {
         // Removed, even though nobody was asked about it.
         let f = scan(60, vec![vuln("b", "1.0", "Other")], &["a"], &[("b", "1.0")]);
         assert_eq!((f[1].gone_at, f[1].gone_to.as_deref()), (Some(60), None));
-        // The list took it back: it never was one.
+        // An empty answer once: the problem stays open.
         let f = scan(70, vec![], &[], &[("b", "1.0")]);
-        assert_eq!(f.len(), 2);
+        assert_eq!((f.len(), f[2].gone_at), (3, None));
+        // It is back in the list: the days without it start over.
+        let day = 86_400;
+        scan(day, vec![vuln("b", "1.0", "Other")], &[], &[("b", "1.0")]);
+        assert_eq!(scan(day + 80, vec![], &[], &[("b", "1.0")]).len(), 3);
+        // The next answer agrees, a day later: it never was one.
+        assert_eq!(scan(2 * day + 80, vec![], &[], &[("b", "1.0")]).len(), 2);
         let s = scans(c, 1, 0, 65).unwrap();
         assert_eq!(
             (s.count, s.first_at, s.last_at, s.partial),

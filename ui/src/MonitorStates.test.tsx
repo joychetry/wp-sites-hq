@@ -21,7 +21,7 @@ const NOW = Math.floor(Date.now() / 1000);
 const REFUSED = "Answered, but refused the check (403). A firewall or password may be blocking it.";
 const mon = (site_id: number, over: Partial<Monitor> = {}): Monitor => ({
   site_id, public: true, checked_at: NOW - 60, up: true, status: 200, ms: 400, error: "", note: "", checking_since: null, offline: false,
-  down_since: null, uptime_day: 100, uptime_month: 100, day: [], cert_expires: null, domain: null, domain_expires: null, domain_note: "", pagespeed: null, ...over,
+  down_since: null, uptime_day: 100, uptime_month: 100, day: [], cert_expires: null, cert_seen: null, domain: null, domain_expires: null, domain_seen: null, domain_note: "", pagespeed: null, ...over,
 });
 const SITES = [
   site({ id: 1, name: "Alpha", group: "Shops" }),
@@ -133,7 +133,7 @@ test("Check again on the Overview stays busy until the site is settled", async (
 test("the Settings switch shows what the system says, on opening and after a change that fails", async () => {
   let system = false;
   serve([SITES[0]], [MONITORS[0]], {
-    app_settings_get: () => ({ report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false }),
+    app_settings_get: () => ({ report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true } }),
     autostart_get: () => system,
     autostart_set: (a) => (a.on ? (system = true) : Promise.reject("Couldn't turn off starting with this computer. Your system said: read-only")),
   });

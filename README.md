@@ -115,9 +115,12 @@ Linux notes: `docs/dev-linux.md`.
   PageSpeed runs on request for public sites (no key, so Google's shared daily
   limit applies). A site is down only after three failed tries in about a minute;
   401, 403 and 429 are up with a note, and nothing counts while this computer is
-  offline. Closing the window keeps WP Sites HQ in the tray, still checking, with a
-  desktop notice when a site goes down or comes back. Settings can start it with
+  offline. Closing the window keeps WP Sites HQ in the tray, still checking. Settings can start it with
   this computer (off by default).
+- **Alerts.** The bell lists what needs you: a site that is down, a known
+  vulnerability, a certificate or domain close to its end, a site to sign in to
+  again. Each problem gets one desktop notice while the app runs, and stays in the
+  list until it is fixed. Settings turns each kind of notice on or off.
 
 ## Content and business
 

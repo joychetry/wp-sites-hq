@@ -17,6 +17,7 @@
 .dsrc span { font-size: var(--fs-sm); color: var(--text-2); }
 .dsrc .acts-row { margin-top: var(--sp-2); }
 .setpage .card-body:has(> .dsrc) { gap: 6px; }
+.setpage .card-body > .dsrc + .acts-row { margin-top: var(--sp-2); }
 
 /* Your data: the import is a button like the exports, not a drop zone (a file can still be dropped on it) */
 .setpage .drop { padding: 0; border: 0; background: none; gap: var(--sp-2); }

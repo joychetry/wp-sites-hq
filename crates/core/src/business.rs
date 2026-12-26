@@ -74,6 +74,8 @@ pub struct AppSettings {
     pub agentedseo: bool,
     /// Download new versions of the app and install them when nothing is running.
     pub auto_update: bool,
+    /// Which problems get a desktop notice.
+    pub notices: crate::alerts::Notices,
 }
 
 /// What moves in and out. Version 1.

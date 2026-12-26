@@ -605,3 +605,38 @@ test("plugins and themes show their WordPress.org pictures in tiles the size of 
   await expect(tile(/^Bricks/)).toHaveText("B");
   expect(await size(tile(/^Twenty Twenty-Five/))).toEqual(await size(tile(/^Bricks/)));
 });
+
+test("the top bar is one row from 901px up, and the alert count never moves it", async ({ page }) => {
+  await show(page, SCREENS[0], "light");
+  const bell = page.getByRole("button", { name: /^Alerts/ });
+  for (const width of [901, 960, 1024, 1100, 1101, 1200, 1279, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect((await page.locator(".top").boundingBox())!.height, `${width}px`).toBeLessThan(70);
+  }
+  const at = await bell.boundingBox();
+  await expect(bell).toHaveAccessibleName("Alerts, 3 new");
+  await bell.click();
+  await page.keyboard.press("Escape");
+  await expect(bell).toHaveAccessibleName("Alerts");
+  await expect(bell).toBeFocused();
+  expect(await bell.boundingBox()).toEqual(at);
+});
+
+test("hiding an alert keeps the rows above it still and moves focus to the next one", async ({ page }) => {
+  await show(page, SCREENS.find((s) => s.name === "alerts")!, "light");
+  const more = page.getByRole("button", { name: /^More for/ });
+  const first = page.getByRole("list", { name: "Open alerts" }).getByRole("listitem").first();
+  // Only down the page: the sheet may still be sliding in from the side.
+  const y = async () => (await first.boundingBox())!.y;
+  const at = await y();
+  await more.nth(1).focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(more).toHaveCount(5);
+  await expect(more.nth(1)).toBeFocused();
+  expect(await y()).toBe(at);
+  for (let i = 0; i < 16; i++) {
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => !!document.activeElement?.closest(".sheet"))).toBe(true);
+  }
+});

@@ -6,24 +6,9 @@ import { ago, api, checkingAgain, lastSettled, useAutostart, type Monitor, type 
 import { SiteTile } from "../components/SiteTile";
 import { Button, Glyph, HeadActions, Icon, Status } from "../components/ui";
 import { Empty, toast } from "../components/feedback";
-import { nowOffline, OFFLINE } from "../fleet";
+import { expiry, nowOffline, OFFLINE } from "../fleet";
 import { Page } from "../components/page";
-import { byName, day, speed } from "../format";
-
-const DAY = 86400;
-
-/** "in 41 days", with a tone: a month's notice, then a week's. */
-export function expiry(
-  at: number | null,
-  now = Date.now() / 1000,
-): { tone: "ok" | "warning" | "danger"; text: string; date: string } | null {
-  if (at == null) return null;
-  const days = Math.floor((at - now) / DAY);
-  const date = day(at);
-  if (days < 0) return { tone: "danger", text: "Expired", date };
-  const text = days === 0 ? "Expires today" : `${days === 1 ? "1 day" : `${days} days`} left`;
-  return { tone: days < 7 ? "danger" : days < 30 ? "warning" : "ok", text, date };
-}
+import { byName, speed } from "../format";
 
 const runWord = (running: boolean, again: boolean) => (running ? "Testing speed, up to a minute" : again ? "Test speed again" : "Test speed");
 
@@ -193,8 +178,8 @@ export function Monitoring({ sites, monitors }: Props) {
           <tbody>
             {named.map((s) => {
               const m = byId.get(s.id);
-              const cert = expiry(m?.cert_expires ?? null);
-              const domain = expiry(m?.domain_expires ?? null);
+              const cert = expiry(m?.cert_expires ?? null, m?.cert_seen ?? null, "certificate");
+              const domain = expiry(m?.domain_expires ?? null, m?.domain_seen ?? null, "domain");
               const ps = m?.pagespeed;
               const isDown = m?.up === false;
               const [tone, word] = ps ? band(ps.score) : ["", ""];
@@ -322,8 +307,8 @@ export function Monitoring({ sites, monitors }: Props) {
           <span role="status">{checking === true ? "Checking every site…" : last ? `Checked ${ago(last)}.` : "Not checked yet."}</span>
           <span>
             {down.length > 0 ? `${down.length === 1 ? "1 site is" : `${down.length} sites are`} down${down.length <= NAME_DOWN ? `: ${down.map((s) => s.name).join(", ")}` : "; each shows Down in the table"}. ` : ""}
-            Each home page loads every 5 minutes. One that fails is tried twice more within about a minute before its site counts as down, and you get a notice when a site goes
-            down or comes back. Uptime is the share of checks that found the site up; checks made while this computer is offline don&rsquo;t count.
+            Each home page loads every 5 minutes. One that fails is tried twice more within about a minute before its site counts as down. You get a notice when a site goes
+            down or comes back, and before a certificate (14 days) or a domain (30 days) ends. Uptime is the share of checks that found the site up; checks made while this computer is offline don&rsquo;t count.
             The speed score is Google's PageSpeed score for a phone; local addresses have no domain to renew, and Google can't reach them to test.
           </span>
         </p>

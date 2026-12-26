@@ -21,6 +21,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0012_uptime_failed_at.sql"),
     include_str!("../migrations/0013_check_pages.sql"),
     include_str!("../migrations/0014_report_history.sql"),
+    include_str!("../migrations/0015_alerts.sql"),
 ];
 
 /// Schema version this build writes.
@@ -81,6 +82,19 @@ fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
     }
     tx.commit()?;
     Ok(())
+}
+
+/// A database as an older app left it, filled by `fill`.
+#[cfg(test)]
+pub(crate) fn old_version(path: &Path, version: u32, fill: impl FnOnce(&Connection)) {
+    let conn = Connection::open(path).unwrap();
+    for sql in &MIGRATIONS[..version as usize] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.pragma_update(None, "user_version", version).unwrap();
+    conn.execute_batch("BEGIN").unwrap();
+    fill(&conn);
+    conn.execute_batch("COMMIT").unwrap();
 }
 
 #[cfg(test)]
@@ -177,6 +191,43 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert_eq!(rows, [(100, true, 200, None), (400, false, 503, None)]);
+    }
+
+    #[test]
+    fn version_14_gets_alerts_and_when_each_date_was_last_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("monks.db");
+        old_version(&path, 14, |c| {
+            c.execute_batch(
+                "INSERT INTO sites (id, url, name, mode, api_url) VALUES (1, 'https://a.test', 'A', 'basic', 'x'),
+                     (2, 'https://b.test', 'B', 'basic', 'x');
+                 INSERT INTO uptime (site_id, at, up, status, ms) VALUES (1, 100, 1, 200, 40), (1, 400, 0, 0, 9);
+                 INSERT INTO monitors (site_id, cert_expires, domain, domain_expires, domain_note, domain_at)
+                 VALUES (1, 900, 'a.test', 950, '', 90), (2, 900, 'b.test', 950, 'The domain registry didn''t answer.', 90);",
+            )
+            .unwrap();
+        });
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        let c = store.conn();
+        let seen: Vec<(Option<i64>, Option<i64>)> = c
+            .prepare("SELECT cert_seen_at, domain_seen_at FROM monitors ORDER BY site_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(seen, [(Some(100), Some(90)), (None, None)]);
+        let add = "INSERT INTO alerts (key, kind, site_id, severity, title) VALUES ('k', 'later', 1, 'info', 't')";
+        c.execute(add, []).unwrap();
+        assert!(c.execute(add, []).is_err(), "one open alert per problem");
+        c.execute("UPDATE alerts SET resolved_at = 1", []).unwrap();
+        c.execute(add, []).unwrap();
+        c.execute("DELETE FROM sites WHERE id = 1", []).unwrap();
+        let left: i64 = c
+            .query_row("SELECT count(*) FROM alerts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
     }
 
     #[test]

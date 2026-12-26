@@ -4,7 +4,8 @@ import { render as draw, screen, fireEvent, within } from "@testing-library/reac
 import type { ReactElement, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Security, fixOf } from "./Security";
-import { Day, Monitoring, expiry } from "./Monitoring";
+import { Day, Monitoring } from "./Monitoring";
+import { expiry } from "../fleet";
 import { site } from "../test-fixtures";
 import { HeadSlot } from "../components/ui";
 import type { Monitor, SecurityReport, SiteInventory } from "../api";
@@ -118,20 +119,26 @@ const mon = (over: Partial<Monitor>): Monitor => ({
   uptime_month: 99.8612,
   day: [...Array(22).fill(null), { ms: 400, up: true }, { ms: null, up: false }],
   cert_expires: NOW + 86400 * 40 + 60,
+  cert_seen: NOW,
   domain: null,
   domain_expires: null,
+  domain_seen: null,
   domain_note: "A local address: there's no domain to renew and PageSpeed can't reach it.",
   pagespeed: null,
   ...over,
 });
 
 describe("Monitoring", () => {
-  test("expiry gives a month's and a week's notice", () => {
-    expect(expiry(null)).toBeNull();
-    expect(expiry(NOW + 86400 * 40 + 60, NOW)).toMatchObject({ tone: "ok", text: "40 days left" });
-    expect(expiry(NOW + 86400 * 20 + 60, NOW)?.tone).toBe("warning");
-    expect(expiry(NOW + 86400 + 60, NOW)).toMatchObject({ tone: "danger", text: expect.stringMatching(/^1 day left/) });
-    expect(expiry(NOW - 10, NOW)).toMatchObject({ tone: "danger", text: "Expired" });
+  test("an end is a warning and then urgent on the days the alerts use", () => {
+    const at = (days: number, kind: "certificate" | "domain", seen = NOW) => expiry(NOW + 86400 * days + 60, seen, kind, NOW);
+    expect(expiry(null, NOW, "domain")).toBeNull();
+    expect([15, 14, 4, 3].map((d) => at(d, "certificate")!.tone)).toEqual(["ok", "warning", "warning", "danger"]);
+    expect([31, 30, 8, 7].map((d) => at(d, "domain")!.tone)).toEqual(["ok", "warning", "warning", "danger"]);
+    expect(at(40, "domain")).toMatchObject({ text: "40 days left", ends: "ends in 40 days" });
+    expect(at(1, "domain")!.text).toBe("1 day left");
+    expect(at(-1, "domain")).toMatchObject({ tone: "danger", text: "Expired", ends: "has ended" });
+    // Not read since before it was due: nobody knows whether it was renewed.
+    expect(at(-1, "domain", NOW - 86400 * 21)).toMatchObject({ tone: "warning", text: "Was due to end" });
   });
 
   test("with every site up the page still draws, and says so", () => {

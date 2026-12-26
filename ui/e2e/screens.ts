@@ -29,6 +29,11 @@ const report = (part?: string) => async (page: Page) => {
   if (part) await page.getByRole("button", { name: part, exact: true }).click();
 };
 
+const alerts = async (page: Page) => {
+  await page.getByRole("button", { name: /^Alerts/ }).click();
+  await page.getByRole("dialog", { name: "Alerts" }).waitFor();
+};
+
 export const SCREENS: Screen[] = [
   { name: "overview" },
   { name: "overview-empty", fixture: "empty" },
@@ -124,6 +129,43 @@ export const SCREENS: Screen[] = [
   },
   { name: "palette", open: (page) => page.keyboard.press("Control+k") },
   { name: "settings", open: nav("Settings") },
+  { name: "alerts", open: alerts },
+  {
+    name: "alerts-menu",
+    open: async (page) => {
+      await alerts(page);
+      await page.getByRole("button", { name: /^More for/ }).first().click();
+      await page.getByRole("menuitem").waitFor();
+    },
+  },
+  { name: "alerts-past", open: (page) => alerts(page).then(() => page.getByRole("tab", { name: "Past" }).click()) },
+  { name: "alerts-none", fixture: "alerts-none", open: alerts },
+  { name: "alerts-past-none", fixture: "alerts-none", open: (page) => alerts(page).then(() => page.getByRole("tab", { name: "Past" }).click()) },
+  { name: "alerts-hidden", fixture: "alerts-hidden", open: alerts },
+  { name: "alerts-hidden-shown", fixture: "alerts-hidden", open: (page) => alerts(page).then(() => page.getByRole("button", { name: "Show", exact: true }).click()) },
+  { name: "alerts-loading", fixture: "alerts-loading", open: alerts },
+  { name: "alerts-error", fixture: "alerts-error", open: alerts },
+  { name: "alerts-offline", fixture: "offline", open: alerts },
+  { name: "alerts-many", fixture: "fleet300", open: alerts },
+  {
+    name: "settings-notices",
+    open: async (page) => {
+      await nav("Settings")(page);
+      await page.getByRole("button", { name: "Send a test notice" }).click();
+      await page.getByText("Test notice sent.").waitFor();
+      await page.getByRole("button", { name: "Send a test notice" }).scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "settings-notices-blocked",
+    fixture: "alerts-error",
+    open: async (page) => {
+      await nav("Settings")(page);
+      await page.getByRole("button", { name: "Send a test notice" }).click();
+      await page.getByText(/^Your system blocks notices/).waitFor();
+      await page.getByRole("button", { name: "Send a test notice" }).scrollIntoViewIfNeeded();
+    },
+  },
   { name: "reports", open: nav("Reports") },
   { name: "reports-past", open: (page) => nav("Reports")(page).then(() => page.getByRole("tab", { name: "Past reports" }).click()) },
   { name: "reports-past-empty", fixture: "nopast", open: (page) => nav("Reports")(page).then(() => page.getByRole("tab", { name: "Past reports" }).click()) },

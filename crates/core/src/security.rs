@@ -293,7 +293,7 @@ impl Core {
         let cached: Option<String> = self
             .db(|c| {
                 c.query_row(
-                    "SELECT body FROM lookups WHERE key = ?1 AND fetched_at > unixepoch() - ?2",
+                    "SELECT body FROM lookups WHERE key = ?1 AND fetched_at BETWEEN unixepoch() - ?2 AND unixepoch()",
                     params![path, LOOKUP_FOR],
                     |r| r.get(0),
                 )
@@ -318,6 +318,10 @@ impl Core {
             .await
             .map_err(|_| "its answer wasn't readable".to_string())?;
         let data = v["data"].clone();
+        // It always says something, even about a plugin it doesn't know.
+        if !data.is_object() {
+            return Err("its answer was empty".into());
+        }
         let body = data.to_string();
         self.db(|c| {
             c.execute(
@@ -343,8 +347,18 @@ impl Core {
             checked_at: now(),
             ..Default::default()
         };
-        let missed = self.look_up(&inv, &mut report).await;
+        let mut missed = self.look_up(&inv, &mut report).await;
         report.checksums = self.checksums(&site, &inv, &mut report.notes).await;
+        // Updated while this ran: what was looked up is about a version the site no longer has.
+        let now_has = self.inventory_of(id)?.unwrap_or_else(|| inv.clone());
+        let runs = |kind: &str, item: &str| crate::history::runs(&now_has, site.mode, kind, item);
+        report.vulnerabilities.retain(|v| {
+            let same = runs(&v.kind, &v.id).is_none_or(|n| n.as_ref() == Some(&v.installed));
+            if !same {
+                missed.push((v.kind.clone(), v.id.clone()));
+            }
+            same
+        });
         let json = serde_json::to_string(&report).expect("plain data");
         self.db(|c| {
             c.execute(
@@ -352,16 +366,14 @@ impl Core {
                  ON CONFLICT (site_id) DO UPDATE SET checked_at = excluded.checked_at, report = excluded.report",
                 params![id, report.checked_at, json],
             )?;
-            crate::history::scanned(c, &report, &missed, |kind, item| {
-                let of = |all: &[Item]| all.iter().find(|i| i.id == item).map(|i| i.version.clone());
-                match kind {
-                    "wordpress" => inv.wordpress.clone(),
-                    "plugin" => of(&inv.plugins),
-                    _ => of(&inv.themes),
-                }
-            })
+            crate::history::scanned(c, &report, &missed, runs)?;
+            // What it couldn't check again is still there.
+            let open = crate::history::open_problems(c, Some(id))?;
+            report.vulnerabilities = open.into_iter().map(|(_, v)| v).collect();
+            Ok(())
         })?;
         let _ = self.changed.send(Changed::Security);
+        self.problems_changed();
         Ok(report)
     }
 
@@ -465,15 +477,26 @@ impl Core {
         Some(sums)
     }
 
-    /// Every site's last report.
+    /// Every site's last report, with the vulnerabilities still open now.
     pub fn security_reports(&self) -> Result<Vec<Report>, SiteError> {
-        let rows: Vec<String> = self.db(|c| {
+        let (rows, open) = self.db(|c| {
             let mut stmt = c.prepare_cached("SELECT report FROM security ORDER BY site_id")?;
-            stmt.query_map([], |r| r.get(0))?.collect()
+            let rows: Vec<String> = stmt
+                .query_map([], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            Ok((rows, crate::history::open_problems(c, None)?))
         })?;
+        let mut by_site = std::collections::HashMap::<i64, Vec<Vulnerability>>::new();
+        for (site, v) in open {
+            by_site.entry(site).or_default().push(v);
+        }
         Ok(rows
             .iter()
-            .filter_map(|r| serde_json::from_str(r).ok())
+            .filter_map(|r| serde_json::from_str::<Report>(r).ok())
+            .map(|mut r| {
+                r.vulnerabilities = by_site.remove(&r.site_id).unwrap_or_default();
+                r
+            })
             .collect())
     }
 
@@ -487,10 +510,11 @@ impl Core {
                     .collect()
             })
             .unwrap_or_default();
+        let _batch = self.batch();
         let mut set = tokio::task::JoinSet::new();
         for site in all {
             let last = done.iter().find(|d| d.0 == site.id).map(|d| d.1);
-            if only_due && last.is_some_and(|t| now() - t < SCAN_EVERY) {
+            if only_due && last.is_some_and(|t| (0..SCAN_EVERY).contains(&(now() - t))) {
                 continue;
             }
             let core = self.clone();
