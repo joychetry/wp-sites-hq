@@ -136,7 +136,7 @@ async fn a_core_starts_right_after_the_last_one_stopped() {
     let home = tempfile::tempdir().unwrap();
     for _ in 0..10 {
         let core = Core::start(home.path(), Options::default()).await.unwrap();
-        let client = raw_connect(home.path()).await;
+        let client = raw_connect(&core.home).await;
         ipc::call(home.path(), "status", json!(null)).await.unwrap();
         drop(client);
         drop(core);
