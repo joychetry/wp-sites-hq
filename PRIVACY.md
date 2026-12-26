@@ -7,7 +7,8 @@ your content or your passwords.
 ## What stays on your computer
 
 - Your site list, groups, tags, notes, clients, costs, jobs and the activity log,
-  daily uptime and security history for reports (25 months), the reports you made
+  daily uptime and security history for reports (25 months), alerts (90 days after
+  they are over), the reports you made
   and your report logos, in one SQLite file in the app's data folder (see [the install guide](https://github.com/joychetry/wp-sites-hq/blob/main/docs/install.md#uninstall)).
 - Each site's sign-in (OAuth tokens or an application password), encrypted with
   XChaCha20-Poly1305. The key for that encryption is kept in your system keychain

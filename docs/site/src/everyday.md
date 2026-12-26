@@ -26,6 +26,19 @@
   failures in a row mean down. "Not found" (404) counts as down. A site that
   answers but refuses the check (401, 403 or 429) is up, with a note. When this
   computer is offline, checks pause and every site keeps its last known state.
+- **Alerts**, the bell at the top, lists what needs you until it is fixed. Each
+  problem is told once with a notice on this computer, and new ones found together
+  share one notice:
+  - a site goes down, and once more when it is back up;
+  - a plugin or theme gets a known vulnerability (one rated low is listed, not told);
+  - a certificate ends within 14 days, again at 3 days, and when it has ended;
+  - a domain ends within 30 days, again at 7 days, and when it has ended;
+  - a site needs you to sign in again.
+
+  A site that keeps going down and up is told as that, and you hear again once it
+  has stayed up for an hour. **Don't remind me** hides one problem until it is
+  fixed. **Past** keeps what is over for 90 days. In Settings, under **Notices**,
+  choose which kinds are told and send yourself a test notice.
 - **Reports** makes a monthly report for each client. Pick the month, choose
   **Make the report**, and see the pages as they will be saved. Beside them, choose
   what is in the report, write your note and what you suggest next, and set your
@@ -39,6 +52,7 @@
   that differ from WordPress.org's copies are told to you beside the pages, not to
   your client.
 - **Settings** sets the theme, text size and row height, what reports read from,
+  which notices you get,
   checks for a new version of WP Sites HQ, and can start the app with this
   computer, in the tray.
 

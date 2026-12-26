@@ -7,6 +7,10 @@ All notable changes to WP Sites HQ. The format follows
 ## [Unreleased]
 
 ### New
+- **Alerts.** The bell at the top lists what needs you until it is fixed: a site that is down, a known vulnerability, a certificate or domain close to its end, a site that needs a new sign-in. Each has one button to the place that fixes it.
+- Each problem is told once with a desktop notice, and new ones found together share one. A site that keeps going down and up is told as that, not each time. A certificate is told at 14 days, 3 days and when it has ended; a domain at 30 days, 7 days and when it has ended. The first start after this update tells everything already open in one notice.
+- Settings has a **Notices** card: a switch for each kind, and a test notice that says when your system blocks them. "Don't remind me" hides one problem until it is fixed.
+- Certificates and domains close to their end are in the Overview's To do.
 - Start WP Sites HQ with this computer: a switch in Settings, off by default, and a button on Monitoring. It starts in the tray without its window and begins checking. On a desktop without a tray it opens its window instead.
 - Opening WP Sites HQ while it already runs brings its window forward, instead of saying it couldn't start.
 - Client reports are new from the ground up. Open **Reports**, pick a month and a client, and see the pages exactly as they will be saved. The report opens with a summary in plain sentences, then the month in figures, then each site: uptime by day, speed, updates, security, what was published, shop sales and Google searches. Choose what is in it and in which order, write a note and what you suggest next, and save a PDF and the same report as a web page.
@@ -20,6 +24,8 @@ All notable changes to WP Sites HQ. The format follows
 - If WP Sites HQ closes during a job, the next start says which changes were never sent, and looks at the site to say what a half-finished one left behind.
 
 ### Changes
+- Monitoring marks a certificate from 14 days before its end (was 30) and as urgent from 3 (was 7), as the alerts do. Domains stay at 30 and 7.
+- When you remove or update a plugin with a known vulnerability, Security shows it as gone at once instead of after the next scan.
 - Reports say what was not measured. A day this computer was off is shown as "Not measured", something that couldn't be read says so in its place, and an update that was rolled back is not counted as made.
 - A report gives no uptime percentage or average speed for a site with less than a day of checks. It says since when the site is checked and whether it was up, and still tells when it was down.
 - Files that differ from WordPress.org's copies are not in the report. You are told beside its pages, with a link to Security.
@@ -34,6 +40,8 @@ All notable changes to WP Sites HQ. The format follows
 - "Check again" and "Check all sites" stay busy until the answer is settled.
 
 ### Fixes
+- A vulnerability list or domain registry that was busy, or answered with nothing, could make a known problem or date disappear. What was last known now stays until there is a real answer.
+- The bar at the top broke into two rows in a window under about 1200 pixels wide.
 - Overview, Sites, the sidebar and Monitoring could disagree about whether a site was down. They now show the same check.
 - The number beside Monitoring in the sidebar counted sites outside the group being shown.
 - A site that went down before the app was closed was announced again at the next start.

@@ -8,6 +8,10 @@ Honest limits of a desktop app, and of this first beta:
   sign in to your computer. While the computer is off, asleep or offline nothing
   is checked, and that time doesn't count as downtime. Sites can't send alerts to
   it on their own. For 24/7 alerts, use an external monitor alongside.
+- **Notices show only while the app runs,** on this computer. What it finds while it
+  runs without its window is told when the window next opens, if it is still true. Your
+  system can hide notices (Do Not Disturb, or its settings for the app); the list under
+  the bell always has them.
 - **A notice about a site going down comes about a minute after the first failed
   check.** A failed check is tried again twice first, so one lost connection is
   never called downtime.
