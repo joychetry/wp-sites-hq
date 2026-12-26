@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A site's picture: its favicon, read and cached by the core, or a monogram tile in the design's colours.
 import { useEffect, useState } from "react";
-import { api, type Site } from "../api";
+import { api, siteStatus, type Site } from "../api";
+import { Status } from "./ui";
 
 // One read per site and icon version for the whole app, shared by every tile that shows it.
 const icons = new Map<string, Promise<string | null>>();
@@ -46,5 +47,18 @@ export function SiteTile({ site, size }: { site: Pick<Site, "id" | "name"> & { i
         initial(site.name)
       )}
     </span>
+  );
+}
+
+/** A site's status in a list or its panel, with the last settled state beside "Checking again". */
+export function SiteStatus({ site }: { site: Site }) {
+  const { tone, label, was } = siteStatus(site);
+  return (
+    <>
+      <Status pill tone={tone}>
+        {label}
+      </Status>
+      {was && <span className="sub">{was}</span>}
+    </>
   );
 }

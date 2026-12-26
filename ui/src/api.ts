@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { ago } from "./format";
+
+export { ago };
 
 export type CoreStatus = {
   version: string;
@@ -45,6 +48,8 @@ export type Site = {
   icon: string | null;
   /** The username of the hosting's folder password, when the site has one. */
   folder_user: string | null;
+  /** Its monitors, joined in by the app (see `withMonitors`), so every page says the same about it. */
+  monitor?: Monitor;
 };
 
 /** The hosting's folder password (HTTP Basic auth in front of the whole site). */
@@ -253,7 +258,14 @@ export type Monitor = {
   up: boolean | null;
   status: number;
   ms: number;
+  /** Why it's down. */
   error: string;
+  /** Up, but the server refused the check. */
+  note: string;
+  /** The last check failed and is being tried again; the rest is what was last settled. */
+  checking_since: number | null;
+  /** The last check didn't count: this computer was offline. */
+  offline: boolean;
   down_since: number | null;
   uptime_day: number | null;
   uptime_month: number | null;
@@ -560,6 +572,9 @@ export const api = {
    * only with the setting on, the download done and no site work running; `false` means not now.
    */
   updateInstall: (whenIdle = false) => invoke<boolean>("app_update_install", { whenIdle }),
+  /** Whether the system starts WP Sites HQ with this computer: its own answer, read each time. */
+  autostart: () => invoke<boolean>("autostart_get"),
+  setAutostart: (on: boolean) => invoke<boolean>("autostart_set", { on }),
   saveAppSettings: (settings: AppSettings) => invoke<AppSettings>("app_settings_save", { settings }),
   /** Saves into Downloads; returns the file's path. */
   exportSites: (csv: boolean) => invoke<string>("sites_export", { csv }),
@@ -675,6 +690,31 @@ function useLive<T>(load: () => Promise<T>, event: string) {
 /** New versions of WP Sites HQ: checked at start and every six hours by the app itself. */
 export function useAppUpdate() {
   return useLive(api.updateStatus, "app-update");
+}
+
+/** Starting with this computer. `on` is null until the system answers, and when it can't. */
+export function useAutostart() {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const reload = useCallback(
+    () => api.autostart().then((v) => (setOn(v), setError(null)), (e) => (setOn(null), setError(String(e)))),
+    [],
+  );
+  useEffect(() => void reload(), [reload]);
+  /** Rejects with the reason, after reading what the system really has now. */
+  const set = async (want: boolean) => {
+    setBusy(true);
+    try {
+      setOn(await api.setAutostart(want));
+    } catch (e) {
+      await reload();
+      throw e;
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { on, error, busy, set, reload };
 }
 
 /** Every site's monitors, as last measured. */
@@ -798,11 +838,24 @@ export const NO_TOOLS = "Connected, but WP Sites HQ was given no permissions. Si
 /** Slow is a note on a healthy site, never a warning. */
 export const slow = (s: Site) => s.health === "ok" && s.health_detail.startsWith("Slow");
 
-/** What the status column says about a site. */
-export function siteStatus(s: Site): { tone: Tone; label: string } {
-  if (s.sign_in_again) return { tone: "warning", label: "Sign-in expired" };
+/** What a healthy site's status leaves out: a slow answer, or a server that refused the check. */
+export function noteOf(s: Site): string | null {
+  if (slow(s)) return `${s.health_detail} It still works.`;
+  return s.health === "ok" && s.health_detail.startsWith("Answered, but") ? s.health_detail : null;
+}
+
+/** The last check failed and is being tried again: not up, not down. */
+export const checkingAgain = (m?: Monitor) => m?.checking_since != null;
+
+/** What was settled before the check being tried again, beside "Checking again". */
+export const lastSettled = (m: Monitor) => (m.up == null ? "Not checked before" : `${m.up ? "Was up" : "Was down"} ${ago(m.checked_at)}`);
+
+/** What the status column says about a site; `was`: the last settled state, while it is checked again. */
+export function siteStatus(s: Site): { tone: Tone; label: string; was?: string } {
   if (s.health === "down") return { tone: "danger", label: "Down" };
+  if (s.sign_in_again) return { tone: "warning", label: "Sign-in expired" };
   if (noTools(s)) return { tone: "warning", label: "No tools yet" };
+  if (s.monitor && checkingAgain(s.monitor)) return { tone: "unknown", label: "Checking again", was: lastSettled(s.monitor) };
   switch (s.health) {
     case "ok":
       return { tone: "ok", label: slow(s) ? "Healthy, slow" : "Healthy" };
@@ -846,4 +899,3 @@ export function connectorInfo(s: Site): { running: string; spare: string[] } | n
   return { running: `${plugin}, connector ${c.version}`, spare };
 }
 
-export { ago } from "./format";

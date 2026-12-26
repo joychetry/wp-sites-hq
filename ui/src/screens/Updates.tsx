@@ -3,7 +3,7 @@
 import { Fragment, useMemo, useState } from "react";
 import "../styles/screens/updates.css";
 import { ago, api, blocked, siteStatus, type SecurityReport, type Site, type SiteInventory, type Vulnerability } from "../api";
-import { Button, Details, Glyph, HeadActions, Icon } from "../components/ui";
+import { Button, Details, Glyph, HeadActions, Icon, Status } from "../components/ui";
 import { askOpenSite, askSignIn } from "../components/feedback";
 import { byName, vulnSummary } from "../format";
 import { SiteTile } from "../components/SiteTile";
@@ -350,10 +350,9 @@ export function Updates({ sites, inventory, reports = [], onPlan }: Props) {
                               <span className="dim">{plural(list.length, "update")}</span>
                               {st.tone !== "ok" && (
                                 <>
-                                  <span className={`st pill ${st.tone}`}>
-                                    <Icon tone={st.tone} />
+                                  <Status pill tone={st.tone}>
                                     {st.label}
-                                  </span>
+                                  </Status>
                                   <span className="dim">Checked {ago(inventory.get(site.id)?.fetched_at ?? null)}</span>
                                 </>
                               )}

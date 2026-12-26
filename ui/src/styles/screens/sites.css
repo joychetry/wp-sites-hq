@@ -30,6 +30,7 @@
 /* Name, address and client each on one line; the pill sits under them, never squeezing the name. */
 .site-pane .ihead .st.pill { justify-self: start; margin-top: var(--sp-1); }
 /* The client is a name, not an address: body face. */
+.site-pane .ihead .sub { font-size: var(--fs-xs); color: var(--text-2); }
 .site-pane .ihead small.client { font-family: var(--sans); }
 .site-pane .callout ol { margin: var(--sp-2) 0 0; padding-left: 1.25em; display: grid; gap: var(--sp-1); }
 .site-pane .callout p { margin: 0; }

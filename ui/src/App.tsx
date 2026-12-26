@@ -11,7 +11,7 @@ import { Select } from "./components/controls";
 import { Page } from "./components/page";
 import { AddSite, ANY_PLUGIN } from "./screens/AddSite";
 import { Install, type InstallStart } from "./screens/Install";
-import { attention, leaveGuard, planTitle, summary, toFix, updatesOf, vulnerablePlugins } from "./fleet";
+import { attention, leaveGuard, nowOffline, OFFLINE, planTitle, summary, toFix, updatesOf, vulnerablePlugins, withMonitors } from "./fleet";
 import { preload, prefetchIdle, SCREENS as S } from "./preload";
 import { JobSheet, type PlanRow, type SheetState } from "./components/JobSheet";
 import type { View } from "./screens/Matrix";
@@ -198,7 +198,8 @@ export default function App() {
     if (sitesIn) return prefetchIdle(section);
   }, [sitesIn]);
 
-  const all = sites ?? [];
+  const all = useMemo(() => withMonitors(sites ?? [], monitors ?? []), [sites, monitors]);
+  const offline = (monitors ?? []).some((m) => m.offline);
   const groups = useMemo(() => [...new Set(all.flatMap((s) => (s.group ? [s.group] : [])))].sort(), [all]);
   // A group that no longer has sites falls back to all sites instead of an empty app.
   const scope = groups.includes(scopeChoice) ? scopeChoice : "";
@@ -209,11 +210,12 @@ export default function App() {
     ? time(Math.max(lastCheck + CHECK_EVERY, Date.now() / 1000 + 60))
     : null;
   const nextAt = `${nextCheck ? `Next check at ${nextCheck}.` : "Checks every 15 minutes."} Automatic checks run only while the app or its tray agent is open.`;
+  const checkedTip = `${lastCheck ? `Last checked: ${dayTime(lastCheck)}. ` : ""}${offline ? "Checks start again when this computer is online." : nextAt}`;
   const needs = scoped.filter((s) => attention(s)).length;
-  const { lead, rest } = summary(scoped);
+  const { lead, rest } = summary(scoped, offline);
   const inv = inventory ?? new Map();
   const waiting = scoped.flatMap((s) => updatesOf(s, inv.get(s.id)));
-  const offline = (monitors ?? []).filter((m) => m.up === false).length;
+  const down = scoped.filter((s) => s.monitor?.up === false).length;
   const inScope = new Set(scoped.map((s) => s.id));
   const scopedReports = (reports ?? []).filter((r) => inScope.has(r.site_id));
   const vulnerable = vulnerablePlugins(scopedReports);
@@ -236,7 +238,7 @@ export default function App() {
         ["Plugins", ofKind("Plugin"), "with an update waiting"],
         ["Themes", ofKind("Theme"), "with an update waiting"],
         ["Classic Monks", approvals, "waiting for approval"],
-        ["Monitoring", offline, "down", true],
+        ["Monitoring", down, "down", true],
         ["Security", advisories, "known vulnerabilities", true],
         ["AI", livePlans, "plans to confirm"],
       ] as const
@@ -263,11 +265,13 @@ export default function App() {
   const checkAll = async () => {
     setChecking(true);
     await api.check().then(
-      () => toast(`Checked ${all.length === 1 ? "your site" : `all ${all.length} sites`}.`),
+      async () => ((await nowOffline()) ? toast(OFFLINE, { tone: "info" }) : toast(`Checked ${all.length === 1 ? "your site" : `all ${all.length} sites`}.`)),
       (e) => setJobError(`Check all sites: ${e}`),
     );
     setChecking(false);
   };
+  const checkOne = (s: Site) =>
+    api.check(s.id).then(async () => void ((await nowOffline()) && toast(OFFLINE, { tone: "info" })), (e) => void setJobError(`Check ${s.name}: ${e}`));
   // A post or page found in the palette opens in the editor on Content, as Content would open it.
   const openPost = async (h: ContentHit) => {
     const s = all.find((x) => x.id === h.site_id);
@@ -432,7 +436,7 @@ export default function App() {
         reports={reports ?? []}
         monitors={monitors ?? []}
         onOpen={openSite}
-        onCheck={(id) => api.check(id)}
+        onCheck={checkOne}
         onSignInAgain={signInAgain}
         onAdd={() => setAdding({})}
         onGo={(s) => (s === "palette" ? setPalette(true) : s === "Activity" ? (setAiTab("activity"), setSection("AI")) : setSection(s))}
@@ -574,19 +578,23 @@ export default function App() {
                   <span className="pulse on" aria-hidden="true" />
                   Checking…
                 </span>
+              ) : offline ? (
+                <span className="pill" tabIndex={0} data-tip={checkedTip}>
+                  <Glyph name="unplug" />
+                  Offline, checks paused
+                  <span className="sr-only">. {checkedTip}</span>
+                </span>
               ) : lastCheck ? (
-                <span className="pill" tabIndex={0} data-tip={`Last checked: ${dayTime(lastCheck)}. ${nextAt}`}>
+                <span className="pill" tabIndex={0} data-tip={checkedTip}>
                   <span className="pulse" aria-hidden="true" />
                   <span aria-hidden="true">Checked {ago(lastCheck)}</span>
-                  <span className="sr-only">
-                    Last checked: {dayTime(lastCheck)}. {nextAt}
-                  </span>
+                  <span className="sr-only">{checkedTip}</span>
                 </span>
               ) : (
-                <span className="pill" tabIndex={0} data-tip={nextAt}>
+                <span className="pill" tabIndex={0} data-tip={checkedTip}>
                   <span className="pulse" aria-hidden="true" />
                   Not checked yet
-                  <span className="sr-only">. {nextAt}</span>
+                  <span className="sr-only">. {checkedTip}</span>
                 </span>
               )}
               {needs > 0 && (

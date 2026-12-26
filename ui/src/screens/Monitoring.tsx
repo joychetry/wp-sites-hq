@@ -2,10 +2,11 @@
 // Monitoring: is each site up, how fast, and when its certificate and domain expire.
 import "../styles/screens/monitoring.css";
 import { useState } from "react";
-import { ago, api, type Monitor, type Site, type Tone } from "../api";
+import { ago, api, checkingAgain, lastSettled, useAutostart, type Monitor, type Site, type Tone } from "../api";
 import { SiteTile } from "../components/SiteTile";
 import { Button, Glyph, HeadActions, Icon, Status } from "../components/ui";
-import { Empty } from "../components/feedback";
+import { Empty, toast } from "../components/feedback";
+import { nowOffline, OFFLINE } from "../fleet";
 import { Page } from "../components/page";
 import { byName, day, speed } from "../format";
 
@@ -46,7 +47,11 @@ export function Monitoring({ sites, monitors }: Props) {
   const last = Math.max(0, ...monitors.map((m) => m.checked_at ?? 0)) || null;
   const down = named.filter((s) => byId.get(s.id)?.up === false);
   const seen = named.flatMap((s) => byId.get(s.id) ?? []).filter((m) => m.up != null);
-  const up = seen.filter((m) => m.up);
+  // Being checked again is neither up nor down, so it counts as neither.
+  const again = named.filter((s) => checkingAgain(byId.get(s.id)));
+  const up = seen.filter((m) => m.up && !checkingAgain(m));
+  const never = sites.length - up.length - down.length - again.length;
+  const offline = monitors.some((m) => m.offline);
   const months = seen.flatMap((m) => (m.uptime_month == null ? [] : [m.uptime_month]));
   const scores = named.flatMap((s) => (byId.get(s.id)?.pagespeed ? [{ s, score: byId.get(s.id)!.pagespeed!.score }] : []));
   const lowest = scores.reduce<(typeof scores)[number] | null>((low, x) => (!low || x.score < low.score ? x : low), null);
@@ -66,8 +71,14 @@ export function Monitoring({ sites, monitors }: Props) {
   const [checking, setChecking] = useState<boolean | number>(false);
   const check = async (id?: number) => {
     setChecking(id ?? true);
-    await api.checkMonitors(id).catch(() => {});
-    setChecking(false);
+    try {
+      await api.checkMonitors(id);
+      if (await nowOffline()) toast(offline ? "This computer is still offline." : OFFLINE, { tone: "info" });
+    } catch (e) {
+      toast(`Check ${id ? "again" : "all sites"}: ${e}`, { tone: "danger" });
+    } finally {
+      setChecking(false);
+    }
   };
   // Not disabled while one runs: a disabled button would drop keyboard focus.
   const pageSpeed = async (s: Site) => {
@@ -100,22 +111,29 @@ export function Monitoring({ sites, monitors }: Props) {
           {checking === true ? "Checking…" : "Check all sites"}
         </Button>
       </HeadActions>
-      <p className="callout ok">
-        <Glyph name="clock" />
-        <span>
-          <b>Monitoring runs only while the app or its tray agent is running.</b> Close both and monitoring pauses until you open one again.
-        </span>
-      </p>
+      {offline ? (
+        <div className="callout with-act">
+          <Glyph name="unplug" />
+          <span role="status">
+            <b>{OFFLINE}</b> The table shows what was last known. Checks start again by themselves when you are back online.
+          </span>
+          <Button small onClick={() => checking === false && check()}>
+            {checking === true ? "Trying…" : "Try again"}
+          </Button>
+        </div>
+      ) : (
+        <Watching />
+      )}
       <section className="stats" aria-label="Your sites at a glance">
         <div className="stat">
           <h2 className="label">Home pages up</h2>
           <p className="stat-n">
             <strong>{up.length}</strong> of {sites.length}
           </p>
-          <div className="mix" role="img" aria-label={`${up.length} up, ${down.length} down, ${sites.length - seen.length} not checked`}>
+          <div className="mix" role="img" aria-label={`${up.length} up, ${down.length} down, ${again.length ? `${again.length} checking again, ` : ""}${never} not checked`}>
             {up.length > 0 && <i className="k-up" style={{ flex: up.length }} />}
             {down.length > 0 && <i className="k-down" style={{ flex: down.length }} />}
-            {sites.length > seen.length && <i className="k-off" style={{ flex: sites.length - seen.length }} />}
+            {again.length + never > 0 && <i className="k-off" style={{ flex: again.length + never }} />}
           </div>
         </div>
         <div className="stat">
@@ -126,8 +144,12 @@ export function Monitoring({ sites, monitors }: Props) {
           <p className="stat-note">
             {down.length > 0
               ? downSay
+              : again.length
+                ? `${again.length === 1 ? `${again[0].name} is` : `${again.length} sites are`} being checked again.`
               : seen.length
-                ? "Every home page answered at the last check."
+                ? up.length === sites.length
+                  ? "Every home page answered at the last check."
+                  : `${up.length} of ${sites.length} answered at the last check.`
                 : "No home page checked yet."}
           </p>
         </div>
@@ -193,19 +215,36 @@ export function Monitoring({ sites, monitors }: Props) {
                     </span>
                   </td>
                   <td>
-                    {m?.up == null ? (
+                    {m && checkingAgain(m) ? (
+                      <>
+                        <Status pill tone="unknown">
+                          Checking again
+                        </Status>
+                        <span className="sub">{lastSettled(m)}</span>
+                      </>
+                    ) : m?.up == null ? (
                       <span className="st pill unknown">
                         <Icon tone="unknown" />
                         Not checked
                       </span>
                     ) : m.up ? (
-                      <span className="row nowrap">
-                        <span className="st pill ok">
-                          <Icon tone="ok" />
-                          {m.status === 200 ? "200 OK" : "Up"}
+                      <>
+                        <span className="row nowrap">
+                          <span className="st pill ok">
+                            <Icon tone="ok" />
+                            {m.status === 200 ? "200 OK" : "Up"}
+                          </span>
+                          <span className="ms">{speed(m.ms)}</span>
                         </span>
-                        <span className="ms">{speed(m.ms)}</span>
-                      </span>
+                        {m.note ? (
+                          <span className="sub cut" data-tip={m.note}>
+                            <Icon tone="info" /> <span aria-hidden="true">Check refused ({m.status})</span>
+                            <span className="sr-only">{m.note}</span>
+                          </span>
+                        ) : (
+                          offline && <span className="sub">Checked {ago(m.checked_at)}</span>
+                        )}
+                      </>
                     ) : (
                       <>
                         <span className="row nowrap">
@@ -283,12 +322,49 @@ export function Monitoring({ sites, monitors }: Props) {
           <span role="status">{checking === true ? "Checking every site…" : last ? `Checked ${ago(last)}.` : "Not checked yet."}</span>
           <span>
             {down.length > 0 ? `${down.length === 1 ? "1 site is" : `${down.length} sites are`} down${down.length <= NAME_DOWN ? `: ${down.map((s) => s.name).join(", ")}` : "; each shows Down in the table"}. ` : ""}
-            Each home page loads every 5 minutes, and you get a notice when a site goes down or comes back. Uptime is the share of those checks that got an answer.
+            Each home page loads every 5 minutes. One that fails is tried twice more within about a minute before its site counts as down, and you get a notice when a site goes
+            down or comes back. Uptime is the share of checks that found the site up; checks made while this computer is offline don&rsquo;t count.
             The speed score is Google's PageSpeed score for a phone; local addresses have no domain to renew, and Google can't reach them to test.
           </span>
         </p>
       </section>
     </Page>
+  );
+}
+
+/** Monitoring needs the app running: how to keep it running, or one quiet line once that is set. */
+function Watching() {
+  const { on, busy, set } = useAutostart();
+  // Turned on right here: the callout keeps its size until the page opens again, so nothing moves under the pointer.
+  const [here, setHere] = useState(false);
+  if (on && !here) return <p className="watching">Checks run while WP Sites HQ is open or in the tray, and it starts with this computer.</p>;
+  return (
+    <div className="callout ok with-act">
+      <Glyph name="clock" />
+      <span role="status">
+        {on ? (
+          <>
+            <b>WP Sites HQ now starts with this computer.</b> It starts in the tray and begins checking. Turn this off in Settings.
+          </>
+        ) : (
+          <>
+            <b>Monitoring runs only while the app is running,</b> open or in the tray. After a restart, checks wait until you open it.
+          </>
+        )}
+      </span>
+      {on === false && (
+        <Button
+          small
+          disabled={busy}
+          onClick={() => {
+            setHere(true);
+            set(true).catch((e) => toast(String(e), { tone: "danger" }));
+          }}
+        >
+          Start with this computer
+        </Button>
+      )}
+    </div>
   );
 }
 

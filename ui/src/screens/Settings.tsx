@@ -4,7 +4,7 @@
 import { ColorInput, FilePicker, Slider } from "../components/controls";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import "../styles/screens/settings.css";
-import { api, useAppUpdate, type AppSettings, type GscStatus, type Imported } from "../api";
+import { api, useAppUpdate, useAutostart, type AppSettings, type GscStatus, type Imported } from "../api";
 import { Button, Glyph, type GlyphName } from "../components/ui";
 import { Sheet } from "../components/Sheet";
 import { toast } from "../components/feedback";
@@ -36,6 +36,29 @@ function Card({ icon, title, id, children }: { icon: GlyphName; title: string; i
       </div>
       <div className="card-body">{children}</div>
     </section>
+  );
+}
+
+/** The switch shows the system's own setting, read each time Settings opens. */
+function ThisComputer() {
+  const { on, error, busy, set, reload } = useAutostart();
+  const change = (want: boolean) =>
+    set(want).then(() => toast(want ? "WP Sites HQ now starts with this computer." : "WP Sites HQ no longer starts with this computer."), fail);
+  return (
+    <Card icon="monitor" title="This computer" id="set-computer">
+      <div className="dsrc">
+        <input type="checkbox" role="switch" id="pc-start" aria-describedby="pc-start-d" checked={on === true} disabled={on === null || busy} onChange={(e) => change(e.target.checked)} />
+        <div>
+          <label htmlFor="pc-start">Start WP Sites HQ when this computer starts</label>
+          <span id="pc-start-d">{error ?? "It starts in the tray, without its window, and begins checking your sites."}</span>
+        </div>
+        {error && (
+          <Button small onClick={reload}>
+            Try again
+          </Button>
+        )}
+      </div>
+    </Card>
   );
 }
 
@@ -461,6 +484,7 @@ export function Settings({ theme, setTheme, density, setDensity }: Props) {
               <small>Makes every word in WP Sites HQ bigger or smaller. Your computer&rsquo;s own text size still applies.</small>
             </div>
           </Card>
+          <ThisComputer />
           {rs.s && <DataSources {...rs} s={rs.s} />}
           <YourData />
           <AppUpdate s={rs.s} save={rs.save} saving={rs.busy} />
