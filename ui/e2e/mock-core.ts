@@ -4,7 +4,7 @@
 // (first: one site, as just after adding it).
 import { version } from "../package.json";
 import { ACF_FIELDS } from "./acf-fixture";
-import type { Action, ActivityRow, AppSettings, ReportAsk, Bundle, Change, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
+import type { Action, ActivityRow, AppSettings, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
 
 const now = Math.floor(Date.now() / 1000);
 // Real tool names first, so the screens offer the actions a Classic Monks site has.
@@ -174,7 +174,7 @@ let BUNDLES: Bundle[] = fixture === "empty" ? [] : [
   { id: 2, name: "Blog basics", plugins: [{ source: "akismet", name: "Akismet" }, { source: "jetpack", name: "" }] },
 ];
 
-let CLIENTS: Client[] = fixture === "empty" ? [] : [
+let CLIENTS: Client[] = fixture === "empty" || fixture === "noclients" ? [] : [
   { id: 1, name: "Corner Bakery", email: "rosa@corner-bakery.test", notes: "Pays by bank transfer, 14 days." },
   { id: 2, name: "Studio North", email: "hello@studio-north.test", notes: "" },
 ];
@@ -837,6 +837,35 @@ const edit = (id: number, over: Partial<Site>) => {
   return sites.find((s) => s.id === id);
 };
 
+const readers: Array<(e: { payload: unknown }) => void> = [];
+const told = (payload: { site: number; what: string }) => readers.forEach((f) => f({ payload }));
+
+// Reports: six pages of the design's example as the real layout draws them (crates/report/tests/facts/base.json).
+const REPORT_PAGES = import.meta.glob<string>("./report/*.png", { eager: true, query: "?url", import: "default" });
+const dataUrl = async (url: string) => {
+  const b = await (await fetch(url)).blob();
+  return new Promise<string>((ok) => {
+    const f = new FileReader();
+    f.onload = () => ok(String(f.result));
+    f.readAsDataURL(b);
+  });
+};
+const NOTE = "Hello Rosa,\nA calm month. The fix to the booking form on 10 November was the one that mattered, and it went in the day after we found the problem.\nMaya, Studio North";
+const NORTH = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 172 32"><path fill="#12100e" d="M0 2h8v28H0zM20 2h8v28h-8z"/><path fill="#2743b8" d="M8 2h6l8 28h-6z"/><text x="38" y="23" font-family="sans-serif" font-size="19" font-weight="600" fill="#12100e">Studio North</text></svg>`;
+let BRAND: ReportBranding = { name: "Studio North", contact: "hello@studio-north.test", accent: fixture === "pale" ? "#f3ecd2" : "#2743b8", white_label: false, logo: { ext: "svg", data: btoa(NORTH) } };
+let report: OpenReport | null = null;
+let tried = false;
+const monthsAgo = (n: number) => {
+  const d = new Date();
+  const m = new Date(d.getFullYear(), d.getMonth() - n, 1);
+  return `${m.getFullYear()}-${String(m.getMonth() + 1).padStart(2, "0")}`;
+};
+const pastOf = (id: number, client_id: number, ago: number, days: number, here = true): PastReport => {
+  const client = CLIENTS.find((c) => c.id === client_id)?.name ?? "";
+  return { id, client_id, client, month: monthsAgo(ago), sites: client_id === 1 ? 2 : 1, made_at: now - days * 86400, pdf: `/home/you/Downloads/report-${id}.pdf`, html: `/home/you/Downloads/report-${id}.html`, here };
+};
+let PAST_REPORTS: PastReport[] = ["empty", "noclients", "nopast"].includes(fixture) ? [] : [pastOf(4, 2, 1, 2), pastOf(3, 1, 2, 31), pastOf(2, 2, 2, 31, false), pastOf(1, 1, 3, 62)];
+
 export async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   const id = args.id as number;
   const r = (v: unknown) => v as T;
@@ -971,16 +1000,85 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
     case "gsc_forget":
       GSC = { ...GSC, client: false, connected: false };
       return r(GSC);
-    case "report_make": {
-      await new Promise((ok) => setTimeout(ok, 400));
-      const ask = args.ask as ReportAsk;
-      const own = ask.site_ids.length ? sites.filter((s) => ask.site_ids.includes(s.id)) : sites.filter((s) => s.client_id === ask.client_id);
-      const who = CLIENTS.find((c) => c.id === ask.client_id)?.name ?? "Website report";
-      const preview = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${who}</title><style>body{font:15px/1.5 system-ui;max-width:760px;margin:40px auto;padding:0 24px;color:#1b1b1b}h2{color:#1f6feb;border-top:2px solid #1f6feb;padding-top:16px}dl{display:grid;grid-template-columns:200px 1fr}dt{color:#555}dd{margin:0}</style></head><body><p style="color:#1f6feb;font-weight:600">Studio North</p><h1>${who}: ${ask.month}</h1>${own
-        .map((s) => `<h2>${s.name}</h2><p>${s.url}</p><dl><dt>Uptime</dt><dd>99.95% (2,880 checks)</dd><dt>Changes made</dt><dd>6</dd><dt>Security</dt><dd>No known problems</dd></dl><h3>Work done</h3><ul><li>Update WooCommerce to 10.3.0</li><li>Publish “Autumn menu”</li></ul>`)
-        .join("")}<footer>hello@studio-north.test. Made with WP Sites HQ</footer></body></html>`;
-      const stem = who.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-      return r({ html: `/home/you/Downloads/${stem}-report-${ask.month}.html`, pdf: `/home/you/Downloads/${stem}-report-${ask.month}.pdf`, preview, sites: own.length, notes: ["Corner Bakery's store numbers. The site didn't answer within 20 seconds."] });
+    case "report_open": {
+      const past = PAST_REPORTS.find((p) => p.id === args.again);
+      const ask = { ...(args.ask as ReportAsk), ...(past && { client_id: past.client_id, month: past.month }) };
+      const own = sites.filter((s) => (ask.site_ids.length ? ask.site_ids.includes(s.id) : s.client_id === ask.client_id));
+      for (const what of ["posts", "shop sales"]) {
+        for (const s of own.slice(what === "posts" ? 0 : 1)) told({ site: s.id, what });
+        if (own.length > 1) told({ site: own[0].id, what: what === "posts" ? what : "" });
+        if (fixture === "reading" && what === "shop sales") return new Promise<T>(() => {});
+        await new Promise((ok) => setTimeout(ok, 100));
+      }
+      const client = CLIENTS.find((c) => c.id === ask.client_id)?.name ?? null;
+      const failed = fixture === "partly" && !tried;
+      tried = true;
+      report = {
+        id: (report?.id ?? 0) + 1,
+        ask,
+        client,
+        sites: own.map((s) => s.name),
+        parts: (["uptime", "speed", "updates", "security", "published", "store", "search"] as const).map((part) => ({ part, live: part !== "search" || failed, why: part === "search" && !failed ? "Off in Settings" : "" })),
+        misses: failed
+          ? [
+              { site: own.at(-1)!.name, what: "sales", why: "The shop refused the request." },
+              { site: own[0].name, what: "Google search", why: "Sign in to Google again in Settings." },
+            ]
+          : [],
+        changed: past ? [["Updates made", "23", "24"]] : [],
+        choices: {
+          off: [], order: [], letter: false,
+          note: past ? "Hello Rosa,\nA quiet month." : NOTE,
+          next: [{ title: "Put the Christmas opening hours on the home page", why: "It is one of the things people search for most." }],
+        },
+        branding: { ...BRAND },
+        own: false,
+      };
+      return r(report);
+    }
+    case "report_draw": {
+      const { choices, branding } = args.edits as ReportEdits;
+      if (branding.accent) BRAND = { ...BRAND, accent: branding.accent };
+      // A change gives the first page a new name, like the real one: its band, its note and its words are there.
+      const first = `1 ${branding.accent} ${branding.name} ${choices.note.length} ${choices.letter}`;
+      const pale = parseInt(branding.accent.slice(1, 3) || "11", 16) > 200;
+      return r({
+        pages: [first, ...[2, 3, 4, 5, 6].map((n) => `${n}`)],
+        missing: fixture === "letters" ? "\u{16a0}\u{16a2}" : "",
+        darker: pale ? "#797669" : null,
+        summary: ["Both sites were up for 99.92% of the 16,944 checks we made in November.", "We made 23 updates, and every one of them worked."],
+      });
+    }
+    case "report_page": {
+      const page = String(args.page);
+      const letter = page.endsWith("true");
+      const [w, h] = letter ? [816, 1056] : [794, 1123];
+      const url = await dataUrl(REPORT_PAGES[`./report/page-${page[0]}.png`]);
+      const band = page[0] === "1" ? `<rect width="${w}" height="24" fill="${page.split(" ")[1] || "#111111"}"/>` : "";
+      return r(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}"><g id="${encodeURIComponent(page)}"/><rect width="${w}" height="${h}" fill="#fff"/><image href="${url}" width="${w}" height="${h}" preserveAspectRatio="none"/>${band}</svg>`);
+    }
+    case "report_example":
+      return invoke<T>("report_page", { page: "1 #2743b8" });
+    case "report_save": {
+      await new Promise((ok) => setTimeout(ok, 200));
+      if (fixture === "nosave" && !args.documents) throw "Couldn't save the report: the disk Downloads is on is full.";
+      const { ask, client, sites: own } = report!;
+      const name = client ?? "Websites";
+      const [y, m] = ask.month.split("-").map(Number);
+      const month = new Date(y, m - 1, 1).toLocaleString("en", { month: "long" }).toLowerCase();
+      const file = `/home/you/${args.documents ? "Documents" : "Downloads"}/${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${month}-${y}`;
+      PAST_REPORTS = [{ id: 100 + PAST_REPORTS.length, client_id: ask.client_id, client: client ?? "", month: ask.month, sites: own.length, made_at: now, pdf: `${file}.pdf`, html: `${file}.html`, here: true }, ...PAST_REPORTS];
+      return r({ id: PAST_REPORTS[0].id, pdf: `${file}.pdf`, html: `${file}.html` });
+    }
+    case "reports_list":
+      return r(PAST_REPORTS);
+    case "report_own_branding":
+      return r({ ...BRAND });
+    case "report_logo": {
+      const data = args.data as string | null;
+      if (data && !/^(iVBOR|\/9j|PHN2|PD94)/.test(data)) throw "Use a PNG, JPG or SVG file.";
+      BRAND = { ...BRAND, logo: data ? { ext: data.startsWith("iVBOR") ? "png" : data.startsWith("/9j") ? "jpg" : "svg", data } : null };
+      return r(BRAND.logo);
     }
     case "file_open":
       return r(null);
@@ -1216,7 +1314,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
 }
 
 export async function listen(event: string, f: (e: { payload: unknown }) => void) {
-  const to = event === "media-progress" ? progress : listeners;
+  const to = event === "media-progress" ? progress : event === "report-reading" ? readers : listeners;
   to.push(f as () => void);
   return () => to.splice(to.indexOf(f as () => void), 1);
 }

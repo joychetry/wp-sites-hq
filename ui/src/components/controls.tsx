@@ -584,7 +584,7 @@ function Calendar({ value, max, onPick, onClose }: { value: string; max?: string
 }
 
 /** Twelve months a year, for a month value like "2026-10". */
-function MonthGrid({ value, max, onPick, onClose }: { value: string; max?: string; onPick: (m: string) => void; onClose: () => void }) {
+function MonthGrid({ value, max, note, onPick, onClose }: { value: string; max?: string; note?: string; onPick: (m: string) => void; onClose: () => void }) {
   const [year, setYear] = useState(() => Number(value.slice(0, 4)) || new Date().getFullYear());
   const label = useId();
   const box = useRef<HTMLDivElement>(null);
@@ -608,13 +608,14 @@ function MonthGrid({ value, max, onPick, onClose }: { value: string; max?: strin
         {MONTHS.map((m, i) => {
           const v = `${year}-${pad(i + 1)}`;
           return (
-            <button key={m} type="button" className={cx("day", v === value && "cur")} aria-label={`${m} ${year}`} aria-pressed={v === value} disabled={!!max && v > max} onClick={() => onPick(v)}>
+            <button key={m} type="button" className={cx("day", v === value && "cur")} aria-label={`${m.slice(0, 3)} ${year}`} aria-pressed={v === value} disabled={!!max && v > max} onClick={() => onPick(v)}>
               {m.slice(0, 3)}
             </button>
           );
         })}
       </div>
       <div className="cal-foot">
+        {note && <span className="dim">{note}</span>}
         <button type="button" className="btn sm" onClick={onClose}>
           Close
         </button>
@@ -628,6 +629,8 @@ type DateProps = {
   value: string;
   onChange: (e: Change) => void;
   max?: string;
+  /** A line at the foot of the month picker. */
+  note?: string;
   className?: string;
   disabled?: boolean;
   step?: number;
@@ -641,7 +644,7 @@ type DateProps = {
  * "2026-10-28T09:30", "2026-10"). A button opens a calendar; the time is a text box that takes
  * "9:30" or "21:30" and moves by a minute with the arrow keys (an hour with Shift).
  */
-export function DateInput({ type, value, onChange, max, className, disabled, id, ...aria }: DateProps) {
+export function DateInput({ type, value, onChange, max, note, className, disabled, id, ...aria }: DateProps) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const name = aria["aria-label"] ?? (type === "month" ? "Month" : "Date");
@@ -694,7 +697,7 @@ export function DateInput({ type, value, onChange, max, className, disabled, id,
           }}
         >
           {type === "month" ? (
-            <MonthGrid value={value} max={max} onClose={close} onPick={(m) => (onChange(changed(m)), close())} />
+            <MonthGrid value={value} max={max} note={note} onClose={close} onPick={(m) => (onChange(changed(m)), close())} />
           ) : (
             <Calendar value={day} max={max} onClose={close} onPick={(d) => (set(d), close())} />
           )}

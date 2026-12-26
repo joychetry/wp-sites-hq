@@ -1,242 +1,345 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Monthly reports for a client's sites, saved as HTML and PDF in Downloads (plan Phase 7).
+// Client reports: whose report to make, the reports made before, and the report being made
+// (screens/ReportEditor.tsx).
 import "../styles/screens/reports.css";
-import { Select, DateInput } from "../components/controls";
 import { useEffect, useState } from "react";
-import { api, type AppSettings, type Client, type SavedReport, type Site } from "../api";
-import { Button, Glyph } from "../components/ui";
+import { api, type Client, type PastReport, type ReportAsk, type Site } from "../api";
+import { DateInput, Tabs } from "../components/controls";
+import { AddSiteButton, Button, Status } from "../components/ui";
 import { SiteTile } from "../components/SiteTile";
-import { Empty } from "../components/feedback";
+import { Empty, Skeleton, toast } from "../components/feedback";
 import { Page } from "../components/page";
-import { month } from "../format";
+import { Sheet } from "../components/Sheet";
+import { day, dayTime, month as monthName } from "../format";
+import { ReportEditor } from "./ReportEditor";
 
+/** What the page head says while a report is open (App.tsx). */
+export type ReportHead = { title: string; about: string; back: () => void };
+
+const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 /** Last month, "2026-09", from a date in this one. */
-export function lastMonth(now = new Date()): string {
-  const d = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-
-/** "Corner Bakery", "MC A and MC B", "MC A, MC B and 2 more". */
-const names = (sites: Site[]) =>
-  sites.length <= 3 ? sites.map((s) => s.name).join(", ").replace(/, ([^,]*)$/, " and $1") : `${sites.slice(0, 2).map((s) => s.name).join(", ")} and ${sites.length - 2} more`;
-
-const monthName = month;
+export const lastMonth = (now = new Date()) => ym(new Date(now.getFullYear(), now.getMonth() - 1, 1));
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+const fail = (e: unknown) => toast(String(e), { tone: "danger" });
 
-/** What every report holds, in the order the report shows it. */
-const COVERS = ["Uptime and speed of each home page", "Updates made and what changed", "Security: known vulnerabilities and fixes", "What was published, and the store"];
+type Making = { ask: ReportAsk; again: number | null; name: string; from: string };
 
-/** `onSettings`: the footnote's link to where branding is set. */
-export function Reports({ sites, onSettings }: { sites: Site[]; onSettings?: () => void }) {
-  const [clients, setClients] = useState<Client[]>([]);
-  const [who, setWho] = useState<"client" | "sites">("client");
-  const [clientId, setClientId] = useState<number | null>(null);
-  const [picked, setPicked] = useState<Set<number>>(new Set());
+export function Reports({ sites, onHead, onAdd, onClients }: { sites: Site[]; onHead: (h: ReportHead | null) => void; onAdd: () => void; onClients: () => void }) {
+  const [clients, setClients] = useState<Client[] | null>(null);
+  const [past, setPast] = useState<PastReport[]>([]);
+  const [tab, setTab] = useState<"make" | "past">("make");
   const [month, setMonth] = useState(lastMonth());
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<SavedReport | null>(null);
-  const [brand, setBrand] = useState<AppSettings | null>(null);
-
+  const [picking, setPicking] = useState(false);
+  const [making, setMaking] = useState<Making | null>(null);
+  const reload = () => api.pastReports().then(setPast, fail);
   useEffect(() => {
-    api.appSettings().then((b) => setBrand(b ?? null), () => setBrand(null));
-    api.clients().then(
-      (c) => {
-        setClients(c);
-        setClientId((id) => id ?? c[0]?.id ?? null);
-        if (c.length === 0) setWho("sites");
-      },
-      () => setWho("sites"),
-    );
+    api.clients().then(setClients, (e) => (setClients([]), fail(e)));
+    reload();
   }, []);
 
-  const theirs = sites.filter((s) => s.client_id === clientId);
-  const ready = /^\d{4}-\d{2}$/.test(month) && (who === "client" ? clientId != null && theirs.length > 0 : picked.size > 0);
-  const make = async () => {
-    setBusy(true);
-    setError(null);
-    setSaved(null);
-    try {
-      setSaved(await api.makeReport(who === "client" ? { client_id: clientId, site_ids: [], month } : { client_id: null, site_ids: [...picked], month }));
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const open = (path: string) => api.openFile(path).catch((e) => setError(String(e)));
+  const ofMonth = (m: string) => monthName(`${m}-01`);
+  const start = (ask: Partial<ReportAsk>, name: string, from: string, again: number | null = null) =>
+    setMaking({ ask: { client_id: null, site_ids: [], month, zone: Intl.DateTimeFormat().resolvedOptions().timeZone ?? "", ...ask }, name, from, again });
+  if (making)
+    return (
+      <ReportEditor
+        {...making}
+        sites={sites}
+        onHead={onHead}
+        onSaved={reload}
+        onBack={() => {
+          setMaking(null);
+          // Back to the button that opened it.
+          requestAnimationFrame(() => document.getElementById(making.from)?.focus());
+        }}
+      />
+    );
 
-  if (sites.length === 0) {
+  if (sites.length === 0)
     return (
       <Page>
-        <Empty picture="sites" title="No sites yet">
-          <p>Add a site on Sites, then make a report for it here.</p>
-        </Empty>
+        <section className="card">
+          <Empty picture="sites" title="No sites yet" action={<AddSiteButton onClick={onAdd} />}>
+            <p>Add a site first. Its report can be made from the next day on.</p>
+          </Empty>
+        </section>
       </Page>
     );
-  }
-  const client = clients.find((c) => c.id === clientId);
-  const on = who === "client" ? theirs : sites.filter((s) => picked.has(s.id));
-  const title = who === "client" ? client?.name ?? "Your client" : on.length === 1 ? on[0].name : "Website report";
-  const accent = brand?.report_accent || "#0d1411";
-  return (
-    <Page className="reports">
-      <div className="rep-split">
-        <div className="stack">
-          <section className="card" aria-labelledby="rep-make">
-            <div className="card-head">
-              <h2 id="rep-make">Make a report</h2>
-            </div>
-            <div className="card-body">
-              <div className="field">
-                <span id="rep-who">Which sites</span>
-                <div className="segmented" role="group" aria-labelledby="rep-who">
-                  <button type="button" aria-pressed={who === "client"} disabled={clients.length === 0} onClick={() => setWho("client")}>
-                    A client's sites
-                  </button>
-                  <button type="button" aria-pressed={who === "sites"} onClick={() => setWho("sites")}>
-                    Sites I pick
-                  </button>
-                </div>
-              </div>
-              {who === "client" ? (
-                <label className="field">
-                  <span>Client</span>
-                  <Select className="input" aria-label="Client" value={clientId ?? ""} onChange={(e) => setClientId(Number(e.target.value))}>
-                    {clients.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({plural(sites.filter((s) => s.client_id === c.id).length, "site")})
-                      </option>
-                    ))}
-                  </Select>
-                  <small>{clientId != null && theirs.length === 0 ? "This client has no sites yet. Give them some on Clients." : `Covers ${names(theirs)}`}</small>
-                </label>
-              ) : (
-                <fieldset className="field">
-                  <legend>Sites</legend>
-                  <ul className="plain">
-                    {sites.map((s) => (
-                      <li key={s.id}>
-                        <label className="row check">
-                          <input
-                            type="checkbox"
-                            checked={picked.has(s.id)}
-                            onChange={(e) => {
-                              const next = new Set(picked);
-                              if (e.target.checked) next.add(s.id);
-                              else next.delete(s.id);
-                              setPicked(next);
-                            }}
-                          />
-                          <SiteTile site={s} size="sm" />
-                          <span>{s.name}</span>
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
-                </fieldset>
-              )}
-              <div className="field">
-                <span>Month</span>
-                <DateInput type="month" aria-label="Month" value={month} max={lastMonth(new Date(Date.now() + 31 * 86_400_000))} onChange={(e) => setMonth(e.target.value)} />
-              </div>
-              <div>
-                <Button kind="primary" arrow disabled={!ready || busy} onClick={make}>
-                  {busy ? "Making the report…" : "Make the report"}
-                </Button>
-              </div>
-            </div>
-          </section>
-          <div role="status" className="notice">
-            {busy && <p className="quiet">Asking each site for its numbers…</p>}
-            {error && (
-              <p className="callout danger">
-                <Glyph name="x-circle" />
-                <span>{error}</span>
-              </p>
-            )}
-            {saved && <span className="sr-only">The report is ready.</span>}
-          </div>
-          {saved && (
-            <section className="card rep-ready" aria-labelledby="rep-ready">
-              <div className="card-body">
-                <h2 id="rep-ready">
-                  <span className="tile sm" aria-hidden="true">
-                    <Glyph name="check" />
-                  </span>
-                  {monthName(month)} report on {saved.sites} site{saved.sites === 1 ? "" : "s"} is ready
-                </h2>
-                <p className="dim">Saved as a PDF and a web page in Downloads.</p>
-                <div className="row">
-                  <Button arrow small kind="soft" onClick={() => open(saved.pdf)}>
-                    Open the PDF
+  if (!clients) return <Skeleton label="Loading your clients…" />;
+
+  const picker = picking && (
+    <PickSites
+      sites={sites}
+      onClose={() => setPicking(false)}
+      onPick={(ids) => {
+        setPicking(false);
+        start({ site_ids: ids }, ids.length === 1 ? (sites.find((s) => s.id === ids[0])?.name ?? "") : "Website report", "rp-pick");
+      }}
+    />
+  );
+  const open = (p: PastReport) => api.openFile(p.pdf).catch(fail);
+  const tabs = (
+    <Tabs
+      label="Reports"
+      idBase="rp"
+      value={tab}
+      onChange={setTab}
+      tabs={[
+        { id: "make", label: "Make reports" },
+        { id: "past", label: "Past reports" },
+      ]}
+    />
+  );
+  if (tab === "past")
+    return (
+      <Page>
+        {tabs}
+        <div className="stack" role="tabpanel" id="rp-panel" aria-labelledby="rp-tab-past">
+          {past.length === 0 ? (
+            <section className="card">
+              <Empty
+                title="No past reports"
+                action={
+                  <Button arrow onClick={() => setTab("make")}>
+                    Make a report
                   </Button>
-                  <Button arrow small kind="soft" onClick={() => open(saved.html)}>
-                    Open the web page
-                  </Button>
-                  <Button small className="ghost" onClick={() => api.showFile(saved.pdf).catch((e) => setError(String(e)))}>
-                    Show in folder
-                    <Glyph name="folder" />
-                  </Button>
-                </div>
-                {saved.notes.length > 0 && (
-                  <div className="callout warning">
-                    <Glyph name="alert" />
-                    <div>
-                      <p>Left out:</p>
-                      <ul>
-                        {saved.notes.map((n) => (
-                          <li key={n}>{n}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-                )}
-              </div>
+                }
+              >
+                <p>Each report you save is listed here, so you can open it or make it again.</p>
+              </Empty>
             </section>
-          )}
-          <p className="dim rep-foot">
-            Search numbers are in the report when they're on in Settings. Branding, the footer line and data sources live in{" "}
-            <button type="button" className="link go" onClick={onSettings}>
-              Settings
-            </button>
-            .
-          </p>
-        </div>
-        <section className="card rep-well" aria-label={saved ? "The report" : "What the report looks like"}>
-          {saved ? (
-            // Same origin so assistive tech and axe can read it; no scripts run in it.
-            <iframe className="preview" title="Report preview" sandbox="allow-same-origin" srcDoc={saved.preview} />
           ) : (
-            <div className="rep-page" style={{ ["--accent-r" as string]: accent }}>
-              <header>
-                <div>
-                  <span className="label">Monthly report · {monthName(month)}</span>
-                  <b>{title}</b>
-                  <span>{on.length ? names(on) : "Pick the sites to report on"}</span>
-                </div>
-                <span className="biz">{brand?.report_name || "[Your business name]"}</span>
-              </header>
-              <b className="rep-h">What it covers</b>
-              <ul>
-                {COVERS.map((c) => (
-                  <li key={c}>
-                    <Glyph name="check" />
-                    {c}
-                  </li>
-                ))}
-              </ul>
-              <p className="dim">The numbers are read from each site when you make the report.</p>
-              {(brand?.report_footer || !brand?.white_label) && (
-                <footer>
-                  <span>{brand?.report_footer || "[Line at the bottom of each page]"}</span>
-                  {!brand?.white_label && <span>Made with WP Sites HQ</span>}
-                </footer>
-              )}
-            </div>
+            <>
+              <section className="card tablewrap">
+                <table className="t rp-list rp-past" aria-label="Past reports" aria-describedby="rp-past-note">
+                  <colgroup>
+                    <col className="c-fill" />
+                    <col className="c-text" />
+                    <col className="c-num" />
+                    <col className="c-wide" />
+                    <col className="c-act-lg" />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th>Client</th>
+                      <th>Month</th>
+                      <th className="r">Sites</th>
+                      <th>Saved</th>
+                      <th>
+                        <span className="sr-only">Actions</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {past.map((p) => {
+                      const name = p.client || "Picked sites";
+                      return (
+                        <tr key={p.id}>
+                          <td>
+                            <b className="name cut" data-tip={name}>
+                              {name}
+                            </b>
+                          </td>
+                          <td>{ofMonth(p.month)}</td>
+                          <td className="r">{p.sites}</td>
+                          <td>{p.here ? dayTime(p.made_at) : <Status tone="warning">File moved or deleted</Status>}</td>
+                          <td className="act">
+                            <div className="rowacts">
+                              {p.here && (
+                                <Button small className="ghost" aria-label={`Open: ${name}, ${ofMonth(p.month)}`} onClick={() => open(p)}>
+                                  Open
+                                </Button>
+                              )}
+                              <Button small id={`rp-again-${p.id}`} aria-label={`Make again: ${name}, ${ofMonth(p.month)}`} onClick={() => start({ client_id: p.client_id, month: p.month }, p.client || "Website report", `rp-again-${p.id}`, p.id)}>
+                                Make again
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </section>
+              <p className="rp-kept" id="rp-past-note">
+                Make again reads the month from your sites once more and keeps the sections and words you chose. The old file stays where it is.
+              </p>
+            </>
           )}
+        </div>
+      </Page>
+    );
+
+  if (clients.length === 0)
+    return (
+      <Page>
+        {past.length > 0 && tabs}
+        <section className="rp-first">
+          <div>
+            <h2>Send clients a report they will read</h2>
+            <p>One short document a month: whether the site stayed up, what you updated, what you fixed and what you suggest next. The numbers come from your sites. The words are yours.</p>
+            <p>Reports are made for a client, so add one and choose their sites.</p>
+            <div className="row">
+              <Button kind="primary" disc="plus" onClick={onClients}>
+                Add a client
+              </Button>
+              <Button id="rp-pick" onClick={() => setPicking(true)}>
+                Pick sites instead
+              </Button>
+            </div>
+          </div>
+          <Example />
         </section>
-      </div>
+        {picker}
+      </Page>
+    );
+
+
+  const word = ofMonth(month).split(" ")[0];
+  return (
+    <Page>
+      {tabs}
+      <section className="card tablewrap" role="tabpanel" id="rp-panel" aria-labelledby="rp-tab-make">
+        <div className="card-head">
+          <h2 id="rp-clients">Clients</h2>
+          <div className="rp-month">
+            <DateInput type="month" aria-label="Month" value={month} max={ym(new Date())} note={`${monthName(new Date()).split(" ")[0]} runs to today`} onChange={(e) => setMonth(e.target.value)} />
+          </div>
+        </div>
+        <table className="t rp-list" aria-labelledby="rp-clients">
+          <colgroup>
+            <col className="c-fill" />
+            <col className="c-text" />
+            <col className="c-act-lg" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th>Client</th>
+              <th>{word} report</th>
+              <th>
+                <span className="sr-only">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {clients.map((c) => {
+              const own = sites.filter((s) => s.client_id === c.id);
+              const made = past.find((p) => p.client_id === c.id && p.month === month);
+              const names = own.map((s) => s.name).join(", ");
+              const make = () => start({ client_id: c.id }, c.name, `rp-make-${c.id}`);
+              return (
+                <tr key={c.id}>
+                  <td>
+                    <div className="rp-who">
+                      <SiteTile site={{ id: c.id - 1, name: c.name }} />
+                      <span>
+                        <b data-tip={c.name}>{c.name}</b>
+                        <small data-tip={own.length > 1 ? names : undefined}>{own.length === 0 ? "Choose their sites on Clients" : own.length === 1 ? "1 site" : `${own.length} sites: ${names}`}</small>
+                      </span>
+                    </div>
+                  </td>
+                  <td>
+                    {made ? (
+                      <Status pill tone={made.here ? "ok" : "warning"}>
+                        {made.here ? `Saved ${day(made.made_at)}` : "File moved or deleted"}
+                      </Status>
+                    ) : own.length === 0 ? (
+                      <Status pill tone="info">
+                        No sites yet
+                      </Status>
+                    ) : (
+                      <Status pill tone="unknown">
+                        Not made yet
+                      </Status>
+                    )}
+                  </td>
+                  <td className="act">
+                    <div className="rowacts">
+                      {made?.here && (
+                        <Button small className="ghost" aria-label={`Open the PDF: ${c.name}`} onClick={() => open(made)}>
+                          Open the PDF
+                        </Button>
+                      )}
+                      {own.length === 0 ? (
+                        <Button small arrow aria-label={`Open Clients to choose sites for ${c.name}`} onClick={onClients}>
+                          Open Clients
+                        </Button>
+                      ) : (
+                        <Button small arrow={!made} id={`rp-make-${c.id}`} aria-label={`${made ? "Make again" : "Make the report"}: ${c.name}`} onClick={make}>
+                          {made ? "Make again" : "Make the report"}
+                        </Button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <div className="card-foot">
+          <span className="rp-kept">Want a report on sites from different clients, or on none?</span>
+          <button type="button" className="link" id="rp-pick" onClick={() => setPicking(true)}>
+            Pick sites
+          </button>
+        </div>
+      </section>
+      {picker}
     </Page>
   );
 }
+
+function PickSites({ sites, onClose, onPick }: { sites: Site[]; onClose: () => void; onPick: (ids: number[]) => void }) {
+  const [picked, setPicked] = useState<number[]>([]);
+  return (
+    <Sheet
+      dialog
+      title="Pick sites"
+      intro="For a report that isn't one client's sites."
+      onClose={onClose}
+      footer={
+        <>
+          <span className="sum" role="status">
+            {picked.length ? plural(picked.length, "site") : "No sites picked"}
+          </span>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" arrow disabled={!picked.length} onClick={() => onPick(picked)}>
+            Make the report
+          </Button>
+        </>
+      }
+    >
+      <fieldset className="field rp-pick">
+        <legend className="sr-only">Sites</legend>
+        <ul className="plain">
+          {sites.map((s) => (
+            <li key={s.id}>
+              <label className="row check">
+                <input type="checkbox" checked={picked.includes(s.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, s.id] : picked.filter((id) => id !== s.id))} />
+                <SiteTile site={s} size="sm" />
+                <span className="grow">{s.name}</span>
+                <small className="dim">{s.client || "No client"}</small>
+              </label>
+            </li>
+          ))}
+        </ul>
+      </fieldset>
+    </Sheet>
+  );
+}
+
+/** The first page of a made-up report, drawn by the same code as a real one. */
+function Example() {
+  const [page, setPage] = useState<string | null>(null);
+  useEffect(() => {
+    api.reportExample().then(setPage, () => {});
+  }, []);
+  return (
+    <div className="ex">
+      <span className="tag">Example</span>
+      {page && <img className="paper" src={picture(page)} alt="The first page of an example report: a summary in a few sentences, then the month in figures." />}
+    </div>
+  );
+}
+
+/** An SVG for an <img>: nothing in it runs or loads anything there. */
+export const picture = (svg: string) => `data:image/svg+xml,${encodeURIComponent(svg)}`;

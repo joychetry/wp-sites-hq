@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Settings: how the app looks (remembered on this computer), how reports look,
+// Settings: how the app looks (remembered on this computer), where report numbers come from,
 // Search Console and AgentedSEO, and your site list in and out.
-import { ColorInput, FilePicker, Slider } from "../components/controls";
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { FilePicker, Slider } from "../components/controls";
+import { useEffect, useState, type ReactNode } from "react";
 import "../styles/screens/settings.css";
 import { api, useAppUpdate, useAutostart, type AppSettings, type GscStatus, type Imported } from "../api";
 import { Button, Glyph, type GlyphName } from "../components/ui";
@@ -109,7 +109,7 @@ function YourData() {
   );
 }
 
-/** Report branding, and the search numbers reports may add. Both integrations start off. */
+/** The search numbers reports may add. Both integrations start off. */
 function useReportSettings() {
   const [s, setS] = useState<AppSettings | null>(null);
   const [gsc, setGsc] = useState<GscStatus | null>(null);
@@ -140,51 +140,14 @@ function useReportSettings() {
 }
 type ReportSettings = ReturnType<typeof useReportSettings>;
 
-function Reports({ s, setS: set, busy, save }: ReportSettings & { s: AppSettings }) {
-  // This card saves on its button; the rest of the page applies at once, so say when something here waits.
-  const [dirty, setDirty] = useState(false);
-  const setS = (next: AppSettings) => {
-    set(next);
-    setDirty(true);
-  };
-  const accent = /^#[0-9a-f]{6}$/i.test(s.report_accent) ? s.report_accent : "#111111";
+function Reports({ onReports }: { onReports: () => void }) {
   return (
     <Card icon="file" title="Reports" id="set-reports">
-      <label className="field">
-        <span>Your business name</span>
-        <input className="input" placeholder="Shown at the top of every report" value={s.report_name} onChange={(e) => setS({ ...s, report_name: e.target.value })} />
-      </label>
-      <label className="field">
-        <span>Line at the bottom of each page</span>
-        <input className="input" placeholder="For example, your website and phone number" value={s.report_footer} onChange={(e) => setS({ ...s, report_footer: e.target.value })} />
-      </label>
-      <div className="field">
-        <span>Accent colour</span>
-        <ColorInput label="Accent colour" value={s.report_accent} onChange={(c) => setS({ ...s, report_accent: c })} />
-        <small>Use a colour code like #1F6FEB, or leave it empty for black.</small>
-      </div>
-      <label className="row check">
-        <input type="checkbox" checked={s.white_label} onChange={(e) => setS({ ...s, white_label: e.target.checked })} />
-        <span>White label: leave out &ldquo;Made with WP Sites HQ&rdquo;</span>
-      </label>
-      <div className="rpreview" aria-label="Preview" role="group">
-        <span className="label">Preview</span>
-        <div style={{ "--band": accent } as CSSProperties}>
-          <b>{s.report_name || "[Your business name]"}</b>
-          <span>Monthly report · your client</span>
-          {(s.report_footer || !s.white_label) && (
-            <small>
-              <span>{s.report_footer}</span>
-              {!s.white_label && <span>Made with WP Sites HQ</span>}
-            </small>
-          )}
-        </div>
-      </div>
-      <div className="row">
-        <Button kind="primary" arrow aria-label="Save report settings" disabled={busy} onClick={async () => (await save(s)) && setDirty(false)}>
-          Save
+      <p className="hint">Your logo, business name, colour and contact line are on the report itself: open a client&rsquo;s report, then Branding. You see each change on the real pages.</p>
+      <div className="row acts-row">
+        <Button small arrow onClick={onReports}>
+          Open Reports
         </Button>
-        {dirty && <span className="dim">Unsaved changes</span>}
       </div>
     </Card>
   );
@@ -431,9 +394,11 @@ type Props = {
   setTheme: (t: ThemeChoice) => void;
   density: Density;
   setDensity: (d: Density) => void;
+  /** Opens the Reports page: branding is set on a report. */
+  onReports: () => void;
 };
 
-export function Settings({ theme, setTheme, density, setDensity }: Props) {
+export function Settings({ theme, setTheme, density, setDensity, onReports }: Props) {
   const [pct, setPct] = useState(textSize);
   const rs = useReportSettings();
   return (
@@ -485,11 +450,13 @@ export function Settings({ theme, setTheme, density, setDensity }: Props) {
             </div>
           </Card>
           <ThisComputer />
-          {rs.s && <DataSources {...rs} s={rs.s} />}
           <YourData />
           <AppUpdate s={rs.s} save={rs.save} saving={rs.busy} />
         </div>
-        {rs.s && <Reports {...rs} s={rs.s} />}
+        <div className="stack">
+          <Reports onReports={onReports} />
+          {rs.s && <DataSources {...rs} s={rs.s} />}
+        </div>
       </div>
     </Page>
   );

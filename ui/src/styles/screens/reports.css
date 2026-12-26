@@ -1,27 +1,109 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Reports: the form and its result on the left, the report's page on the well at the right (design 15) */
-.rep-split { display: grid; grid-template-columns: minmax(0, 0.62fr) minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
-.reports .card-body { display: grid; gap: var(--sp-4); }
-.reports .field small { color: var(--text-3); }
-.reports .plain .row.check { gap: var(--sp-2); }
-.rep-ready h2 { display: flex; align-items: center; gap: 10px; margin: 0; font: 600 var(--fs)/1.4 var(--sans); }
-.rep-ready .row { flex-wrap: wrap; gap: var(--sp-2); }
-.rep-ready .link { display: inline-flex; align-items: center; gap: 6px; }
-.rep-foot { margin: 0; font-size: var(--fs-sm); }
-.rep-well { padding: var(--sp-5); background: var(--panel); }
-.rep-well .preview { height: 640px; }
-/* The report's own look: white paper whatever the theme, as the PDF prints. */
-.rep-page { display: grid; gap: var(--sp-3); max-width: 420px; margin: 0 auto; padding: var(--sp-5); border-radius: var(--radius-xs); background: #ffffff; color: #0d1411; box-shadow: var(--shadow-float); }
-.rep-page header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--sp-3); padding-bottom: var(--sp-3); border-bottom: 2px solid var(--accent-r); }
-.rep-page header > div { display: grid; gap: 2px; }
-.rep-page .label { color: #45524b; }
-.rep-page header b { font: 600 var(--fs-lg)/1.25 var(--display); letter-spacing: -0.02em; }
-.rep-page header span, .rep-page .dim, .rep-page footer { font-size: var(--fs-xs); color: #45524b; }
-.rep-page .biz { font-weight: 600; color: #0d1411; text-align: right; white-space: nowrap; }
-.rep-page .rep-h { font-size: var(--fs-sm); }
-.rep-page ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--fs-sm); }
-.rep-page li { display: flex; align-items: center; gap: 8px; }
-.rep-page li .glyph { width: 14px; height: 14px; color: #01824c; }
-.rep-page footer { display: flex; justify-content: space-between; gap: var(--sp-3); padding-top: var(--sp-2); border-top: 1px solid #dde3df; }
-@media (max-width: 900px) { .rep-split { grid-template-columns: minmax(0, 1fr); } }
-.reports .segmented button { white-space: nowrap; }
+/* Reports: the clients and the past reports, then a report being made: its pages and one panel with what is in it */
+.phead .crumb { justify-self: start; margin-left: calc(-1 * var(--sp-1)); }
+.phead h1[tabindex="-1"]:focus { outline: none; }
+.rp-month { display: flex; align-items: center; gap: var(--sp-2); }
+.rp-month .dt-btn { height: var(--control); border-radius: var(--radius-pill); min-width: 176px; border-color: var(--control-line); }
+.rp-who { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+.rp-who > span:last-child { min-width: 0; }
+.rp-who b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.rp-who small { display: block; color: var(--text-3); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; }
+.card .rp-list td { height: 64px; }
+[data-density="compact"] .card .rp-list td { height: 52px; }
+.rp-past .name { max-width: 100%; }
+.rp-list col.c-act-lg { width: 15.5rem; }
+.rp-list:not(.rp-past) col.c-text { width: 12.5rem; }
+.rp-list col.c-wide { width: 12rem; }
+.rp-kept { margin: 0; font-size: var(--fs-sm); color: var(--text-3); }
+.rp-pick .row.check { flex-wrap: nowrap; }
+.rp-pick .grow { min-width: 0; overflow-wrap: anywhere; }
+
+/* The editor. It fills the window's height; the pages and the panel scroll on their own. */
+.page.with-side.rp-edit { padding-bottom: var(--sp-5); height: 100%; }
+.page.with-side.rp-edit > :is(.rp-view, .rp-panel) { min-height: 0; height: 100%; max-height: 100%; }
+.rp-view { display: grid; grid-template-rows: auto minmax(0, 1fr); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); overflow: hidden; }
+.rp-tools { display: flex; align-items: center; gap: var(--sp-1); min-height: 48px; padding: 0 var(--sp-2) 0 var(--sp-4); background: var(--bg); border-bottom: 1px solid var(--line); font-size: var(--fs-sm); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.rp-tools > span { flex: 1; }
+.rp-tools .segmented { margin: 0 0 0 var(--sp-1); padding: 2px; }
+.rp-tools .segmented button { height: 26px; padding: 0 11px; font-size: var(--fs-sm); }
+.rp-scroll { overflow: auto; padding: var(--sp-5); display: grid; justify-content: safe center; align-content: start; gap: var(--sp-4); overscroll-behavior: contain; }
+.rp-scroll:focus-visible { outline-offset: -3px; }
+.rp-scroll.fit { grid-template-columns: minmax(0, calc(var(--w) * 1.1)); }
+/* Paper is white in both themes, as it prints. */
+.rp-paper { display: block; width: var(--w); aspect-ratio: var(--r); background: #ffffff; box-shadow: var(--shadow-float); }
+.fit .rp-paper { width: 100%; }
+.rp-panel { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+.rp-tab { padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--line); min-width: 0; }
+.rp-panel .segmented { width: 100%; max-width: none; margin: 0; }
+.rp-panel .segmented button { flex: 1; justify-content: center; padding: 0 6px; }
+.rp-in { overflow: auto; padding: var(--sp-4) 20px 20px; display: grid; align-content: start; gap: var(--sp-4); overscroll-behavior: contain; }
+.rp-panel .field { margin: 0; min-width: 0; }
+.rp-panel .field small { line-height: 1.45; }
+.rp-warn p { margin: 0 0 var(--sp-1); }
+.rp-warn ul { margin: 0 0 var(--sp-2); padding-left: 1.1em; overflow-wrap: anywhere; }
+.rp-warn .btn { margin-top: var(--sp-1); }
+.rp-note:not(:empty) { padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.rp-sec { display: grid; gap: 2px; }
+.rp-sec h3 { margin: 0 0 var(--sp-1); }
+.rp-sec ul { list-style: none; margin: 0 -8px; padding: 0; }
+.rp-sec li { display: flex; align-items: center; gap: var(--sp-2); min-height: 36px; padding: 0 4px 0 8px; border-radius: var(--radius); }
+.rp-sec li:hover { background: var(--panel); }
+.rp-sec label { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-2); min-height: 32px; cursor: pointer; }
+.rp-sec .dead label { cursor: default; }
+.rp-sec small { color: var(--text-3); font-size: var(--fs-xs); margin-left: auto; text-align: right; }
+.rp-sec li:is(.fixed, .dead) { padding-right: 8px; }
+.rp-sec li.off label > span { color: var(--text-3); }
+.rp-sec .icon-btn { width: 26px; height: 26px; }
+.rp-sec .icon-btn .glyph { width: 14px; height: 14px; }
+.rp-sec .down .glyph { transform: rotate(180deg); }
+.rp-panel textarea { field-sizing: content; min-height: 62px; max-height: 300px; }
+.rp-logo { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); padding: 10px 10px 10px 14px; border: 1px solid var(--line-ui); border-radius: var(--radius); background: #ffffff; }
+.rp-logo img { display: block; height: 32px; max-width: 100%; object-fit: contain; object-position: left center; }
+/* On white in both themes, like the paper the logo goes on. */
+.rp-logo .btn { background: #ffffff; color: #0d1411; border-color: #c7cfca; }
+.rp-logo .btn:hover { background: #f6f8f7; }
+.rp-nexts { display: grid; gap: var(--sp-3); }
+.rp-next { display: grid; gap: var(--sp-2); padding-bottom: var(--sp-3); border-bottom: 1px solid var(--line); }
+.rp-next .row { gap: var(--sp-1); flex-wrap: nowrap; }
+
+/* Reading the sites */
+.rp-read { width: 420px; max-width: 100%; margin: 12vh auto 0; display: grid; gap: var(--sp-4); }
+.rp-read h2 { margin: 0; font: 600 var(--fs-lg)/1.3 var(--display); letter-spacing: -0.02em; }
+.rp-read p { margin: 0; }
+.rp-read ul { list-style: none; margin: 0; padding: 0; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.rp-read li { display: flex; align-items: center; gap: var(--sp-3); min-height: 52px; padding: 0 var(--sp-4); border-top: 1px solid var(--line); }
+.rp-read li:first-child { border: 0; }
+.rp-read li b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.rp-read li .st, .rp-read li .busy { margin-left: auto; flex: none; font-size: var(--fs-sm); color: var(--text-2); }
+.busy { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.busy .glyph { width: 14px; height: 14px; color: var(--accent); animation: spin 1s linear infinite; }
+
+/* No clients yet: what a report is, beside a real one */
+.rp-first { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; min-height: 460px; }
+.rp-first > div:first-child { padding: 56px var(--sp-7); display: grid; align-content: center; gap: var(--sp-4); }
+.rp-first h2 { margin: 0; font: 600 var(--fs-xl)/1.2 var(--display); letter-spacing: -0.025em; text-wrap: balance; }
+.rp-first p { margin: 0; color: var(--text-2); font-size: var(--fs-md); line-height: 1.5; }
+.rp-first .row { flex-wrap: wrap; }
+.rp-first .ex { position: relative; background: var(--panel); border-left: 1px solid var(--line); overflow: hidden; }
+.rp-first .paper { position: absolute; top: 56px; left: var(--sp-7); width: 492px; box-shadow: var(--shadow-float); }
+.rp-first .tag { position: absolute; left: var(--sp-7); top: 20px; background: var(--bg); border: 1px solid var(--line); }
+
+@media (max-width: 1100px) {
+  /* The kit stacks the panel under the page here. The report keeps both in view. */
+  .page.with-side.rp-edit { grid-template-columns: minmax(0, 1fr) 272px; grid-template-rows: minmax(0, 1fr); align-content: stretch; overflow: hidden; }
+  .page.with-side.rp-edit > .insp { overflow: hidden; width: 272px; max-height: 100%; }
+  .rp-past col:nth-child(2) { width: 8.25rem; }
+  .rp-past col:nth-child(3) { width: 4.5rem; }
+  .rp-past col.c-wide { width: 11.5rem; }
+  .rp-past col.c-act-lg { width: 11rem; }
+  .rp-scroll { padding: var(--sp-4); }
+  .rp-in { padding-inline: var(--sp-4); }
+  .rp-first > div:first-child { padding: var(--sp-6); }
+}
+@media (max-width: 900px) {
+  .page.with-side.rp-edit { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; overflow: visible; }
+  .page.with-side.rp-edit > .rp-view { height: 80vh; }
+  .page.with-side.rp-edit > .insp { height: auto; width: auto; max-height: none; }
+  .rp-first { grid-template-columns: 1fr; }
+  .rp-first .ex { min-height: 420px; border-left: 0; border-top: 1px solid var(--line); }
+}

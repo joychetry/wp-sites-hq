@@ -58,7 +58,7 @@ const DATA: Partial<Record<string, (sites: Site[]) => unknown>> = {
   Users: (sites) => sites.filter((s) => !peopleBlocked(s, "get-users")).map((s) => api.users(s.id, "")),
   Comments: (sites) => sites.filter((s) => !peopleBlocked(s, "get-comments")).map((s) => api.comments(s.id, "pending")),
   Clients: () => [api.clients(), api.costs()],
-  Reports: () => [api.appSettings(), api.clients()],
+  Reports: () => [api.clients()],
   Settings: () => [api.appSettings(), api.gscStatus()],
 };
 

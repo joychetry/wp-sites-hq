@@ -15,6 +15,7 @@ import { attention, leaveGuard, nowOffline, OFFLINE, planTitle, summary, toFix, 
 import { preload, prefetchIdle, SCREENS as S } from "./preload";
 import { JobSheet, type PlanRow, type SheetState } from "./components/JobSheet";
 import type { View } from "./screens/Matrix";
+import type { ReportHead } from "./screens/Reports";
 
 export type { CoreStatus };
 
@@ -69,9 +70,9 @@ const ABOUT: Record<Section, string> = {
   Security: "Known vulnerabilities across your sites, fixed in one place.",
   Clients: "Who owns which sites, and what each one costs you and earns you.",
   Store: "WooCommerce sales and stock, site by site.",
-  Reports: "A monthly client report, as a PDF and a web page, with your branding.",
+  Reports: "A monthly report for each client, with your branding.",
   AI: "Confirm what AI agents plan to change, and decide which sites they can reach. Nothing runs without your OK.",
-  Settings: "How the app looks, how your reports are branded, where numbers come from, and your data.",
+  Settings: "How the app looks, where report numbers come from, and your data.",
 };
 // Plugins and Themes read differently when grouped; the grid keeps ABOUT's line.
 const GROUPED_ABOUT = (noun: string, view: Exclude<View, "grid">) =>
@@ -91,6 +92,13 @@ export default function App() {
   const [section, setSectionNow] = useState<Section>("Overview");
   // The Plugins or Themes view, told by the screen, for the line under the title.
   const [mxView, setMxView] = useState<View>("grid");
+  // A report being made takes over the page head: whose it is, and the way back to the list.
+  const [report, setReport] = useState<ReportHead | null>(null);
+  const reporting = !!report;
+  useEffect(() => {
+    // The page changed under the button that opened it: start at the new title.
+    if (reporting) document.querySelector<HTMLElement>(".phead h1")?.focus();
+  }, [reporting]);
   // Anything that would close the editor asks first while it has unsaved changes.
   const guarded = (go: () => void) => (leaveGuard.ask ? leaveGuard.ask(go) : go());
   // What a palette find opens its page on; any other way onto a page clears it.
@@ -435,7 +443,7 @@ export default function App() {
     body = (
       <Skeleton label="Loading your sites…" />
     );
-  } else if (all.length === 0 && !["Overview", "Sites", "Settings", "AI", "Clients"].includes(section)) {
+  } else if (all.length === 0 && !["Overview", "Sites", "Settings", "AI", "Clients", "Reports"].includes(section)) {
     body = (
       <Page>
         <section className="card">
@@ -513,11 +521,12 @@ export default function App() {
   } else if (section === "Store") {
     body = <S.Store sites={scoped} onPlan={plan} />;
   } else if (section === "Reports") {
-    body = <S.Reports sites={scoped} onSettings={() => setSection("Settings")} />;
+    // Every site, whatever the bar shows: a client's report with a site left out would mislead.
+    body = <S.Reports sites={all} onHead={setReport} onAdd={() => setAdding({})} onClients={() => setSection("Clients")} />;
   } else if (section === "AI") {
     body = <S.Ai tab={aiTab} sites={all} plans={plans ?? []} focusPlan={focusPlan} onWatch={(job) => setSheet({ title: job.title, jobId: job.id })} onApprovals={() => setSection("Classic Monks")} />;
   } else {
-    body = <S.Settings theme={choice} setTheme={setChoice} density={density} setDensity={setDensity} />;
+    body = <S.Settings theme={choice} setTheme={setChoice} density={density} setDensity={setDensity} onReports={() => setSection("Reports")} />;
   }
 
   return (
@@ -654,13 +663,18 @@ export default function App() {
           <header className="phead">
             <div className={section === "Classic Monks" ? "marked" : undefined}>
               {section === "Classic Monks" && <CmLogo />}
-              <h1>{section}</h1>
+              {report && (
+                <Button small back className="ghost crumb" onClick={report.back}>
+                  Back to all reports
+                </Button>
+              )}
+              <h1 tabIndex={report ? -1 : undefined}>{report?.title ?? section}</h1>
               <p>
-                {section === "Overview" && all.length > 0 && live
+                {report?.about ?? (section === "Overview" && all.length > 0 && live
                   ? sentence
                   : (section === "Plugins" || section === "Themes") && mxView !== "grid"
                     ? GROUPED_ABOUT(section === "Plugins" ? "plugin" : "theme", mxView)
-                    : ABOUT[section]}
+                    : ABOUT[section])}
               </p>
             </div>
             <div className="phead-acts" ref={setHeadSlot}>

@@ -149,8 +149,8 @@ test("month: a year of months, later ones off past the limit", () => {
   const seen: string[] = [];
   render(<DateInput type="month" aria-label="Month" value="2026-09" max="2026-10" onChange={(e) => seen.push(e.target.value)} />);
   fireEvent.click(screen.getByRole("button", { name: "Month: September 2026. Choose a month" }));
-  expect(screen.getByRole("button", { name: "November 2026" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "October 2026" }));
+  expect(screen.getByRole("button", { name: "Nov 2026" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Oct 2026" }));
   expect(seen).toEqual(["2026-10"]);
 });
 
