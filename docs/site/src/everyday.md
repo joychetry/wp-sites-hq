@@ -30,7 +30,9 @@
   problem is told once with a notice on this computer, and new ones found together
   share one notice:
   - a site goes down, and once more when it is back up;
-  - a plugin or theme gets a known vulnerability (one rated low is listed, not told);
+  - WordPress, a plugin or a theme gets a known vulnerability (one rated low is
+    listed, not told). WordPress is one alert on each site, however many its
+    version has;
   - a certificate ends within 14 days, again at 3 days, and when it has ended;
   - a domain ends within 30 days, again at 7 days, and when it has ended;
   - a site needs you to sign in again.
@@ -39,6 +41,11 @@
   has stayed up for an hour. **Don't remind me** hides one problem until it is
   fixed. **Past** keeps what is over for 90 days. In Settings, under **Notices**,
   choose which kinds are told and send yourself a test notice.
+- **Security** compares each site's WordPress, plugins and themes with the known
+  vulnerabilities once a day. WordPress is one problem on each site, because one
+  update deals with all of them. Open the row for the full list; those that need
+  no account come first. It says which version your site is offered and how many
+  known vulnerabilities that one still has.
 - **Reports** makes a monthly report for each client. Pick the month, choose
   **Make the report**, and see the pages as they will be saved. Beside them, choose
   what is in the report, write your note and what you suggest next, and set your
