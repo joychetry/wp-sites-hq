@@ -128,11 +128,13 @@ export function Tooltips() {
       setTip(null);
     };
     const show = (el: HTMLElement) => {
+      // Gone, or without its tip, since the pointer came to rest on it.
+      if (!el.isConnected || !el.dataset.tip) return;
       const r = el.getBoundingClientRect();
       const up = r.bottom + 40 > innerHeight;
       owner.current = el;
       if (!el.hasAttribute("aria-describedby")) el.setAttribute("aria-describedby", "mc-tip");
-      setTip({ text: el.dataset.tip!, x: Math.min(Math.max(r.left + r.width / 2, 120), innerWidth - 120), y: up ? r.top - 6 : r.bottom + 6, up });
+      setTip({ text: el.dataset.tip, x: Math.min(Math.max(r.left + r.width / 2, 120), innerWidth - 120), y: up ? r.top - 6 : r.bottom + 6, up });
     };
     const over = (e: Event) => {
       const el = (e.target as Element).closest?.<HTMLElement>("[data-tip]");
