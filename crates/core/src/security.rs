@@ -39,6 +39,8 @@ pub struct Feeds {
     pub wordpress_org_images: Option<String>,
     /// The WP Sites HQ plugin's latest GitHub release (the API's `releases/latest`).
     pub plugin_release: String,
+    /// Asked in turn whether this computer is online, when no site answers. Any answer will do.
+    pub online: Vec<String>,
 }
 
 impl Default for Feeds {
@@ -61,6 +63,14 @@ impl Default for Feeds {
                 "http://127.0.0.1:9".into()
             } else {
                 "https://api.github.com/repos/joychetry/wp-sites-hq-plugin/releases/latest".into()
+            },
+            online: if cfg!(test) {
+                vec!["http://127.0.0.1:9".into()]
+            } else {
+                vec![
+                    "https://api.wordpress.org/".into(),
+                    "https://wordpress.org/".into(),
+                ]
             },
         }
     }

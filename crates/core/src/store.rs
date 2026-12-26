@@ -18,6 +18,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0009_business.sql"),
     include_str!("../migrations/0010_site_icon.sql"),
     include_str!("../migrations/0011_plan_agent_app.sql"),
+    include_str!("../migrations/0012_uptime_failed_at.sql"),
 ];
 
 /// Schema version this build writes.
@@ -145,6 +146,35 @@ mod tests {
             .query_row("SELECT count(*) FROM job_items", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 0, "items still go with their job");
+    }
+
+    #[test]
+    fn uptime_history_from_version_11_stays_valid() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("monks.db");
+        let conn = Connection::open(&path).unwrap();
+        for sql in &MIGRATIONS[..11] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 11).unwrap();
+        conn.execute_batch(
+            "INSERT INTO sites (id, url, name, mode, api_url) VALUES (1, 'https://a.test', 'A', 'basic', 'x');
+             INSERT INTO uptime (site_id, at, up, status, ms, error)
+             VALUES (1, 100, 1, 200, 40, ''), (1, 400, 0, 503, 9, 'The home page answered 503.');",
+        )
+        .unwrap();
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        let rows: Vec<(i64, bool, u16, Option<i64>)> = store
+            .conn()
+            .prepare("SELECT at, up, status, failed_at FROM uptime ORDER BY at")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(rows, [(100, true, 200, None), (400, false, 503, None)]);
     }
 
     #[test]
