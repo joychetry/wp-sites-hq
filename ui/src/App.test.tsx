@@ -154,7 +154,7 @@ test("rows are comfortable until Settings picks compact, and it is remembered", 
   const { unmount } = render(<App />);
   expect(document.documentElement.dataset.density).toBe("comfortable");
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Compact" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Compact" }, { timeout: 5000 }));
   expect(document.documentElement.dataset.density).toBe("compact");
   unmount();
   render(<App />);

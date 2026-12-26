@@ -12,6 +12,7 @@ import { ago, api, neverSignedIn, signInWord, useInventory, type Entry, type Job
 import { Button, Details, Glyph, HeadActions, Status } from "../components/ui";
 import { Sheet } from "../components/Sheet";
 import { SiteTile } from "../components/SiteTile";
+import { HeldPill } from "../components/Held";
 import { ChangeTile } from "../components/PkgTile";
 import { said } from "./Overview";
 import { showApprovals, toolLabel } from "./ClassicMonks";
@@ -207,6 +208,11 @@ function Plans({ plans: all, sites, onWatch, focusPlan, onConnect }: PlansProps)
                             {i.label}
                           </span>
                           <Diff from={i.from_version} to={i.to_version} />
+                          {i.held && (
+                            <span className="plan-held">
+                              <HeldPill held={i.held} /> It won&rsquo;t run while it is on hold.
+                            </span>
+                          )}
                         </div>
                       ))}
                     </li>

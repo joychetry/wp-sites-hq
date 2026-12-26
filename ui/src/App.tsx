@@ -12,7 +12,7 @@ import { Select } from "./components/controls";
 import { Page } from "./components/page";
 import { AddSite, ANY_PLUGIN } from "./screens/AddSite";
 import { Install, type InstallStart } from "./screens/Install";
-import { attention, endings, leaveGuard, nowOffline, OFFLINE, planTitle, securityFixes, summary, toFix, updatesOf, withMonitors } from "./fleet";
+import { attention, endings, heldOf, leaveGuard, nowOffline, OFFLINE, planTitle, securityFixes, summary, toFix, updatesOf, withMonitors } from "./fleet";
 import { preload, prefetchIdle, SCREENS as S } from "./preload";
 import { JobSheet, type PlanRow, type SheetState } from "./components/JobSheet";
 import { ConnectionCheck, type CheckUse } from "./components/ConnectionCheck";
@@ -307,6 +307,8 @@ export default function App({ open: opened }: { open?: Open }) {
     setAlerting(false);
     if (a.kind === "sign_in") return signInAgain(a.site_id!);
     if (!scoped.some((s) => s.id === a.site_id)) guarded(() => setScope(""));
+    if (a.kind === "broke") return openSite(a.site_id!);
+    if (a.kind === "missed") return setSection("Updates");
     setSection(a.kind === "vulnerability" ? "Security" : "Monitoring");
   };
   // A site from a list has nothing to renew yet: it is added for real by its first sign-in.
@@ -353,7 +355,7 @@ export default function App({ open: opened }: { open?: Open }) {
       group: "Actions",
       label: waiting.length ? `Update everything waiting (${waiting.length})` : "Update everything waiting (nothing now)",
       icon: "download",
-      run: () => (waiting.length ? plan(planTitle(waiting), waiting) : setSection("Updates")),
+      run: () => (waiting.length ? plan(planTitle(waiting), [...waiting, ...scoped.flatMap((s) => heldOf(s, inv.get(s.id)))]) : setSection("Updates")),
     },
     { id: "install", group: "Actions", label: "Install a plugin", icon: "plug", run: () => setInstalling(true) },
     {
@@ -523,7 +525,7 @@ export default function App({ open: opened }: { open?: Open }) {
       />
     );
   } else if (section === "Updates") {
-    body = <S.Updates sites={scoped} inventory={inv} reports={reports ?? []} onPlan={(t, r) => plan(t, r)} />;
+    body = <S.Updates sites={scoped} inventory={inv} reports={reports ?? []} onPlan={(t, r) => plan(t, r)} onJob={(j) => setSheet({ title: j.title, jobId: j.id })} />;
   } else if (section === "Plugins" || section === "Themes") {
     body = (
       <S.Matrix
@@ -562,7 +564,7 @@ export default function App({ open: opened }: { open?: Open }) {
   } else if (section === "AI") {
     body = <S.Ai tab={aiTab} sites={all} plans={plans ?? []} focusPlan={focusPlan} onWatch={(job) => setSheet({ title: job.title, jobId: job.id })} onApprovals={() => setSection("Classic Monks")} />;
   } else {
-    body = <S.Settings theme={choice} setTheme={setChoice} density={density} setDensity={setDensity} onReports={() => setSection("Reports")} onCheck={() => setConnecting({})} />;
+    body = <S.Settings theme={choice} setTheme={setChoice} density={density} setDensity={setDensity} onReports={() => setSection("Reports")} onCheck={() => setConnecting({})} sites={all} inventory={inv} onPlan={(t, r) => plan(t, r, "confirm")} />;
   }
 
   return (
@@ -720,6 +722,7 @@ export default function App({ open: opened }: { open?: Open }) {
         <JobSheet
           key={"jobId" in sheet ? sheet.jobId : sheet.title} state={sheet}
           sites={all}
+          inventory={inv}
           onShowOld={() => {
             setSheet(null);
             setSitesShow("old");

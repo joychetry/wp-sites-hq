@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the shell (App.tsx) needs from the screens, kept out of them so each screen loads as its own chunk.
-import { api, blocked, checkingAgain, neverSignedIn, NO_TOOLS, noTools, siteStatus, type Action, type Monitor, type Site, type SiteInventory } from "./api";
+import { api, blocked, checkingAgain, neverSignedIn, NO_TOOLS, noTools, siteStatus, type Action, type Change, type Held, type Monitor, type Site, type SiteInventory } from "./api";
 import type { PlanRow } from "./components/JobSheet";
 import { day } from "./format";
 
@@ -110,13 +110,31 @@ export const securityFixes = (reports: { site_id: number; vulnerabilities: { kin
   new Set(reports.flatMap((r) => r.vulnerabilities.map((v) => `${r.site_id} ${v.kind} ${v.id}`))).size;
 
 export type Kind = "WordPress" | "Plugin" | "Theme" | "Translations";
-export type Row = PlanRow & { key: string; kind: Kind; name: string; active?: boolean };
+export type Row = PlanRow & { key: string; kind: Kind; name: string; active?: boolean; held?: Held | null; auto?: boolean };
 
-/** Every update a site has waiting, as plan rows. */
-export function updatesOf(s: Site, inv: SiteInventory | undefined): Row[] {
+/** Every update a site has waiting that no update rule holds, as plan rows. Every count comes from these. */
+export const updatesOf = (s: Site, inv: SiteInventory | undefined) => offered(s, inv).filter((r) => !r.held);
+/** The updates of a site that wait or are ignored. */
+export const heldOf = (s: Site, inv: SiteInventory | undefined) => offered(s, inv).filter((r) => r.held);
+
+/** Why this change would not run now, by the update rules. */
+export function heldBy(change: Change, inventory: Map<number, SiteInventory> | undefined): Held | null {
+  const i = inventory?.get(change.site_id)?.inventory;
+  const a = change.action;
+  if (!i) return null;
+  if (a.do === "update_core") return i.wordpress_held ?? null;
+  if (a.do === "update_plugin") return i.plugins.find((p) => p.id === a.plugin)?.held ?? null;
+  if (a.do === "update_theme") return i.themes.find((t) => t.id === a.theme)?.held ?? null;
+  return null;
+}
+
+/** Whether it waits for the site's update window: everything that puts another version on it (fleet.rs, in_window). */
+export const inWindow = (a: Action) => /^(update_(plugin|theme|core|translations)|rollback_(plugin|theme))$/.test(a.do) || (a.do === "install_zip" && a.overwrite);
+
+function offered(s: Site, inv: SiteInventory | undefined): Row[] {
   if (!inv || blocked(s, inv) || !inv.inventory.updates_known) return [];
   const i = inv.inventory;
-  const row = (key: string, kind: Kind, name: string, action: Action, from: string | null, to: string | null, active?: boolean): Row => ({
+  const row = (key: string, kind: Kind, name: string, action: Action, from: string | null, to: string | null, held?: Held | null, active?: boolean, auto?: boolean): Row => ({
     key: `${s.id}:${key}`,
     kind,
     name,
@@ -126,16 +144,18 @@ export function updatesOf(s: Site, inv: SiteInventory | undefined): Row[] {
     from,
     to,
     active,
+    held,
+    auto,
     change: { site_id: s.id, action },
   });
   return [
-    ...(i.wordpress_update ? [row("core", "WordPress", "WordPress", { do: "update_core" }, i.wordpress, i.wordpress_update)] : []),
+    ...(i.wordpress_update ? [row("core", "WordPress", "WordPress", { do: "update_core" }, i.wordpress, i.wordpress_update, i.wordpress_held)] : []),
     ...i.plugins
       .filter((p) => p.update)
-      .map((p) => row(`p:${p.id}`, "Plugin", p.name, { do: "update_plugin", plugin: p.id }, p.version, p.update, p.active)),
+      .map((p) => row(`p:${p.id}`, "Plugin", p.name, { do: "update_plugin", plugin: p.id }, p.version, p.update, p.held, p.active, p.auto_update === true)),
     ...i.themes
       .filter((t) => t.update)
-      .map((t) => row(`t:${t.id}`, "Theme", t.name, { do: "update_theme", theme: t.id }, t.version, t.update, t.active)),
+      .map((t) => row(`t:${t.id}`, "Theme", t.name, { do: "update_theme", theme: t.id }, t.version, t.update, t.held, t.active)),
     ...(i.translations > 0
       ? [row("tr", "Translations", "Translations", { do: "update_translations" }, null, null)]
       : []),

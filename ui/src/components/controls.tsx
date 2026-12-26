@@ -770,7 +770,8 @@ export function parseTime(s: string): string | null {
   return h < 24 && min < 60 ? `${pad(h)}:${pad(min)}` : null;
 }
 
-export function TimeField({ value, onChange, label, disabled }: { value: string; onChange: (t: string) => void; label: string; disabled?: boolean }) {
+/** `onBad` hears whether what is written now isn't a time. */
+export function TimeField({ value, onChange, onBad, label, disabled }: { value: string; onChange: (t: string) => void; onBad?: (bad: boolean) => void; label: string; disabled?: boolean }) {
   const [draft, setDraft] = useState(value);
   const [bad, setBad] = useState(false);
   useEffect(() => {
@@ -794,10 +795,12 @@ export function TimeField({ value, onChange, label, disabled }: { value: string;
       onChange={(e) => {
         setDraft(e.target.value);
         setBad(false);
+        onBad?.(false);
       }}
       onBlur={() => {
         const t = parseTime(draft);
         setBad(!t);
+        onBad?.(!t);
         // Only a real change: the box shows hours and minutes, so passing through must not drop the seconds.
         if (t && t !== value) onChange(t);
       }}

@@ -49,9 +49,34 @@ export type Site = {
   folder_user: string | null;
   /** Pages loaded before and after each update, besides the home page: paths like /shop/. */
   check_pages: string[];
+  /** This site's own wait in days and update window; null or missing: as in Settings. */
+  update_wait?: number | null;
+  update_window?: UpdateWindow | null;
   /** Its monitors, joined in by the app (see `withMonitors`), so every page says the same about it. */
   monitor?: Monitor;
 };
+
+/** When updates may start, in this computer's time zone. Days: 1 is Monday. */
+export type UpdateWindow = { on: boolean; days: number[]; from: string; to: string };
+/** One thing a person decided about a plugin, a theme or a version of WordPress (crates/core/src/rules.rs). */
+export type Rule = {
+  id: number;
+  /** null: every site. */
+  site_id: number | null;
+  kind: "plugin" | "theme" | "core";
+  package: string;
+  rule: "ignore" | "no_wait";
+  /** null: every version. */
+  version: string | null;
+  name: string;
+  created_at: number;
+};
+/** `opens`: by site, when its update window opens; a site that can update now isn't in it. */
+export type Rules = { rules: Rule[]; opens: Record<string, number> };
+/** Why an update isn't run now, in the core's own words. */
+export type Held = { by: "ignored" | "waits" | "unknown"; reason: string; until?: string; note?: string; fixes: boolean; rules?: number[] };
+/** What changed between two versions, newest first. Plain text. */
+export type Changes = { releases: { version: string; date: string; text: string }[]; note: string; link: string | null };
 
 /** The hosting's folder password (HTTP Basic auth in front of the whole site). */
 export type CheckLevel = "ok" | "note" | "problem" | "skipped";
@@ -133,6 +158,11 @@ export type AppSettings = {
   auto_update: boolean;
   /** Which kinds a desktop notice is shown for. Off: listed under Alerts, not told. */
   notices: { down: boolean; vulnerability: boolean; certificate: boolean; domain: boolean; sign_in: boolean };
+  /** Days a new version waits before it is run, 0 to 30. */
+  update_wait: number;
+  /** Fixes for known vulnerabilities wait too. */
+  update_wait_fixes: boolean;
+  update_window: UpdateWindow;
 };
 /** One problem from when it opened to when it was over. The words are the core's own. */
 export type Alert = {
@@ -235,7 +265,7 @@ export type SavedReport = { id: number; pdf: string; html: string };
 /** `here`: the PDF is still where it was saved. */
 export type PastReport = { id: number; client_id: number | null; client: string; month: string; sites: number; made_at: number; pdf: string; html: string; here: boolean };
 export type GscStatus = { on: boolean; client: boolean; connected: boolean };
-export type Imported = { sites: number; clients: number; costs: number; not_connected: string[] };
+export type Imported = { sites: number; clients: number; costs: number; update_rules?: number; not_connected: string[] };
 
 export type Removed = { signed_out: boolean; message: string };
 
@@ -249,11 +279,14 @@ export type Item = {
   update: string | null;
   /** The version from before the last update, kept on the site: it can be put back. */
   kept_version?: string | null;
+  /** An update rule holds this update. */
+  held?: Held | null;
 };
 
 export type Inventory = {
   wordpress: string | null;
   wordpress_update: string | null;
+  wordpress_held?: Held | null;
   plugins: Item[];
   themes: Item[];
   translations: number;
@@ -303,6 +336,10 @@ export type JobItem = {
   blamed?: { plugin: string; name: string } | null;
   /** A failed update whose new version is installed all the same, so trying again does nothing. */
   landed?: boolean;
+  /** Waits for its site's update window, which opens then. */
+  queued_for?: number | null;
+  /** An update rule holds it as things are now: it would not run. */
+  held?: Held | null;
 };
 
 export type Job = {
@@ -684,6 +721,13 @@ export const api = {
   agentAccessOn: (id: number) => invoke<Site>("agent_access_on", { id }),
   agentAccessOff: (id: number) => invoke<Site>("agent_access_off", { id }),
   plansWaiting: () => invoke<Job[]>("plans_waiting"),
+  runJobNow: (id: number) => invoke<Job>("job_run_now", { id }),
+  cancelJob: (id: number) => invoke<Job>("job_cancel", { id }),
+  rules: () => invoke<Rules>("rules_list"),
+  addRule: (rule: Omit<Rule, "id" | "created_at">) => invoke<Rules>("rule_add", { rule }),
+  removeRule: (id: number) => invoke<Rules>("rule_remove", { id }),
+  setSiteRules: (id: number, wait: number | null, window: UpdateWindow | null) => invoke<Site>("site_set_rules", { id, wait, window }),
+  packageChanges: (kind: Rule["kind"], pkg: string, from: string, to: string) => invoke<Changes>("package_changes", { kind, package: pkg, from, to }),
   confirmPlan: (id: number) => invoke<Job>("plan_confirm", { id }),
   declinePlan: (id: number) => invoke<Job>("plan_decline", { id }),
   activityLog: (before?: number) => read<Entry[]>("activity_list", { before }),
@@ -754,7 +798,7 @@ export const api = {
 };
 
 // Any change made from here drops the warmed reads (see `warm`).
-const CHANGES = /^(add|cancel|connect|download|signInAgain|remove|check|set|refresh|scan|start|create|edit|trash|restore|untrash|save|upload|replace|stop|update|import|delete|send|moderate|reply|undo|agentAccess|confirm|decline|stage|make|gsc[A-Z])/;
+const CHANGES = /^(add|cancel|run|connect|download|signInAgain|remove|check|set|refresh|scan|start|create|edit|trash|restore|untrash|save|upload|replace|stop|update|import|delete|send|moderate|reply|undo|agentAccess|confirm|decline|stage|make|gsc[A-Z])/;
 for (const [name, f] of Object.entries(api) as [keyof typeof api, (...a: never[]) => unknown][])
   if (CHANGES.test(name)) (api as Record<string, unknown>)[name] = (...a: never[]) => (cool(), f(...a));
 
@@ -904,6 +948,15 @@ export function usePlans() {
 }
 
 /** One job, kept fresh while it runs. */
+/** Jobs with changes that still wait for an update window, newest first. */
+export function useQueued() {
+  const { data } = useLive(api.jobs, "jobs-changed");
+  return useMemo(() => (data ?? []).filter((j) => !j.finished_at && j.items.some(isQueued)), [data]);
+}
+export const isQueued = (i: JobItem) => i.state === "waiting" && i.queued_for != null;
+/** The rules, read again when one changes (the core says so as an inventory change). */
+export const useRules = () => useLive(api.rules, "inventory-changed");
+
 export function useJob(id: number) {
   const load = useCallback(() => api.job(id), [id]);
   const [job, setJob] = useState<Job | null>(null);

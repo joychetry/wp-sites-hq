@@ -5,11 +5,12 @@ import { dismiss, Empty, toast } from "../components/feedback";
 import { useConnectPlugin } from "../components/blocked";
 import { Combobox, SearchInput, Select, TagInput } from "../components/controls";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ago, api, basicPluginNote, connectionLabel, connectorInfo, connectorOf, hasTool, NO_TOOLS, oldPlugin, noteOf, neverSignedIn, noTools, signInWord, siteStatus, useInventory, type Folder, type Item, type PluginZip, type Site } from "../api";
+import { ago, api, basicPluginNote, connectionLabel, connectorInfo, connectorOf, hasTool, NO_TOOLS, oldPlugin, noteOf, neverSignedIn, noTools, signInWord, siteStatus, useInventory, type AppSettings, type Folder, type Item, type PluginZip, type Site } from "../api";
 import { AddSiteButton, Button, Glyph, HeadActions, Kbd, Logo, Status } from "../components/ui";
 import { SiteStatus, SiteTile } from "../components/SiteTile";
 import { Page, SidePanel, Toolbar } from "../components/page";
 import { updatesOf } from "./Updates";
+import { draftOf, draftProblem, RuleFields, rulesWords, type RuleDraft } from "../components/RuleFields";
 import { ANY_PLUGIN, FolderFields } from "./AddSite";
 import { attention, nowOffline, OFFLINE } from "../fleet";
 import "../styles/screens/sites.css";
@@ -298,7 +299,8 @@ export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain
               <tbody>
                 {rows.map((s) => {
                   const on = selected.has(s.id);
-                  const core = inventory?.get(s.id)?.inventory.wordpress_update;
+                  const has = inventory?.get(s.id)?.inventory;
+                  const core = has?.wordpress_held ? null : has?.wordpress_update;
                   const again = s.health !== "down" && (s.sign_in_again || noTools(s));
                   return (
                     <tr
@@ -751,6 +753,7 @@ function Inspector({ site: s, woo, groups, allTags, updates, connector, onCheck,
         />
       </section>
       <CheckPages site={s} woo={woo} onError={setError} />
+      {s.mode !== "basic" && <SiteRules key={s.id} site={s} onError={setError} />}
       <FolderSection site={s} onError={setError} />
       <section>
         <h3>
@@ -907,6 +910,70 @@ function CheckPages({ site: s, woo, onError }: { site: Site; woo: boolean; onErr
               <p className="dim-2">With an empty cart, checkout sends visitors to the cart, so it proves less than the shop page.</p>
             </>
           )}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** This site's own wait and update window, or the ones in Settings. */
+function SiteRules({ site: s, onError }: { site: Site; onError: (text: string) => void }) {
+  const [app, setApp] = useState<AppSettings | null>(null);
+  const [d, setD] = useState<RuleDraft | null>(null);
+  const [bad, setBad] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.appSettings().then(setApp, (e) => onError(String(e)));
+  }, []);
+  if (!app?.update_window) return null;
+  const own = s.update_wait != null || s.update_window != null;
+  const wait = s.update_wait ?? app.update_wait;
+  const window = s.update_window ?? app.update_window;
+  const problem = d && draftProblem(d, bad);
+  const save = async (to: RuleDraft | null) => {
+    setBusy(true);
+    try {
+      await api.setSiteRules(s.id, to ? Number(to.wait) : null, to ? to.window : null);
+      setD(null);
+      toast(to ? `Saved the update rules for ${s.name}.` : `${s.name} follows Settings again.`);
+    } catch (e) {
+      onError(String(e));
+    }
+    setBusy(false);
+  };
+  return (
+    <section>
+      <h3>Update rules</h3>
+      {d ? (
+        <>
+          <RuleFields value={d} onChange={setD} onBad={setBad} />
+          <div className="row">
+            <Button small onClick={() => setD(null)}>
+              Cancel
+            </Button>
+            <Button small kind="primary" disabled={busy || !!problem} onClick={() => save(d)}>
+              Save for this site
+            </Button>
+          </div>
+          <p className="err reserve rules-err" role="status">
+            {problem}
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="dim-2">
+            {own ? "Only for this site." : "As in Settings."} {rulesWords(wait, window)}
+          </p>
+          <div className="row">
+            <Button small onClick={() => setD(draftOf(wait, window))}>
+              {own ? "Change" : "Change for this site"}
+            </Button>
+            {own && (
+              <Button small className="ghost" disabled={busy} onClick={() => save(null)}>
+                Use the rules in Settings
+              </Button>
+            )}
+          </div>
         </>
       )}
     </section>

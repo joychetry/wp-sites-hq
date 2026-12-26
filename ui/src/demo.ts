@@ -3,7 +3,7 @@
 // core or an AI app can see. Reads are answered from this file; anything that would do something says no.
 import { version } from "../package.json";
 import { DEMO_SAYS } from "./start";
-import type { Alert, AppSettings, Client, CoreStatus, Entry, Item, Monitor, SecurityReport, Site, SiteInventory } from "./api";
+import type { Alert, AppSettings, Changes, Client, CoreStatus, Entry, Held, Item, Monitor, Rules, SecurityReport, Site, SiteInventory } from "./api";
 
 const TOOLS = ["get-hq-status", "update-plugin", "rollback-plugin", "activate-plugin", "deactivate-plugin", "uninstall-plugin", "install-plugin", "update-theme", "activate-theme", "update-core", "list-post-types", "get-users", "get-comments", "create-login-link"];
 
@@ -51,7 +51,10 @@ export function demoSites() {
     site(-4, "Harbour Dental", { health: "down", health_detail: "The site didn't answer three times in a row." }),
     site(-5, "Lindqvist Joinery", { mode: "basic", username: "mirela", sign_in_again: true, health: "warning", health_detail: "The saved sign-in can't be used." }),
   ];
-  const item = (id: string, name: string, v: string, update: string | null = null): Item => ({ id, name, version: v, active: true, auto_update: false, update });
+  const item = (id: string, name: string, v: string, update: string | null = null, held?: Held): Item => ({ id, name, version: v, active: true, auto_update: false, update, held });
+  const until = new Date((now + 4 * DAY) * 1000);
+  const WAITS: Held = { by: "waits", reason: `Waits until ${until.toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`, fixes: false };
+  const IGNORED: Held = { by: "ignored", reason: "Ignored by you", fixes: false, rules: [1] };
   const COMMON = [item("wp-sites-hq/wp-sites-hq.php", "WP Sites HQ", "1.0.6"), item("wordpress-seo/wp-seo.php", "Yoast SEO", "28.4")];
   const inv = (site_id: number, wordpress: string, plugins: Item[], themes: Item[]): SiteInventory => ({
     site_id,
@@ -60,8 +63,8 @@ export function demoSites() {
   });
   const inventory = [
     inv(-1, "7.1.2", [...COMMON, item("wp-mail-smtp/wp_mail_smtp.php", "WP Mail SMTP", "4.8.0", "4.9.0"), item("redirection/redirection.php", "Redirection", "5.7.0", "5.7.1")], [item("twentytwentyfive", "Twenty Twenty-Five", "1.5")]),
-    inv(-2, "7.1.3", [...COMMON, item("woocommerce/woocommerce.php", "WooCommerce", "11.2.0", "11.2.1"), item("order-slip-printer/order-slip-printer.php", "Order Slip Printer", "1.8.2", "1.9.0")], [item("storefront", "Storefront", "5.0.1", "5.0.2")]),
-    inv(-3, "7.1.2", [COMMON[0], item("wordpress-seo/wp-seo.php", "Yoast SEO", "28.1", "28.4"), item("table-booker/table-booker.php", "Table Booker", "2.3.1", "2.3.2"), item("contact-form-7/wp-contact-form-7.php", "Contact Form 7", "6.2.1", "6.2.3")], [item("twentytwentyfive", "Twenty Twenty-Five", "1.4", "1.5")]),
+    inv(-2, "7.1.3", [...COMMON, item("woocommerce/woocommerce.php", "WooCommerce", "11.2.0", "11.2.1"), item("order-slip-printer/order-slip-printer.php", "Order Slip Printer", "1.8.2", "1.9.0", IGNORED)], [item("storefront", "Storefront", "5.0.1", "5.0.2")]),
+    inv(-3, "7.1.2", [COMMON[0], item("wordpress-seo/wp-seo.php", "Yoast SEO", "28.1", "28.4"), item("table-booker/table-booker.php", "Table Booker", "2.3.1", "2.3.2"), item("contact-form-7/wp-contact-form-7.php", "Contact Form 7", "6.2.1", "6.2.3", WAITS)], [item("twentytwentyfive", "Twenty Twenty-Five", "1.4", "1.5")]),
     inv(-4, "7.1.3", COMMON, [item("twentytwentyfive", "Twenty Twenty-Five", "1.5")]),
     inv(-5, "7.1.3", COMMON.slice(1), [item("twentytwentyfive", "Twenty Twenty-Five", "1.5")]),
   ];
@@ -115,7 +118,16 @@ export function demoSites() {
   return { sites, clients, inventory, monitors, security, activity, alerts };
 }
 
+/** No update rules: what a new data folder has. */
+export const NO_RULES: Pick<AppSettings, "update_wait" | "update_wait_fixes" | "update_window"> = {
+  update_wait: 0,
+  update_wait_fixes: false,
+  update_window: { on: false, days: [1, 2, 3, 4, 5, 6, 7], from: "02:00", to: "05:00" },
+};
+
 const SETTINGS: AppSettings = {
+  ...NO_RULES,
+  update_wait: 7,
   report_name: "",
   report_footer: "",
   report_accent: "",
@@ -139,6 +151,8 @@ export function demoCore() {
     activity_list: d.activity,
     clients_list: d.clients,
     app_settings_get: SETTINGS,
+    rules_list: { rules: [], opens: {} } satisfies Rules,
+    package_changes: { releases: [], note: "This plugin is made up, so nothing is written about it.", link: null } satisfies Changes,
     app_update_status: { current: version, checked_at: null, found: null, ready: false, progress: null },
     gsc_status: { on: false, client: false, connected: false },
     content_search: { hits: [], failed: [] },
