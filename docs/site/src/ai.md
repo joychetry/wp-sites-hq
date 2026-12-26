@@ -21,9 +21,16 @@ on your PATH.
 | | Allowed? |
 |---|---|
 | Read any site with Classic Monks | Yes |
-| Change one site | Only if you turned on agent access for that site (AI > Agent access), and the site asks you to approve each change |
+| Change one site | Only if you turned on agent access for that site (AI > Agent access), and the site asks you to approve each change. Not updates or rollbacks |
+| Update or roll back a plugin, a theme or WordPress, on one site or many | Only as a plan you confirm in the app. A single-site call is refused |
 | Change many sites | It can only propose a plan. The plan waits under AI > Plans to confirm and runs only when you click Confirm in the app. No tool can confirm it |
 | A plan nobody confirms | Expires after 7 days, shows as Expired and never runs |
+
+Updates and rollbacks run only as plans because the app checks each site's pages
+before and after them, and puts a broken plugin or theme back. Up to version
+0.7.0 an agent could update one site with only that site's approval, past those
+checks. That way is gone. An AI app connected straight to a site, without WP
+Sites HQ, is still outside them.
 
 Five tools: `sites_list`, `site_describe`, `run_ability`, `plan_changes` and
 `plan_status`. Everything an agent does is in the activity log (AI > Activity),

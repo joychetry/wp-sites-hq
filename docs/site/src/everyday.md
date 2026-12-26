@@ -8,6 +8,13 @@
   plan (what changes on which site, from which version to which), then confirm
   and watch each change finish. Anything that fails says why, and only the
   failed changes are offered again.
+- **Each update is checked.** The home page is loaded before and after it. Under
+  Sites, add up to five more **Pages to check after an update**, like `/shop/`. If
+  one breaks, the plugin or theme is put back. **Rolled back** means the page was
+  loaded again and works. **Not run** means an earlier change broke a site, so
+  this one was never sent.
+- **To go back later**, open the plugin in Plugins and choose an older version, or
+  the theme in Themes and put its earlier version back.
 - **Plugins** and **Themes** show every plugin and theme across your sites in
   one table. Install from WordPress.org, a zip or a saved bundle.
 - **Content** edits posts, pages and any custom post type without breaking

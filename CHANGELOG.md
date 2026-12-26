@@ -10,7 +10,15 @@ All notable changes to WP Sites HQ. The format follows
 - Start WP Sites HQ with this computer: a switch in Settings, off by default, and a button on Monitoring. It starts in the tray without its window and begins checking. On a desktop without a tray it opens its window instead.
 - Opening WP Sites HQ while it already runs brings its window forward, instead of saying it couldn't start.
 
+- Every plugin, theme and WordPress update is now checked, on more than the home page. Under Sites, add up to five pages to check on each site, such as the shop and checkout. They are loaded before and after each update. If one breaks, the plugin or theme is put back, and it is called rolled back only after the page was loaded again and works. Putting a version back needs connector 1.1.0 on the site (or, for plugins, Classic Monks Pro); update the plugin on your sites first.
+- Put a theme back to the version from before its last update, under Themes.
+- WordPress updates run after a site's plugins and themes, one site at a time. If one breaks a site, the rest of that site's changes and every WordPress update not yet started are not run. WordPress itself can't be put back; the app says what broke and can turn off the plugin behind it.
+- If WP Sites HQ closes during a job, the next start says which changes were never sent, and looks at the site to say what a half-finished one left behind.
+
 ### Changes
+- **AI agents can no longer update or roll back a single site with only the site's approval.** `run_ability` and `wpshq run` used to allow it; those updates skipped the app's checks. Updates and rollbacks now always go through `plan_changes`, and a person confirms them in the app. Other changes on one site work as before.
+- An update installs only the version you reviewed. If another one is offered by then, nothing is changed and the app says so.
+- A site whose host blocks its calls to itself can be updated: its pages are checked from this computer only, and the result says so.
 - A site is called down only after three failed checks in a row, over about a minute. Until then it says "Checking again" beside its last known state, sends no notice and counts nowhere. "Down since" is the first failed check.
 - When this computer is offline, checks pause: no site is marked down, no notice is sent, and Monitoring, Overview and the tray say so. To tell the two apart, the app makes one small request to WordPress.org when a site doesn't answer and no other site has (see PRIVACY.md).
 - A home page that answers 404, 410 or most other 4xx errors now counts as down, with the reason in words. 401, 403 and 429 count as up with a note: a firewall or password may be blocking the check.
