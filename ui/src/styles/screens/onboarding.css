@@ -170,5 +170,5 @@
 /* The picture of the app on Welcome */
 .mini .top { flex-wrap: nowrap; }
 /* The scope box as App.tsx draws it, and only the cards that say something at this size. */
-.mini .scope { display: inline-flex; align-items: center; width: 150px; height: var(--control-sm); border-radius: var(--radius-pill); font-size: var(--fs-sm); }
+.mini .scope { display: inline-flex; align-items: center; justify-content: space-between; width: 150px; border-color: var(--line-2); height: var(--control-sm); border-radius: var(--radius-pill); font-size: var(--fs-sm); }
 .mini .ov-col > .card:nth-child(n + 2) { display: none; }

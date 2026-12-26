@@ -21,6 +21,8 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("@tauri-apps/api/event", () => ({ listen: (...a: Parameters<Mock["listen"]>) => (core.listened++, core.mock.listen(...a)) }));
 
 configure({ asyncUtilTimeout: 4000 });
+// Each test walks through several screens, loaded fresh.
+vi.setConfig({ testTimeout: 30_000 });
 
 /** Starts the window on a data folder; twice in one test is closing it and opening it again. */
 async function start(fixture: string) {

@@ -464,7 +464,7 @@ export default function App({ open: opened }: { open?: Open }) {
         <section className="card">
           <Empty
             picture="sites"
-            title={`${section} isn't part of the demo`}
+            title={`The demo has no ${section} page`}
             action={
               <Button kind="primary" arrow onClick={() => leaveDemo("site")}>
                 Add your first site

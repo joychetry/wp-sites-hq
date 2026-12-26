@@ -204,7 +204,6 @@ const FIRST: Screen[] = [
 ];
 
 export const SCREENS: Screen[] = [
-  ...FIRST,
   { name: "overview" },
   { name: "overview-empty", fixture: "empty" },
   { name: "overview-first-site", fixture: "first" },
@@ -1004,6 +1003,7 @@ export const SCREENS: Screen[] = [
   },
   { name: "loading", fixture: "loading" },
   { name: "error", fixture: "error" },
+  ...FIRST,
 ];
 
 /** Load the app with a theme and density already chosen, then open the screen. */
