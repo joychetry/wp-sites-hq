@@ -22,6 +22,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0013_check_pages.sql"),
     include_str!("../migrations/0014_report_history.sql"),
     include_str!("../migrations/0015_alerts.sql"),
+    include_str!("../migrations/0016_wordpress_problems.sql"),
 ];
 
 /// Schema version this build writes.
@@ -228,6 +229,44 @@ mod tests {
             .query_row("SELECT count(*) FROM alerts", [], |r| r.get(0))
             .unwrap();
         assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn version_15_knows_its_scans_said_nothing_about_wordpress() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("monks.db");
+        old_version(&path, 15, |c| {
+            c.execute_batch(
+                "INSERT INTO sites (id, url, name, mode, api_url) VALUES (1, 'https://a.test', 'A', 'basic', 'x');
+                 INSERT INTO security (site_id, checked_at, report) VALUES (1, 50, '{}');
+                 INSERT INTO security_scans (site_id, at, missed) VALUES (1, 50, 0);
+                 INSERT INTO security_found (site_id, kind, item, name, title, installed, found_at)
+                 VALUES (1, 'plugin', 'a/a.php', 'A', 'Hole', '1.0', 50);",
+            )
+            .unwrap();
+        });
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        let c = store.conn();
+        let open = crate::history::open_problems(c, None).unwrap();
+        assert_eq!(
+            (open.len(), open[0].what.count, open[0].what.urgent),
+            (1, 1, false)
+        );
+        assert_eq!(
+            crate::history::scans(c, 1, 0, 99)
+                .unwrap()
+                .without_wordpress,
+            1
+        );
+        let waiting: i64 = c
+            .query_row(
+                "SELECT count(*) FROM security WHERE wordpress = 0",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(waiting, 1);
     }
 
     #[test]

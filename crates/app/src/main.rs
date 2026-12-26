@@ -23,7 +23,7 @@ use monks_core::monitor::{Monitor, PageSpeed};
 use monks_core::packages::{Bundle, PluginZip, Staged};
 use monks_core::people::{Comments, NewUser, User, Users};
 use monks_core::safe_update::CheckPages;
-use monks_core::security::Report;
+use monks_core::security::{Advisory, Report};
 use monks_core::seo::GscStatus;
 use monks_core::shop::{Overview, ProductQuery, Products};
 use monks_core::sites::{Mode, Site};
@@ -1169,6 +1169,15 @@ fn security_list(state: State<'_, AppCore>) -> Res<Vec<Report>> {
     core(&state)?.security_reports().map_err(|e| e.to_string())
 }
 
+/// Everything known about one version of WordPress.
+#[tauri::command]
+async fn security_wordpress(state: State<'_, AppCore>, version: String) -> Res<Vec<Advisory>> {
+    core(&state)?
+        .wordpress_problems(&version)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Scan one site, or every site.
 #[tauri::command]
 async fn security_scan(state: State<'_, AppCore>, id: Option<i64>) -> Res<()> {
@@ -1718,6 +1727,7 @@ fn main() {
             activity_list,
             security_list,
             security_scan,
+            security_wordpress,
             link_open,
             monitors_list,
             monitors_check,

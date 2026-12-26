@@ -134,8 +134,23 @@ pub struct Update {
     pub by_ai: bool,
 }
 
+/// The WordPress update a site is offered.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Offer {
+    /// `None`: the site has none.
+    pub version: Option<String>,
+    /// How many known problems that version has; `None`: nobody could say.
+    pub left: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Problem {
+    /// WordPress itself: one problem, however many the lists have for its version.
+    #[serde(default)]
+    pub wordpress: bool,
+    /// For WordPress still open; `None`: the site can't say.
+    #[serde(default)]
+    pub offer: Option<Offer>,
     pub item: String,
     pub name: String,
     pub title: String,
@@ -158,6 +173,8 @@ pub struct Security {
     pub last: Option<Stamp>,
     /// Scans in which part of what the site runs got no answer.
     pub partial: i64,
+    /// Scans by a version of the app that didn't compare WordPress itself.
+    pub without_wordpress: i64,
     /// Things whose files differ from WordPress.org's copy, the last time that was
     /// compared. Never in the report: see `words::differs`.
     pub changed: Vec<String>,

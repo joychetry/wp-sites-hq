@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::fleet::Inventory;
 use crate::monitor::UPTIME_EVERY;
-use crate::security::{Report, Vulnerability, version_cmp};
+use crate::security::{Offer, Report, Vulnerability, todo, version_cmp, wordpress};
 use crate::sites::Mode;
 
 /// So long without a check, nobody can say what the site did. (0014 has the same number.)
@@ -70,6 +70,8 @@ pub struct Scans {
     pub last_at: Option<i64>,
     /// Scans in which something the site runs got no answer.
     pub partial: i64,
+    /// Scans by a version of the app that didn't compare WordPress itself.
+    pub without_wordpress: i64,
     /// What differs from WordPress.org's copy, by the last scan of any month that compared;
     /// `None`: none did.
     pub changed: Option<Vec<String>>,
@@ -232,18 +234,33 @@ pub fn inventoried(
     now: i64,
     runs: impl Fn(&str, &str) -> Option<Option<String>>,
 ) -> rusqlite::Result<bool> {
-    let open: Vec<(i64, String, String, Option<String>)> = c
+    let open: Vec<(i64, String, String, Option<String>, String)> = c
         .prepare_cached(
-            "SELECT id, kind, item, fixed_in FROM security_found WHERE site_id = ?1 AND gone_at IS NULL",
+            "SELECT id, kind, item, fixed_in, installed FROM security_found WHERE site_id = ?1 AND gone_at IS NULL",
         )?
         .query_map([site], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })?
         .collect::<Result<_, _>>()?;
     let mut any = false;
-    for (id, kind, item, fixed_in) in open {
+    for (id, kind, item, fixed_in, was) in open {
         let gone_to = match runs(&kind, &item) {
             None => continue,
+            // The scan asked about the version it was offered: that answer is about this one.
+            Some(Some(v)) if kind == "wordpress" => {
+                if v == was {
+                    continue;
+                }
+                match known(c, &v)? {
+                    None => continue,
+                    Some(Some(left)) => {
+                        save(c, id, &left)?;
+                        any = true;
+                        continue;
+                    }
+                    Some(None) => Some(v),
+                }
+            }
             Some(Some(v)) if !fixed_in.is_some_and(|f| version_cmp(&v, &f).is_ge()) => continue,
             Some(to) => to,
         };
@@ -256,31 +273,136 @@ pub fn inventoried(
     Ok(any)
 }
 
-/// The vulnerabilities still open, as (site, problem): what every screen, alert and report means by that.
-pub fn open_problems(
+/// The feed's answer about a version of WordPress, while it is worth repeating: scans ask daily.
+pub(crate) fn answer(c: &Connection, version: &str) -> rusqlite::Result<Option<serde_json::Value>> {
+    let body: Option<String> = c
+        .prepare_cached(
+            "SELECT body FROM lookups WHERE key = 'core/' || ?1 AND fetched_at > unixepoch() - 172800",
+        )?
+        .query_row([version], |r| r.get(0))
+        .optional()?;
+    Ok(body.and_then(|b| serde_json::from_str(&b).ok()))
+}
+
+/// WordPress `version` as a problem; `Some(None)`: none known; `None`: nobody has answered lately.
+fn known(c: &Connection, version: &str) -> rusqlite::Result<Option<Option<Vulnerability>>> {
+    Ok(answer(c, version)?.and_then(|data| wordpress(version, &data)))
+}
+
+/// The update a site's WordPress is offered. `can_see`: the connection says when there is none.
+pub fn offer(
     c: &Connection,
-    site: Option<i64>,
-) -> rusqlite::Result<Vec<(i64, Vulnerability)>> {
+    update: Option<String>,
+    can_see: bool,
+) -> rusqlite::Result<Option<Offer>> {
+    let Some(version) = update else {
+        return Ok(can_see.then(Offer::default));
+    };
+    let left = known(c, &version)?.map(|k| k.map_or(0, |v| v.count));
+    Ok(Some(Offer {
+        version: Some(version),
+        left,
+    }))
+}
+
+/// A vulnerability still open on a site.
+pub struct Open {
+    pub id: i64,
+    pub site: i64,
+    pub since: i64,
+    pub what: Vulnerability,
+}
+
+/// The vulnerabilities still open: what every screen, alert and report means by that.
+pub fn open_problems(c: &Connection, site: Option<i64>) -> rusqlite::Result<Vec<Open>> {
     let mut st = c.prepare_cached(
-        "SELECT site_id, kind, item, name, installed, title, severity, fixed_in, link FROM security_found
-         WHERE gone_at IS NULL AND (?1 IS NULL OR site_id = ?1) ORDER BY site_id, id",
+        "SELECT f.id, f.site_id, f.found_at, f.kind, f.item, f.name, f.installed, f.title, f.severity,
+                f.fixed_in, f.link, f.count, f.urgent,
+                i.snapshot ->> '$.wordpress_update', i.snapshot ->> '$.wordpress_update_known'
+         FROM security_found f
+         LEFT JOIN inventory i ON i.site_id = f.site_id AND f.kind = 'wordpress' AND json_valid(i.snapshot)
+         WHERE f.gone_at IS NULL AND (?1 IS NULL OR f.site_id = ?1) ORDER BY f.site_id, f.id",
     )?;
-    st.query_map([site], |r| {
-        Ok((
-            r.get(0)?,
-            Vulnerability {
-                kind: r.get(1)?,
-                id: r.get(2)?,
-                name: r.get(3)?,
-                installed: r.get(4)?,
-                title: r.get(5)?,
-                severity: r.get(6)?,
-                fixed_in: r.get(7)?,
-                link: r.get(8)?,
-            },
-        ))
-    })?
-    .collect()
+    let mut rows = st.query([site])?;
+    // Many sites are offered the same version.
+    let mut offers = std::collections::HashMap::new();
+    let mut out = vec![];
+    while let Some(r) = rows.next()? {
+        let mut what = Vulnerability {
+            kind: r.get(3)?,
+            id: r.get(4)?,
+            name: r.get(5)?,
+            installed: r.get(6)?,
+            title: r.get(7)?,
+            severity: r.get(8)?,
+            fixed_in: r.get(9)?,
+            link: r.get(10)?,
+            count: r.get(11)?,
+            urgent: r.get(12)?,
+            offer: None,
+            todo: String::new(),
+        };
+        if what.kind == "wordpress" {
+            let (update, can_see): (Option<String>, Option<bool>) = (r.get(13)?, r.get(14)?);
+            let key = (update, can_see == Some(true));
+            if !offers.contains_key(&key) {
+                offers.insert(key.clone(), offer(c, key.0.clone(), key.1)?);
+            }
+            what.offer = offers[&key].clone();
+            what.todo = todo(what.offer.as_ref());
+        }
+        out.push(Open {
+            id: r.get(0)?,
+            site: r.get(1)?,
+            since: r.get(2)?,
+            what,
+        });
+    }
+    Ok(out)
+}
+
+/// The same problem as the list has it now.
+fn save(c: &Connection, id: i64, v: &Vulnerability) -> rusqlite::Result<usize> {
+    c.execute(
+        "UPDATE security_found SET title = ?2, name = ?3, severity = ?4, installed = ?5, fixed_in = ?6,
+             link = ?7, count = ?8, urgent = ?9, missing_since = NULL WHERE id = ?1",
+        params![id, v.title, v.name, v.severity, v.installed, v.fixed_in, v.link, v.count, v.urgent],
+    )
+}
+
+fn add(
+    c: &Connection,
+    site: i64,
+    v: &Vulnerability,
+    at: i64,
+    is_new: bool,
+) -> rusqlite::Result<usize> {
+    c.execute(
+        "INSERT INTO security_found (site_id, kind, item, name, title, severity, installed, fixed_in, found_at, link,
+                                     count, urgent, is_new)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            site, v.kind, v.id, v.name, v.title, v.severity, v.installed, v.fixed_in, at, v.link, v.count,
+            v.urgent, is_new
+        ],
+    )
+}
+
+/// The first real answer about the WordPress of a site that older versions of the app scanned.
+/// What it has was there already. Without an answer the site keeps waiting for one.
+pub fn first_compared(c: &Connection, site: i64, version: &str, now: i64) -> rusqlite::Result<()> {
+    let Some(found) = known(c, version)? else {
+        return Ok(());
+    };
+    // A scan may have been here first.
+    let mine = c.execute(
+        "UPDATE security SET wordpress = 1 WHERE site_id = ?1 AND wordpress = 0",
+        [site],
+    )?;
+    if let (Some(v), 1) = (found, mine) {
+        add(c, site, &v, now, false)?;
+    }
+    Ok(())
 }
 
 /// A security scan is done: keep what it found, and what the one before found that is gone.
@@ -295,10 +417,20 @@ pub fn scanned(
         let names: Vec<&str> = s.changed.iter().map(|d| d.name.as_str()).collect();
         serde_json::to_string(&names).expect("plain words")
     });
+    let compared = !missed.iter().any(|(kind, _)| kind == "wordpress");
     c.execute(
-        "INSERT INTO security_scans (site_id, at, missed, changed) VALUES (?1, ?2, ?3, ?4)",
-        params![r.site_id, r.checked_at, missed.len() as i64, changed],
+        "INSERT INTO security_scans (site_id, at, missed, changed, wordpress) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![r.site_id, r.checked_at, missed.len() as i64, changed, compared],
     )?;
+    // Scanned until now by versions of the app that didn't compare WordPress.
+    let old: bool = c
+        .query_row(
+            "SELECT wordpress = 0 FROM security WHERE site_id = ?1",
+            [r.site_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(false);
     type Open = (
         i64,
         String,
@@ -331,17 +463,10 @@ pub fn scanned(
         .iter()
         .filter(|v| !open.iter().any(|o| same(o, v)))
         .collect();
-    let save = |id: i64, v: &Vulnerability| {
-        c.execute(
-            "UPDATE security_found SET title = ?2, name = ?3, severity = ?4, installed = ?5, fixed_in = ?6,
-                 link = ?7, missing_since = NULL WHERE id = ?1",
-            params![id, v.title, v.name, v.severity, v.installed, v.fixed_in, v.link],
-        )
-    };
     for o in &open {
         let (id, kind, item, _, was, fixed_in, missing_since) = o;
         if let Some(v) = r.vulnerabilities.iter().find(|v| same(o, v)) {
-            save(*id, v)?;
+            save(c, *id, v)?;
             continue;
         }
         let Some(version) = runs(kind, item) else {
@@ -362,7 +487,7 @@ pub fn scanned(
             )?;
         } else if let Some(i) = new.iter().position(|v| v.kind == *kind && v.id == *item) {
             // A version that still has it, under other words: the list reworded it.
-            save(*id, new.remove(i))?;
+            save(c, *id, new.remove(i))?;
         } else if missing_since.is_some_and(|t| r.checked_at - t >= TAKEN_BACK_AFTER) {
             // Two answers a day apart took it back: it never was one.
             c.execute("DELETE FROM security_found WHERE id = ?1", [id])?;
@@ -375,10 +500,12 @@ pub fn scanned(
         }
     }
     for v in new {
-        c.execute(
-            "INSERT INTO security_found (site_id, kind, item, name, title, severity, installed, fixed_in, found_at, link)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![r.site_id, v.kind, v.id, v.name, v.title, v.severity, v.installed, v.fixed_in, r.checked_at, v.link],
+        add(
+            c,
+            r.site_id,
+            v,
+            r.checked_at,
+            !(old && v.kind == "wordpress"),
         )?;
     }
     Ok(())
@@ -419,7 +546,8 @@ pub fn scans(c: &Connection, site: i64, start: i64, end: i64) -> rusqlite::Resul
         )
         .optional()?;
     c.query_row(
-        "SELECT count(*), min(at), max(at), coalesce(sum(missed > 0), 0) FROM security_scans
+        "SELECT count(*), min(at), max(at), coalesce(sum(missed > 0), 0),
+                coalesce(sum(wordpress IS NULL), 0) FROM security_scans
          WHERE site_id = ?1 AND at >= ?2 AND at < ?3",
         params![site, start, end],
         |r| {
@@ -428,6 +556,7 @@ pub fn scans(c: &Connection, site: i64, start: i64, end: i64) -> rusqlite::Resul
                 first_at: r.get(1)?,
                 last_at: r.get(2)?,
                 partial: r.get(3)?,
+                without_wordpress: r.get(4)?,
                 changed: changed.and_then(|c| serde_json::from_str(&c).ok()),
             })
         },
@@ -669,6 +798,10 @@ mod tests {
             severity: Some("high".into()),
             fixed_in: Some("2.0".into()),
             link: None,
+            count: 1,
+            urgent: false,
+            offer: None,
+            todo: String::new(),
         }
     }
 
@@ -703,7 +836,7 @@ mod tests {
         let read = |t: i64, inv: &Inventory, mode: Mode| {
             inventoried(c, 1, t, |k, i| runs(inv, mode, k, i)).unwrap();
             let open = open_problems(c, Some(1)).unwrap();
-            open.into_iter().map(|(_, v)| v.id).collect::<Vec<_>>()
+            open.into_iter().map(|o| o.what.id).collect::<Vec<_>>()
         };
         assert_eq!(read(20, &before, Mode::ClassicMonks), ["a", "b", "c"]);
         // The plugin list couldn't be read: nothing was removed.
@@ -812,5 +945,81 @@ mod tests {
             assert_eq!(now.len(), usize::from(at == 80));
         }
         assert_eq!(found(c, 1, 0, 10).unwrap().len(), 0);
+    }
+
+    fn wordpress_has(version: &str, count: u32) -> Vulnerability {
+        Vulnerability {
+            kind: "wordpress".into(),
+            id: String::new(),
+            name: "WordPress".into(),
+            fixed_in: None,
+            severity: None,
+            count,
+            ..vuln("", version, "Known vulnerabilities")
+        }
+    }
+
+    #[test]
+    fn wordpress_is_one_row_and_what_the_first_real_scan_finds_was_there() {
+        let (_d, s) = db();
+        let c = s.conn();
+        c.execute_batch(
+            // As the version before this one left them: scanned, and nothing said about WordPress.
+            "INSERT INTO security (site_id, checked_at, report) VALUES (1, 5, '{}');
+             INSERT INTO security_scans (site_id, at, missed) VALUES (1, 5, 0);",
+        )
+        .unwrap();
+        let scan = |t: i64, version: &str, count: u32, missed: bool| {
+            let r = Report {
+                site_id: 1,
+                checked_at: t,
+                vulnerabilities: (count > 0)
+                    .then(|| wordpress_has(version, count))
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            };
+            let missed: Vec<_> = missed
+                .then(|| ("wordpress".to_string(), String::new()))
+                .into_iter()
+                .collect();
+            scanned(c, &r, &missed, |_, _| Some(Some(version.into()))).unwrap();
+            c.execute(
+                "UPDATE security SET wordpress = max(wordpress, ?1)",
+                [missed.is_empty()],
+            )
+            .unwrap();
+            found(c, 1, 0, i64::MAX).unwrap()
+        };
+        let day = 86_400;
+        assert!(scan(day, "7.1.3", 0, true).is_empty(), "no answer yet");
+        for d in 2..30 {
+            // The list grows and shrinks; it stays one row.
+            let f = scan(d * day, "7.1.3", 40 + d as u32 % 5, false);
+            assert_eq!((f.len(), f[0].is_new, f[0].found_at), (1, false, 2 * day));
+        }
+        let f = scan(30 * day, "7.2", 0, false);
+        assert_eq!(
+            (f[0].gone_at, f[0].gone_to.as_deref()),
+            (Some(30 * day), Some("7.2"))
+        );
+        // Found later, in a version that was clean: that is new.
+        let f = scan(40 * day, "7.2", 1, false);
+        assert_eq!((f.len(), f[1].is_new), (2, true));
+        let s = scans(c, 1, 0, i64::MAX).unwrap();
+        assert_eq!((s.count, s.partial, s.without_wordpress), (32, 1, 1));
+    }
+
+    #[test]
+    fn a_new_site_that_never_had_another_scan_finds_new_problems() {
+        let (_d, s) = db();
+        let r = Report {
+            site_id: 1,
+            checked_at: 10,
+            vulnerabilities: vec![wordpress_has("7.1.3", 46)],
+            ..Default::default()
+        };
+        scanned(s.conn(), &r, &[], |_, _| Some(Some("7.1.3".into()))).unwrap();
+        assert!(found(s.conn(), 1, 0, 99).unwrap()[0].is_new);
     }
 }
