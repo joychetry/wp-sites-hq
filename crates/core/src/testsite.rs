@@ -1835,6 +1835,7 @@ fn content_tool(
             let posts: Vec<_> = all.iter().skip(off).take(lim).map(|p| json!({
                 "id": p["id"], "title": p["title"], "status": p["status"], "type": p["type"], "date": p["date"],
                 "modified": p["modified"], "author": "Joy", "permalink": format!("{}/?p={}", s.base, p["id"]),
+                "slug": p["slug"].as_str().unwrap_or_default(),
             })).collect();
             json!({ "posts": posts, "total": all.len() })
         }

@@ -742,6 +742,10 @@ impl Core {
             };
             let got = self.posts_inner(site, &q).await?;
             for p in &got.posts {
+                // The "Hello world!" WordPress starts with is nobody's work.
+                if p.id == 1 && p.slug == "hello-world" {
+                    continue;
+                }
                 let Some(d) = p.date.get(..10).filter(|d| *d >= from && *d <= to) else {
                     continue;
                 };
@@ -975,6 +979,15 @@ mod tests {
             a.state().posts.push(json!({ "id": id, "type": "post", "title": title, "status": "publish", "date": date, "content": "" }));
         };
         post(6, "Old news", "2026-08-03 09:00:00");
+        // What a new WordPress starts with, on both kinds of site; and two that only look like it.
+        let slug = |s: &TestSite, id: i64, slug: &str, title: &str| {
+            s.state().posts.push(json!({ "id": id, "type": "post", "title": title, "status": "publish", "slug": slug, "date": "2026-10-01 09:00:00", "content": "" }));
+        };
+        for s in [&a, &b] {
+            slug(s, 1, "hello-world", "Hello world!");
+        }
+        slug(&b, 1, "we-are-open", "We are open");
+        slug(&b, 7, "hello-world", "Hello, new world");
         post(5, "Autumn menu", "2026-10-03 09:00:00");
         // A busy November after it: October's post is on the second page, newest first.
         for i in 0..25 {
@@ -1028,6 +1041,11 @@ mod tests {
         assert_eq!(s.posts.got().unwrap().list.len(), 1);
         assert!(s.store.got().is_some() && s.search == Read::Off);
         let basic = o.facts.sites.iter().find(|s| s.url == sb.url).unwrap();
+        let titles = |s: &monks_report::facts::Site| -> Vec<String> {
+            let list = &s.posts.got().unwrap().list;
+            list.iter().map(|p| p.title.clone()).collect()
+        };
+        assert_eq!(titles(basic), ["We are open", "Hello, new world"]);
         assert_eq!(basic.store, Read::Off);
         let h = text(&o);
         assert!(h.contains("Autumn menu") && !h.contains("Old news") && !h.contains("Later 1"));

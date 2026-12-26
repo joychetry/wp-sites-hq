@@ -83,6 +83,8 @@ pub struct Summary {
     pub modified: String,
     pub author: String,
     pub link: String,
+    #[serde(skip)]
+    pub(crate) slug: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -508,6 +510,7 @@ fn summary(p: &Value, rest: bool) -> Summary {
             text(&p["author"])
         },
         link: text(if rest { &p["link"] } else { &p["permalink"] }),
+        slug: text(&p["slug"]),
     }
 }
 
