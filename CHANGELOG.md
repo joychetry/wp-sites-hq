@@ -6,6 +6,14 @@ All notable changes to WP Sites HQ. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-27
+
+An important security fix: the app now finds known vulnerabilities in WordPress itself.
+
+### Fixes
+- **Known vulnerabilities in WordPress itself are now found. Every earlier version missed all of them** and could call a site clear while its WordPress was not. Plugins and themes were not affected. Sites on an older WordPress will show a warning after this update: it was true before, the app just didn't say so. It counts as one problem on each site, with the update that settles it when the site offers one. Client reports you already saved are not changed.
+- On Windows, WP Sites HQ could say "Access is denied" when it started just as its background process was stopping. It now waits a moment for it.
+
 ## [0.7.0] - 2026-12-23
 
 Group Plugins and Themes by plugin or by site for large fleets, add sites behind the 8G Firewall, and stop listing updates to the version a site already has.
