@@ -249,28 +249,33 @@ export function ConnectionCheck({ start, adding, onUse, onClose }: Props) {
             </pre>
           </section>
         )}
-        {groups.map(([g, steps]) => (
-          <section key={g} aria-label={g === "computer" ? "This computer" : (c!.host ?? "The site")}>
-            <h3>{g === "computer" ? "This computer" : c!.host}</h3>
-            {steps.every((s) => s.detail === OFFLINE) ? (
-              <p className="ck-off">{OFFLINE}</p>
-            ) : (
-              <ul>
-                {steps.map((s) => (
-                  <Line
-                    key={s.id}
-                    step={s}
-                    running={c!.now !== null && c!.steps[c!.now] === s}
-                    open={open === s.id}
-                    siteId={c!.site_id}
-                    onToggle={() => setOpen(open === s.id ? null : s.id)}
-                    onAct={act}
-                  />
-                ))}
-              </ul>
-            )}
-          </section>
-        ))}
+        {groups.length > 0 && (
+          // A stop of its own, so the keyboard can scroll it when no line has a button.
+          <div className="check" tabIndex={0} role="group" aria-label="Steps">
+            {groups.map(([g, steps]) => (
+              <section key={g} aria-label={g === "computer" ? "This computer" : (c!.host ?? "The site")}>
+                <h3>{g === "computer" ? "This computer" : c!.host}</h3>
+                {steps.every((s) => s.detail === OFFLINE) ? (
+                  <p className="ck-off">{OFFLINE}</p>
+                ) : (
+                  <ul>
+                    {steps.map((s) => (
+                      <Line
+                        key={s.id}
+                        step={s}
+                        running={c!.now !== null && c!.steps[c!.now] === s}
+                        open={open === s.id}
+                        siteId={c!.site_id}
+                        onToggle={() => setOpen(open === s.id ? null : s.id)}
+                        onAct={act}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </section>
+            ))}
+          </div>
+        )}
       </div>
     </Sheet>
   );
