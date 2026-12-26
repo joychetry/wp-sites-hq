@@ -47,6 +47,8 @@ pub struct View {
     misses: Vec<Miss>,
     /// (figure, in the last report of this month, now).
     changed: Vec<(String, String, String)>,
+    /// (site, what): its files differ from WordPress.org's copies. Not in the report.
+    differs: Vec<(String, String)>,
     choices: Choices,
     branding: Branding,
     own: bool,
@@ -112,6 +114,7 @@ pub async fn report_open(
         parts: words::live(&o.facts),
         misses: words::misses(&o.facts),
         changed: o.changed.clone(),
+        differs: words::differs(&o.facts),
         choices: o.choices.clone(),
         branding: o.branding.clone(),
         own: o.own,

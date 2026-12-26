@@ -522,7 +522,7 @@ export default function App() {
     body = <S.Store sites={scoped} onPlan={plan} />;
   } else if (section === "Reports") {
     // Every site, whatever the bar shows: a client's report with a site left out would mislead.
-    body = <S.Reports sites={all} onHead={setReport} onAdd={() => setAdding({})} onClients={() => setSection("Clients")} />;
+    body = <S.Reports sites={all} onHead={setReport} onAdd={() => setAdding({})} onClients={() => setSection("Clients")} onSecurity={() => setSection("Security")} />;
   } else if (section === "AI") {
     body = <S.Ai tab={aiTab} sites={all} plans={plans ?? []} focusPlan={focusPlan} onWatch={(job) => setSheet({ title: job.title, jobId: job.id })} onApprovals={() => setSection("Classic Monks")} />;
   } else {

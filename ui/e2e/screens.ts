@@ -162,6 +162,7 @@ export const SCREENS: Screen[] = [
   },
   { name: "reports-branding-pale", fixture: "pale", open: (page) => report("Branding")(page).then(() => page.getByText("This colour is too light").scrollIntoViewIfNeeded()) },
   { name: "reports-partly", fixture: "partly", open: report() },
+  { name: "reports-differs", fixture: "differs", open: report() },
   { name: "reports-no-font", fixture: "letters", open: report() },
   { name: "reports-saved", open: (page) => report()(page).then(() => page.getByRole("button", { name: "Save as PDF" }).click()).then(() => page.getByRole("button", { name: "Open the PDF" }).waitFor()) },
   { name: "reports-not-saved", fixture: "nosave", open: (page) => report()(page).then(() => page.getByRole("button", { name: "Save as PDF" }).click()).then(() => page.getByRole("button", { name: "Save in Documents" }).waitFor()) },

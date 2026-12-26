@@ -34,6 +34,7 @@ type Props = {
   onHead: (h: ReportHead | null) => void;
   onSaved: () => void;
   onBack: () => void;
+  onSecurity: () => void;
 };
 
 /**
@@ -126,7 +127,7 @@ function useReport(ask: ReportAsk, again: number | null) {
   return { open, setOpen, error, edits, drawn, pages, reading, load, edit, settle };
 }
 
-export function ReportEditor({ ask, again, name, sites, onHead, onSaved, onBack }: Props) {
+export function ReportEditor({ ask, again, name, sites, onHead, onSaved, onBack, onSecurity }: Props) {
   const r = useReport(ask, again);
   const { open, edits, drawn, pages } = r;
   const [panel, setPanel] = useState<"contents" | "words" | "brand">("contents");
@@ -212,6 +213,7 @@ export function ReportEditor({ ask, again, name, sites, onHead, onSaved, onBack 
             <>
               {open.misses.length > 0 && <Misses open={open} busy={retrying} onRetry={retry} />}
               {open.changed.length > 0 && <Changed list={open.changed} />}
+              {open.differs.length > 0 && <Differs list={open.differs} onSecurity={onSecurity} />}
               {panel === "contents" && <Contents open={open} c={edits.choices} onChange={(choices) => edit({ ...edits, choices })} />}
               {panel === "words" && <Words c={edits.choices} onChange={(choices) => edit({ ...edits, choices })} />}
               {panel === "brand" && (
@@ -393,6 +395,34 @@ function Changed({ list }: { list: OpenReport["changed"] }) {
             </li>
           ))}
         </ul>
+      </div>
+    </div>
+  );
+}
+
+/** For the agency only: a client can do nothing with it, and it is often harmless. */
+function Differs({ list, onSecurity }: { list: OpenReport["differs"]; onSecurity: () => void }) {
+  const says = list.map(([site, what]) => `Files of ${what} on ${site} differ from WordPress.org\u2019s copies.`);
+  return (
+    <div className="callout rp-warn">
+      <Glyph name="info" />
+      <div>
+        {says.length === 1 ? (
+          <p>{says[0]} This isn&rsquo;t in the report.</p>
+        ) : (
+          <>
+            <ul>
+              {says.slice(0, SHOWN).map((s) => (
+                <li key={s}>{s}</li>
+              ))}
+              {says.length > SHOWN && <li>And {count(says.length - SHOWN, "more site")}.</li>}
+            </ul>
+            <p>This isn&rsquo;t in the report.</p>
+          </>
+        )}
+        <button type="button" className="link" onClick={onSecurity}>
+          Open Security
+        </button>
       </div>
     </div>
   );

@@ -65,7 +65,8 @@ pub struct Scans {
     pub last_at: Option<i64>,
     /// Scans in which something the site runs got no answer.
     pub partial: i64,
-    /// What differed from WordPress.org's copy at the last one that compared; `None`: none did.
+    /// What differs from WordPress.org's copy, by the last scan of any month that compared;
+    /// `None`: none did.
     pub changed: Option<Vec<String>>,
 }
 
@@ -306,9 +307,9 @@ pub fn found(c: &Connection, site: i64, start: i64, end: i64) -> rusqlite::Resul
 pub fn scans(c: &Connection, site: i64, start: i64, end: i64) -> rusqlite::Result<Scans> {
     let changed: Option<String> = c
         .query_row(
-            "SELECT changed FROM security_scans WHERE site_id = ?1 AND at >= ?2 AND at < ?3
-             AND changed IS NOT NULL ORDER BY at DESC LIMIT 1",
-            params![site, start, end],
+            "SELECT changed FROM security_scans WHERE site_id = ?1 AND changed IS NOT NULL
+             ORDER BY at DESC LIMIT 1",
+            [site],
             |r| r.get(0),
         )
         .optional()?;
@@ -630,6 +631,16 @@ mod tests {
             (6, Some(10), Some(60), 2)
         );
         assert_eq!(s.changed, None, "never compared");
+        // It is about now, whichever month the rest is about.
+        for (at, changed) in [(80, r#"["WordPress"]"#), (90, "[]")] {
+            c.execute(
+                "INSERT INTO security_scans (site_id, at, missed, changed) VALUES (1, ?1, 0, ?2)",
+                params![at, changed],
+            )
+            .unwrap();
+            let now = scans(c, 1, 0, 65).unwrap().changed.unwrap();
+            assert_eq!(now.len(), usize::from(at == 80));
+        }
         assert_eq!(found(c, 1, 0, 10).unwrap().len(), 0);
     }
 }

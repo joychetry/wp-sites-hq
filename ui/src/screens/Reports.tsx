@@ -24,7 +24,7 @@ const fail = (e: unknown) => toast(String(e), { tone: "danger" });
 
 type Making = { ask: ReportAsk; again: number | null; name: string; from: string };
 
-export function Reports({ sites, onHead, onAdd, onClients }: { sites: Site[]; onHead: (h: ReportHead | null) => void; onAdd: () => void; onClients: () => void }) {
+export function Reports({ sites, onHead, onAdd, onClients, onSecurity }: { sites: Site[]; onHead: (h: ReportHead | null) => void; onAdd: () => void; onClients: () => void; onSecurity: () => void }) {
   const [clients, setClients] = useState<Client[] | null>(null);
   const [past, setPast] = useState<PastReport[]>([]);
   const [tab, setTab] = useState<"make" | "past">("make");
@@ -47,6 +47,7 @@ export function Reports({ sites, onHead, onAdd, onClients }: { sites: Site[]; on
         sites={sites}
         onHead={onHead}
         onSaved={reload}
+        onSecurity={onSecurity}
         onBack={() => {
           setMaking(null);
           // Back to the button that opened it.

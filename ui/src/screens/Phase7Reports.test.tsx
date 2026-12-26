@@ -28,6 +28,7 @@ const OPEN: OpenReport = {
   parts: [part("uptime"), part("speed"), part("updates"), part("security"), part("published"), part("store"), part("search", "Off in Settings")],
   misses: [],
   changed: [],
+  differs: [],
   choices: { off: [], order: [], note: "", next: [], letter: false },
   branding: { name: "North", contact: "", accent: "#1f6feb", white_label: false, logo: null },
   own: false,
@@ -90,11 +91,11 @@ test("last month is the one before today's, across a year", () => {
 });
 
 const show = (sites = [A, B, C]) => {
-  const at = { head: null as null | { title: string; about: string; back: () => void }, clients: vi.fn(), add: vi.fn() };
+  const at = { head: null as null | { title: string; about: string; back: () => void }, clients: vi.fn(), add: vi.fn(), security: vi.fn() };
   const slot = document.body.appendChild(document.createElement("div"));
   const view = render(
     <HeadSlot.Provider value={slot}>
-      <Reports sites={sites} onHead={(h) => (at.head = h)} onAdd={at.add} onClients={at.clients} />
+      <Reports sites={sites} onHead={(h) => (at.head = h)} onAdd={at.add} onClients={at.clients} onSecurity={at.security} />
     </HeadSlot.Provider>,
   );
   return { ...view, at };
@@ -195,6 +196,23 @@ test("figures that couldn't be read are named, and trying again keeps what was w
   await waitFor(() => expect(calls.filter(([c]) => c === "report_open")).toHaveLength(2));
   await waitFor(() => expect(drawn(calls).at(-1)!.edits.choices.note).toBe("Mine"));
   expect(screen.getByRole("textbox", { name: /Your note/ })).toHaveValue("Mine");
+});
+
+test("files that differ are told beside the report, lead to Security, and don't stop saving", async () => {
+  const { at, unmount } = await make({ open: { differs: [["Beta", "WordPress"]] } });
+  expect(screen.getByText("Files of WordPress on Beta differ from WordPress.org\u2019s copies. This isn\u2019t in the report.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Save as PDF" }));
+  expect(await screen.findByText("Saved rosa-september-2026.pdf")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Open Security" }));
+  expect(at.security).toHaveBeenCalledOnce();
+  unmount();
+  // Many sites: the first four are named.
+  const five = await make({ open: { differs: ["A", "B", "C", "D", "E"].map((s): [string, string] => [s, "WordPress and Akismet"]) } });
+  expect(screen.getAllByText(/^Files of WordPress and Akismet on [A-D] differ/)).toHaveLength(4);
+  expect(screen.getByText("And one more site.")).toBeInTheDocument();
+  five.unmount();
+  await make();
+  expect(screen.queryByRole("button", { name: "Open Security" })).toBeNull();
 });
 
 test("a report that can't go in Downloads is offered to Documents", async () => {

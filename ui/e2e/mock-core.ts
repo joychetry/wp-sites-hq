@@ -1026,6 +1026,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
             ]
           : [],
         changed: past ? [["Updates made", "23", "24"]] : [],
+        differs: fixture === "differs" ? [[own[0].name, "WordPress"]] : [],
         choices: {
           off: [], order: [], letter: false,
           note: past ? "Hello Rosa,\nA quiet month." : NOTE,

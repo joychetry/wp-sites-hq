@@ -156,6 +156,8 @@ export type OpenReport = {
   parts: { part: ReportPart; live: boolean; why: string }[];
   misses: { site: string; what: string; why: string }[];
   changed: [string, string, string][];
+  /** [site, what]: files that differ from WordPress.org's copies. For the agency, not in the report. */
+  differs: [string, string][];
   choices: ReportChoices;
   branding: ReportBranding;
   own: boolean;
