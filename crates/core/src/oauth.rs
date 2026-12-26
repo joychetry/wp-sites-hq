@@ -29,6 +29,13 @@ pub enum OAuthError {
     Net(#[from] net::NetError),
     #[error("{0}")]
     Site(String),
+    /// Another plugin answers for the site's sign-in: its MCP or sign-in address, no scheme.
+    #[error(
+        "Another plugin on this site (it names {0}) answers WordPress sign-in requests, \
+         and this site's Classic Monks connector is too old to step around it. \
+         Update Classic Monks (or WP Sites HQ) on the site, then try again."
+    )]
+    Foreign(String),
 }
 
 fn site_err(msg: impl Into<String>) -> OAuthError {
@@ -68,17 +75,17 @@ struct ServerMetadata {
 }
 
 /// Where Classic Monks' MCP endpoint lives under the REST base.
-const MCP_ROUTE: &str = "/classic-monks/v1/mcp";
+pub(crate) const MCP_ROUTE: &str = "/classic-monks/v1/mcp";
 /// The discovery documents as REST routes, for hosts that block `/.well-known/`.
 const PR_ROUTE: &str = "/classic-monks/v1/oauth/protected-resource";
 const AS_ROUTE: &str = "/classic-monks/v1/oauth/server-metadata";
 
-const BLOCKED: &str = "This site has the WP Sites HQ connection, but its host blocks the sign-in details at /.well-known/. \
+pub(crate) const BLOCKED: &str = "This site has the WP Sites HQ connection, but its host blocks the sign-in details at /.well-known/. \
      Update the WP Sites HQ plugin or Classic Monks on the site (the update adds an address the host can't block), \
      or ask the host to let /.well-known/ requests reach WordPress.";
 
 /// A REST route in pretty and plain permalink form, in the order asked.
-fn rest_urls(base: &str, route: &str, plain_first: bool) -> [String; 2] {
+pub(crate) fn rest_urls(base: &str, route: &str, plain_first: bool) -> [String; 2] {
     let pretty = format!("{base}/wp-json{route}");
     let plain = format!("{base}/?rest_route={route}");
     if plain_first {
@@ -89,9 +96,9 @@ fn rest_urls(base: &str, route: &str, plain_first: bool) -> [String; 2] {
 }
 
 /// Classic Monks' connector runs even when the WP Sites HQ plugin is there too, so its switch wins.
-const CM_OFF: &str = "Classic Monks is on this site, but its WP Sites HQ connection is switched off. \
+pub(crate) const CM_OFF: &str = "Classic Monks is on this site, but its WP Sites HQ connection is switched off. \
      In WordPress, open Classic Monks > AI > MCP Server, turn on Enable MCP Server and save. Then try again.";
-const HQ_OFF: &str = "The WP Sites HQ plugin is on this site, but its connection is switched off. \
+pub(crate) const HQ_OFF: &str = "The WP Sites HQ plugin is on this site, but its connection is switched off. \
      In WordPress, open Settings > WP Sites HQ, turn on Allow WP Sites HQ to connect, then try again.";
 
 /// When `discover` found nothing: which plugin's switch is off, from the namespaces the
@@ -111,23 +118,40 @@ pub async fn switched_off(
         let Some(index) = reply.json::<Value>() else {
             continue;
         };
-        let Value::Array(ns) = &index["namespaces"] else {
-            continue;
-        };
-        // The endpoint is listed: the switch is on and something else is in the way.
-        if index["routes"].get(MCP_ROUTE).is_some() {
-            return None;
+        if index["namespaces"].is_array() {
+            return switch_off(&index);
         }
-        let has = |n: &str| ns.iter().any(|v| v == n);
-        return if has("classic-monks/v1") {
-            Some(CM_OFF)
-        } else if has("wp-sites-hq/v1") {
-            Some(HQ_OFF)
-        } else {
-            None
-        };
     }
     None
+}
+
+/// Which plugin's switch is off, from the site's REST index. `None` when the endpoint is
+/// listed (the switch is on and something else is in the way) or no plugin of ours is there.
+pub(crate) fn switch_off(index: &Value) -> Option<&'static str> {
+    if index["routes"].get(MCP_ROUTE).is_some() {
+        None
+    } else if has_namespace(index, "classic-monks/v1") {
+        Some(CM_OFF)
+    } else if has_namespace(index, "wp-sites-hq/v1") {
+        Some(HQ_OFF)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn has_namespace(index: &Value, name: &str) -> bool {
+    index["namespaces"]
+        .as_array()
+        .is_some_and(|all| all.iter().any(|v| v == name))
+}
+
+/// What the MCP endpoint said to a message without a credential.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Endpoint {
+    pub url: String,
+    pub status: u16,
+    /// A security plugin or the host's firewall refused it.
+    pub blocked: bool,
 }
 
 /// `None` when the site has no Classic Monks MCP endpoint (or it is switched off).
@@ -138,6 +162,16 @@ pub async fn discover(
     http: &reqwest::Client,
     limits: &Limits,
     site: &Url,
+) -> Result<Option<Discovery>, OAuthError> {
+    discover_with(http, limits, site, &mut Endpoint::default()).await
+}
+
+/// `discover`, which also hands back what the endpoint itself said.
+pub(crate) async fn discover_with(
+    http: &reqwest::Client,
+    limits: &Limits,
+    site: &Url,
+    said: &mut Endpoint,
 ) -> Result<Option<Discovery>, OAuthError> {
     let key = site.as_str();
     let base = crate::sites::url_string(site);
@@ -162,6 +196,14 @@ pub async fn discover(
         .await?;
         have_endpoint |= reply.status != 404;
         blocked |= net::blocked(&reply);
+        // The address that isn't there says less than the one that is.
+        if i == 0 || reply.status != 404 {
+            *said = Endpoint {
+                url: endpoint.clone(),
+                status: reply.status,
+                blocked: net::blocked(&reply),
+            };
+        }
         if reply.status != 401 {
             continue;
         }
@@ -296,11 +338,7 @@ fn too_old(named: &str) -> OAuthError {
     let named = Url::parse(named)
         .map(|u| format!("{}{}", u.host_str().unwrap_or_default(), u.path()))
         .unwrap_or_else(|_| named.to_string());
-    site_err(format!(
-        "Another plugin on this site (it names {named}) answers WordPress sign-in requests, \
-         and this site's Classic Monks connector is too old to step around it. \
-         Update Classic Monks (or WP Sites HQ) on the site, then try again."
-    ))
+    OAuthError::Foreign(named)
 }
 
 /// A Classic Monks sign-in endpoint, in pretty or plain permalink form.

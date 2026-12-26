@@ -74,6 +74,22 @@ pub struct State {
     pub early_user_check: bool,
     /// A firewall plugin (BBQ Firewall) answers every request with its own 403 page.
     pub firewall: bool,
+    /// The firewall answers only addresses that contain one of these with its 403 page.
+    pub firewall_on: Vec<&'static str>,
+    /// The host refuses every POST with a 403 page.
+    pub no_posts: bool,
+    /// The home page sends visitors here.
+    pub home_location: Option<String>,
+    /// The home page doesn't name its REST root, and isn't WordPress at all when the index is gone too.
+    pub no_link: bool,
+    /// The REST index says which ways to sign in it takes: application passwords or not.
+    pub app_passwords: Option<bool>,
+    /// The site's title, as the REST index gives it.
+    pub title: String,
+    /// Every request, in order: method, address, and whether it carried a credential.
+    pub requests: Vec<(String, String, bool)>,
+    /// The MCP endpoint answers this to everyone, with this body.
+    pub mcp_says: Option<(u16, String)>,
     pub home_status: u16,
     /// PHP prints a fatal error on every page and still answers 200 (display_errors on).
     pub php_fatal: bool,
@@ -227,6 +243,14 @@ impl Default for State {
             folder_refused: 0,
             early_user_check: false,
             firewall: false,
+            firewall_on: Vec::new(),
+            no_posts: false,
+            home_location: None,
+            no_link: false,
+            app_passwords: None,
+            title: "Test Site".into(),
+            requests: Vec::new(),
+            mcp_says: None,
             home_status: 200,
             php_fatal: false,
             app_password: "abcd efgh ijkl mnop qrst uvwx".into(),
@@ -564,6 +588,12 @@ const PHP_FATAL: &str = "<br />\n<b>Fatal error</b>:  Failed opening required '/
 async fn host(Ax(s): Ax<Shared>, mut req: Request, next: Next) -> Response {
     let (blocks, plain) = {
         let mut s = s.lock().unwrap();
+        let own = ["authorization", "x-cm-authorization"].iter().any(|h| {
+            let v = req.headers().get(*h).and_then(|v| v.to_str().ok());
+            v.is_some_and(|v| v != "Anonymous")
+        });
+        s.requests
+            .push((req.method().to_string(), req.uri().to_string(), own));
         if let Some((user, pass)) = s.folder_password.clone() {
             let want = format!(
                 "Basic {}",
@@ -607,7 +637,11 @@ async fn host(Ax(s): Ax<Shared>, mut req: Request, next: Next) -> Response {
                 h.insert(header::AUTHORIZATION, own);
             }
         }
-        if s.firewall {
+        let at = req.uri().to_string();
+        if s.firewall
+            || s.firewall_on.iter().any(|part| at.contains(part))
+            || (s.no_posts && req.method() == "POST")
+        {
             return (
                 StatusCode::FORBIDDEN,
                 [(header::CONTENT_TYPE, "text/html")],
@@ -764,9 +798,13 @@ async fn register(Ax(s): Ax<Shared>, Json(body): Json<serde_json::Value>) -> Res
 /// Stands in for the consent page: approves at once and goes back to the app.
 async fn authorize(Ax(s): Ax<Shared>, Query(q): Query<HashMap<String, String>>) -> Response {
     let mut s = s.lock().unwrap();
+    // The connector sends anyone to the consent page, which says what's wrong once signed in.
+    if !q["client_id"].starts_with("cmc_test_") {
+        let to = format!("{}/wp-login.php", s.base);
+        return (StatusCode::FOUND, [(header::LOCATION, to)]).into_response();
+    }
     assert_eq!(q["code_challenge_method"], "S256");
     assert_eq!(q["resource"], mcp_url(&s.base));
-    assert!(q["client_id"].starts_with("cmc_test_"));
     let code = crate::oauth::random_token(16);
     s.codes.insert(
         code.clone(),
@@ -891,6 +929,12 @@ async fn home(Ax(s): Ax<Shared>, Query(q): Query<HashMap<String, String>>) -> Re
     if let Some(refused) = s.refuses_visitors {
         return StatusCode::from_u16(refused).unwrap().into_response();
     }
+    if let Some(to) = s.home_location.clone() {
+        return (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, to)]).into_response();
+    }
+    if s.no_link {
+        return "<html>home</html>".into_response();
+    }
     if s.home_status == 0 || s.hang_ups > 0 {
         s.hang_ups = s.hang_ups.saturating_sub(1);
         drop(s);
@@ -971,6 +1015,9 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, Json(req): Json<serde_json::Value>
     }
     if s.mcp_off {
         return StatusCode::NOT_FOUND.into_response();
+    }
+    if let Some((status, body)) = s.mcp_says.clone() {
+        return (StatusCode::from_u16(status).unwrap(), body).into_response();
     }
     let Some(family) = bearer(&mut s, &h) else {
         let mut h = HeaderMap::new();
@@ -1146,6 +1193,13 @@ fn not_logged_in() -> Response {
 async fn users_me(Ax(s): Ax<Shared>, h: HeaderMap) -> Response {
     let s = s.lock().unwrap();
     if !basic_ok(&s, &h) {
+        if h.contains_key("authorization") && !s.strip_authorization {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "code": "incorrect_password", "message": "The provided password is an invalid application password." })),
+            )
+                .into_response();
+        }
         return not_logged_in();
     }
     Json(json!({
@@ -1183,7 +1237,15 @@ async fn rest_index(Ax(s): Ax<Shared>) -> Response {
     if s.mcp_listed {
         routes.insert("/classic-monks/v1/mcp".into(), json!({}));
     }
-    Json(json!({ "name": "Test Site", "namespaces": ns, "routes": routes })).into_response()
+    let mut index = json!({ "name": s.title, "namespaces": ns, "routes": routes });
+    if let Some(on) = s.app_passwords {
+        index["authentication"] = if on {
+            json!({ "application-passwords": { "endpoints": {} } })
+        } else {
+            json!([])
+        };
+    }
+    Json(index).into_response()
 }
 
 /// The plugin tools the fake site has, and whether each only reads.

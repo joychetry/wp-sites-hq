@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Sites in the store: how to reach them, what they run, groups, tags, notes.
 
+use std::net::IpAddr;
+
 use reqwest::Url;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -149,12 +151,10 @@ pub fn normalize_url(input: &str) -> Result<Url, &'static str> {
 
 /// On this computer or the local network, where plain http carries no password over
 /// the internet: loopback and private addresses, and local-only names.
-fn is_local_host(url: &Url) -> bool {
-    use std::net::IpAddr;
+pub(crate) fn is_local_host(url: &Url) -> bool {
     let host = url.host_str().unwrap_or_default();
     match host.trim_matches(['[', ']']).parse::<IpAddr>() {
-        Ok(IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
-        Ok(IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unique_local(),
+        Ok(ip) => is_local_ip(ip),
         Err(_) => {
             host == "localhost"
                 || [
@@ -168,6 +168,13 @@ fn is_local_host(url: &Url) -> bool {
                 .iter()
                 .any(|end| host.ends_with(end))
         }
+    }
+}
+
+pub(crate) fn is_local_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local(),
     }
 }
 

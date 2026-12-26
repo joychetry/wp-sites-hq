@@ -6,6 +6,7 @@ pub mod agents;
 pub mod alerts;
 pub mod blocks;
 pub mod business;
+pub mod check;
 pub mod connect;
 pub mod content;
 pub mod control;
@@ -160,6 +161,8 @@ pub struct Core {
     /// One job at a time changes a site, so one job's safe-update check never sees another's.
     site_locks: Mutex<HashMap<i64, RefreshLock>>,
     sign_in: Mutex<Option<oneshot::Sender<()>>>,
+    /// The last connection check, running or done.
+    checking: Mutex<Option<check::Kept>>,
     changed: broadcast::Sender<Changed>,
     /// Rounds over many sites under way; each brings the alerts up to date at its end.
     batches: AtomicUsize,
@@ -205,6 +208,7 @@ impl Core {
             refresh_locks: Mutex::new(HashMap::new()),
             site_locks: Mutex::new(HashMap::new()),
             sign_in: Mutex::new(None),
+            checking: Mutex::new(None),
             changed: broadcast::channel(16).0,
             batches: AtomicUsize::new(0),
             starting: AtomicUsize::new(0),

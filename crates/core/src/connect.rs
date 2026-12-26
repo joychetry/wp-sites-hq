@@ -24,7 +24,7 @@ const SIGN_IN_WAIT: Duration = Duration::from_secs(600);
 const CHECK_EVERY: Duration = Duration::from_secs(15 * 60);
 /// Slower than this, in milliseconds, gets a note. Slow is not unhealthy (Phase 1 review).
 const SLOW: i64 = 3000;
-const TOO_OLD: &str = "Update WordPress to 7.1 or newer first.";
+pub(crate) const TOO_OLD: &str = "Update WordPress to 7.1 or newer first.";
 
 #[derive(Debug, thiserror::Error)]
 pub enum SiteError {
@@ -104,7 +104,7 @@ pub struct AppPassword {
 }
 
 /// A folder password as typed: the username trimmed, both required.
-fn folder_input(f: &AppPassword) -> Result<AppPassword, SiteError> {
+pub(crate) fn folder_input(f: &AppPassword) -> Result<AppPassword, SiteError> {
     let username = f.username.trim();
     if username.is_empty() || f.password.is_empty() {
         return Err(plain(
@@ -133,7 +133,7 @@ fn folder_name(id: i64) -> String {
     format!("site:{id}:folder")
 }
 
-const NEEDS_PLUGIN: &str =
+pub(crate) const NEEDS_PLUGIN: &str =
     "Sites with a folder password need the WP Sites HQ plugin (free) or Classic Monks on the site.";
 
 /// Which of a site's two Classic Monks grants: the app's own (operator), or the
@@ -176,6 +176,26 @@ pub fn at_least_7_1(version: &str) -> bool {
     }
 }
 
+/// The generator version in the public feed, if the site shows it. Lets a
+/// too-old site be refused before anyone signs in.
+pub(crate) async fn feed_version(
+    http: &reqwest::Client,
+    limits: &net::Limits,
+    url: &Url,
+) -> Option<String> {
+    let feed = format!("{}/?feed=rss2", sites::url_string(url));
+    let reply = net::send(limits, url.as_str(), Retry::ReadOnly, || http.get(&feed))
+        .await
+        .ok()?;
+    let body = String::from_utf8_lossy(&reply.body);
+    let start = body.find("wordpress.org/?v=")? + "wordpress.org/?v=".len();
+    let v: String = body[start..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+        .collect();
+    (!v.is_empty()).then_some(v)
+}
+
 /// The REST root a `Link` header names, kept only on the site's own address: the app
 /// password goes there. A site behind a proxy that hides HTTPS names http; that is moved
 /// back to https.
@@ -206,7 +226,7 @@ impl Core {
         let _ = self.changed.send(Changed::Sites);
     }
 
-    fn vault(&self) -> Result<Arc<Vault>, SiteError> {
+    pub(crate) fn vault(&self) -> Result<Arc<Vault>, SiteError> {
         let mut slot = self.vault.lock().unwrap();
         if let Some(v) = slot.as_ref() {
             return Ok(v.clone());
@@ -398,24 +418,6 @@ impl Core {
         }
     }
 
-    /// The generator version in the public feed, if the site shows it. Lets a
-    /// too-old site be refused before anyone signs in.
-    async fn feed_version(&self, url: &Url) -> Option<String> {
-        let feed = format!("{}/?feed=rss2", sites::url_string(url));
-        let reply = net::send(&self.limits, url.as_str(), Retry::ReadOnly, || {
-            self.http.get(&feed)
-        })
-        .await
-        .ok()?;
-        let body = String::from_utf8_lossy(&reply.body);
-        let start = body.find("wordpress.org/?v=")? + "wordpress.org/?v=".len();
-        let v: String = body[start..]
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
-            .collect();
-        (!v.is_empty()).then_some(v)
-    }
-
     async fn start_add(&self, input: &str, existing: Option<i64>) -> Result<Url, SiteError> {
         let url = sites::normalize_url(input).map_err(plain)?;
         if existing.is_none()
@@ -425,7 +427,7 @@ impl Core {
         {
             return Err(plain("This site is already in WP Sites HQ."));
         }
-        if let Some(v) = self.feed_version(&url).await
+        if let Some(v) = feed_version(&self.http, &self.limits, &url).await
             && !at_least_7_1(&v)
         {
             return Err(SiteError::TooOld(v));
@@ -714,7 +716,7 @@ impl Core {
             }
         }
         if details.wp_version.is_none() {
-            details.wp_version = self.feed_version(url).await;
+            details.wp_version = feed_version(&self.http, &self.limits, url).await;
         }
         details.capabilities = caps;
         Ok(details)
@@ -786,7 +788,11 @@ impl Core {
     }
 
     /// A working access token: the saved one, or one refresh away.
-    async fn access_token(&self, site: &Site, grant: Grant) -> Result<Tokens, SiteError> {
+    pub(crate) async fn access_token(
+        &self,
+        site: &Site,
+        grant: Grant,
+    ) -> Result<Tokens, SiteError> {
         let tokens = self.tokens(site.id, grant)?;
         if tokens.expiring() {
             return self.refresh_after(site, grant, &tokens.access_token).await;
@@ -1047,7 +1053,7 @@ impl Core {
             }
             // No Abilities API: older than WordPress 6.9.
             404 => return Err(SiteError::TooOld("older than 6.9".into())),
-            _ => details.wp_version = self.feed_version(&url).await,
+            _ => details.wp_version = feed_version(&self.http, &self.limits, &url).await,
         }
         if let Some(v) = details.wp_version.as_deref().filter(|v| !at_least_7_1(v)) {
             return Err(SiteError::TooOld(v.to_string()));
@@ -1463,7 +1469,7 @@ fn rpc_result(reply: Reply) -> Result<Value, SiteError> {
 }
 
 /// The tools in a `tools/list` result, and the ones that only read.
-fn tool_names(list: &Value) -> (Vec<&str>, Vec<&str>) {
+pub(crate) fn tool_names(list: &Value) -> (Vec<&str>, Vec<&str>) {
     let tools = list["tools"]
         .as_array()
         .map(Vec::as_slice)

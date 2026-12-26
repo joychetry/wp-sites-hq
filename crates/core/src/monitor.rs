@@ -171,6 +171,17 @@ pub(crate) fn public_host(url: &str) -> Option<String> {
     (!ip && host.contains('.') && !local.iter().any(|l| host.ends_with(l))).then_some(host)
 }
 
+/// Whether this computer is online: one of the hosts that say so answers, whatever it says.
+pub(crate) async fn any_answers(http: &reqwest::Client, hosts: &[String]) -> bool {
+    for host in hosts {
+        let ask = http.head(host).timeout(Duration::from_secs(10));
+        if ask.send().await.is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
 /// The domain names to ask RDAP about, shortest first: a.b.example.co.uk
 /// tries co.uk, example.co.uk, and so on, until a registry knows one.
 fn candidates(host: &str) -> Vec<String> {
@@ -432,12 +443,9 @@ impl Core {
                 return true;
             }
         }
-        for host in &self.feeds.online {
-            let ask = self.http.head(host).timeout(Duration::from_secs(10));
-            if ask.send().await.is_ok() {
-                self.heard(WORDPRESS_ORG, true);
-                return true;
-            }
+        if any_answers(&self.http, &self.feeds.online).await {
+            self.heard(WORDPRESS_ORG, true);
+            return true;
         }
         self.watch.lock().unwrap().not_online.insert(public, asked);
         false
