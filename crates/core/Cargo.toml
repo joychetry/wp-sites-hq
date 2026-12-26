@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+monks-report = { path = "../report" }
 base64 = "0.22"
 chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 dirs = "6"

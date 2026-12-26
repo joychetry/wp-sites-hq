@@ -63,6 +63,16 @@ pub fn downloads() -> io::Result<PathBuf> {
     })
 }
 
+/// The user's Documents folder: where a report goes when Downloads can't take it.
+pub fn documents() -> io::Result<PathBuf> {
+    dirs::document_dir().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "There is no Documents folder on this computer.",
+        )
+    })
+}
+
 /// Write `bytes` to `dir/name`, never over an existing file: "a.json" becomes
 /// "a (2).json". Returns where it went.
 pub fn save_new(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
@@ -83,7 +93,12 @@ pub fn save_new(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
         {
             Ok(mut f) => {
                 use std::io::Write;
-                f.write_all(bytes)?;
+                // A full disk leaves no half a file behind.
+                if let Err(e) = f.write_all(bytes) {
+                    drop(f);
+                    let _ = std::fs::remove_file(&path);
+                    return Err(e);
+                }
                 return Ok(path);
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,

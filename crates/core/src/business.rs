@@ -374,6 +374,28 @@ fn from_csv(text: &str) -> Result<Export, SiteError> {
     })
 }
 
+impl AppSettings {
+    /// As they are kept: a colour the report can use, and words that fit it.
+    pub(crate) fn checked(&self) -> Result<Self, SiteError> {
+        let accent = self.report_accent.trim();
+        if !accent.is_empty()
+            && !(accent.len() == 7
+                && accent.starts_with('#')
+                && accent[1..].bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(plain(
+                "Write the colour as # and six hex digits, like #1f6feb.",
+            ));
+        }
+        Ok(AppSettings {
+            report_name: self.report_name.trim().chars().take(120).collect(),
+            report_footer: self.report_footer.trim().chars().take(300).collect(),
+            report_accent: accent.to_lowercase(),
+            ..self.clone()
+        })
+    }
+}
+
 impl Core {
     pub fn clients(&self) -> Result<Vec<Client>, SiteError> {
         self.db(list_clients)
@@ -492,22 +514,7 @@ impl Core {
     }
 
     pub fn save_app_settings(&self, s: &AppSettings) -> Result<AppSettings, SiteError> {
-        let accent = s.report_accent.trim();
-        if !accent.is_empty()
-            && !(accent.len() == 7
-                && accent.starts_with('#')
-                && accent[1..].bytes().all(|b| b.is_ascii_hexdigit()))
-        {
-            return Err(plain(
-                "Write the colour as # and six hex digits, like #1f6feb.",
-            ));
-        }
-        let s = AppSettings {
-            report_name: s.report_name.trim().chars().take(120).collect(),
-            report_footer: s.report_footer.trim().chars().take(300).collect(),
-            report_accent: accent.to_lowercase(),
-            ..s.clone()
-        };
+        let s = s.checked()?;
         let json = serde_json::to_string(&s).expect("plain struct");
         self.db(|c| {
             c.execute(
