@@ -743,6 +743,12 @@ impl Core {
                 break;
             }
         }
+        if out.more && out.list.is_empty() {
+            // Not "nothing was published": the month was never reached.
+            return Err(plain(
+                "Too many newer posts to read back to that month.".to_string(),
+            ));
+        }
         out.list.reverse();
         Ok(out)
     }
@@ -805,7 +811,7 @@ impl Core {
 
     /// Every report made, newest first.
     pub fn reports(&self) -> Result<Vec<Past>, SiteError> {
-        Ok(self.db(|c| {
+        self.db(|c| {
             c.prepare_cached(
                 "SELECT id, client_id, client_name, month, coalesce(ask ->> 'sites', 0), made_at, pdf, html
                  FROM reports ORDER BY id DESC",
@@ -825,7 +831,7 @@ impl Core {
                 })
             })?
             .collect()
-        })?)
+        })
     }
 
     /// The files of every report made: the only ones outside Downloads the app opens.
@@ -1033,6 +1039,15 @@ mod tests {
             "{:?}",
             again.changed
         );
+
+        // More newer posts than are read back: said, not taken for a month without any.
+        for i in 0..200 {
+            post(1000 + i, "Newer", "2026-12-02 09:00:00");
+        }
+        let far = core.report_open(&ask, None, |_, _| {}).await.unwrap();
+        let s = far.facts.sites.iter().find(|s| s.url == sa.url).unwrap();
+        assert!(matches!(s.posts, Read::Failed(_)), "{:?}", s.posts);
+        assert!(text(&far).contains("read what was published in October"));
         core.delete_client(c).unwrap();
         assert_eq!(
             core.reports().unwrap()[1].client,
