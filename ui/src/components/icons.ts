@@ -5,6 +5,7 @@ export const ICONS = {
   "arrow-left": [2, "<path d=\"M19 12H5M11 6l-6 6 6 6\"/>"],
   "arrow-right": [2, "<path d=\"M5 12h14M13 6l6 6-6 6\"/>"],
   "arrow-up": [2, "<path d=\"M12 19V5M6 11l6-6 6 6\"/>"],
+  bell: [1.8, "<path d=\"M6 9a6 6 0 0 1 12 0c0 6 2.5 7 2.5 8h-17C3.5 16 6 15 6 9z\"/><path d=\"M10 20.5a2.2 2.2 0 0 0 4 0\"/>"],
   check: [2, "<path d=\"M5 12.5l4.5 4.5L19 7.5\"/>"],
   "chevron-down": [2, "<path d=\"M6 9l6 6 6-6\"/>"],
   "chevron-left": [2, "<path d=\"M15 6l-6 6 6 6\"/>"],

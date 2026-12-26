@@ -2,7 +2,7 @@
 // The shell: sidebar, top bar, page head, Ctrl K palette, theme.
 import { Empty, PageError, Skeleton, Toaster, Tooltips, dismissAll, toast } from "./components/feedback";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { api, contentBlocked, hasTool, useAppUpdate, useInventory, useMonitors, usePlans, useSecurity, useSites, type Change, type ContentHit, type CoreStatus, type Site } from "./api";
+import { api, contentBlocked, hasTool, useAlerts, useAppUpdate, useInventory, useMonitors, usePlans, useSecurity, useSites, type Alert, type Change, type ContentHit, type CoreStatus, type Site } from "./api";
 import { useDensity, useTheme, type ThemeChoice } from "./theme";
 import { ago, dayTime, time } from "./format";
 import { AddSiteButton, Button, CmLogo, Glyph, HeadSlot, Kbd, Lockup, type GlyphName } from "./components/ui";
@@ -11,9 +11,10 @@ import { Select } from "./components/controls";
 import { Page } from "./components/page";
 import { AddSite, ANY_PLUGIN } from "./screens/AddSite";
 import { Install, type InstallStart } from "./screens/Install";
-import { attention, leaveGuard, nowOffline, OFFLINE, planTitle, summary, toFix, updatesOf, vulnerablePlugins, withMonitors } from "./fleet";
+import { attention, endings, leaveGuard, nowOffline, OFFLINE, planTitle, summary, toFix, updatesOf, vulnerablePlugins, withMonitors } from "./fleet";
 import { preload, prefetchIdle, SCREENS as S } from "./preload";
 import { JobSheet, type PlanRow, type SheetState } from "./components/JobSheet";
+import { AlertsSheet } from "./components/AlertsSheet";
 import type { View } from "./screens/Matrix";
 import type { ReportHead } from "./screens/Reports";
 
@@ -120,6 +121,9 @@ export default function App() {
   const livePlans = (plans ?? []).filter((p) => !p.expired).length;
   const { reports } = useSecurity();
   const monitors = useMonitors();
+  const { data: alerts, error: alertsError, reload: reloadAlerts } = useAlerts();
+  const news = (alerts ?? []).filter((a) => !a.seen && !a.hidden).length;
+  const [alerting, setAlerting] = useState(false);
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const [installing, setInstalling] = useState<boolean | InstallStart>(false);
   // Errors float as toasts, so the screen under them doesn't move.
@@ -250,9 +254,11 @@ export default function App() {
   const scopedReports = (reports ?? []).filter((r) => inScope.has(r.site_id));
   const vulnerable = vulnerablePlugins(scopedReports);
   const advisories = scopedReports.reduce((n, r) => n + r.vulnerabilities.length, 0);
+  const ending = endings(scoped, monitors ?? []).length;
   const approvals = scoped.reduce((n, s) => n + (Number(s.capabilities.pending_approvals) || 0), 0);
   // The summary looks at uptime; open problems join it, so it never calls a site healthy next to a known vulnerability.
   const open = [
+    ending && `${ending === 1 ? "One certificate or domain ends" : `${ending} certificates and domains end`} soon.`,
     vulnerable && `${vulnerable === 1 ? "One plugin needs" : `${vulnerable} plugins need`} a fix.`,
     approvals + livePlans && `${approvals + livePlans === 1 ? "One decision waits" : `${approvals + livePlans} decisions wait`} on you.`,
   ].filter(Boolean);
@@ -262,7 +268,7 @@ export default function App() {
   const counts: Partial<Record<Section, { n: number; say: string; alert?: boolean }>> = Object.fromEntries(
     (
       [
-        ["Overview", toFix(needs, vulnerable, livePlans, waiting.length), "to do", true],
+        ["Overview", toFix(needs, ending, vulnerable, livePlans, waiting.length), "to do", true],
         ["Sites", scoped.length, scoped.length === 1 ? "site" : "sites"],
         ["Updates", waiting.length, "waiting"],
         ["Plugins", ofKind("Plugin"), "with an update waiting"],
@@ -315,6 +321,13 @@ export default function App() {
     else toast(`Couldn't open it here. Open it on Content for ${s.name}.`, { tone: "danger" });
   };
   const login = (s: Site) => api.login(s.id).catch((e) => setJobError(`Log in to ${s.name}: ${e}`));
+  // An alert may be about a site outside the group shown: the page it opens must have it.
+  const actOn = (a: Alert) => {
+    setAlerting(false);
+    if (a.kind === "sign_in") return signInAgain(a.site_id!);
+    if (!scoped.some((s) => s.id === a.site_id)) guarded(() => setScope(""));
+    setSection(a.kind === "vulnerability" ? "Security" : "Monitoring");
+  };
   const signInAgain = (id: number) => {
     const site = all.find((s) => s.id === id);
     if (site) setAdding({ again: site });
@@ -645,15 +658,23 @@ export default function App() {
             </p>
           )}
           <div className="top-end">
-            <button type="button" className="kbar" aria-keyshortcuts={PALETTE_KEYS === "⌘K" ? "Meta+K" : "Control+K"} onClick={() => setPalette(true)}>
+            <button type="button" className="kbar" aria-keyshortcuts={PALETTE_KEYS === "⌘K" ? "Meta+K" : "Control+K"} data-tip={`Search or run a command (${PALETTE_KEYS})`} onClick={() => setPalette(true)}>
               <Glyph name="search" />
               <span>Search or run a command</span>
               <Kbd>{PALETTE_KEYS}</Kbd>
             </button>
+            <button type="button" className="icon-btn bell" aria-label={news ? `Alerts, ${news} new` : "Alerts"} aria-haspopup="dialog" data-tip="Alerts" onClick={() => setAlerting(true)}>
+              {news > 0 && (
+                <span className="n" aria-hidden="true">
+                  {news > 99 ? "99+" : news}
+                </span>
+              )}
+              <Glyph name="bell" />
+            </button>
             {live && sites.length > 0 && (
               // The page head holds each page's main action, so this is the same plain button on every page.
-              <Button disabled={checking} onClick={checkAll}>
-                {checking ? "Checking…" : "Check all sites"}
+              <Button disabled={checking} data-tip={checking ? undefined : "Check all sites"} onClick={checkAll}>
+                <span>{checking ? "Checking…" : "Check all sites"}</span>
                 <Glyph name="refresh" />
               </Button>
             )}
@@ -704,6 +725,7 @@ export default function App() {
           onPost={openPost}
         />
       )}
+      {alerting && <AlertsSheet alerts={alerts} error={alertsError} reload={reloadAlerts} offline={offline} onAct={actOn} onClose={() => setAlerting(false)} />}
       {sheet && (
         <JobSheet
           key={"jobId" in sheet ? sheet.jobId : sheet.title} state={sheet}

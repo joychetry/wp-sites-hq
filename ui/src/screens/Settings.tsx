@@ -274,6 +274,42 @@ function DataSources({ s, setS, gsc, setGsc, busy, run, save }: ReportSettings &
   );
 }
 
+const NOTICES: [keyof AppSettings["notices"], string][] = [
+  ["down", "A site goes down or comes back"],
+  ["vulnerability", "A new vulnerability"],
+  ["certificate", "A certificate is about to end"],
+  ["domain", "A domain is about to end"],
+  ["sign_in", "A site needs a new sign-in"],
+];
+
+function Notices({ s, busy, save }: ReportSettings & { s: AppSettings }) {
+  const [sending, setSending] = useState(false);
+  const test = async () => {
+    setSending(true);
+    await api.testNotice().then(() => toast("Test notice sent."), fail);
+    setSending(false);
+  };
+  return (
+    <Card icon="bell" title="Notices" id="set-notices">
+      <p className="hint">Shown on this computer while WP Sites HQ runs. What you turn off here is still listed under Alerts.</p>
+      {NOTICES.map(([kind, label]) => (
+        <div className="dsrc" key={kind}>
+          <input type="checkbox" role="switch" id={`nt-${kind}`} checked={s.notices[kind]} disabled={busy} onChange={(e) => save({ ...s, notices: { ...s.notices, [kind]: e.target.checked } })} />
+          <div>
+            <label htmlFor={`nt-${kind}`}>{label}</label>
+          </div>
+        </div>
+      ))}
+      <div className="row acts-row">
+        <Button small disabled={sending} onClick={test}>
+          Send a test notice
+          <Glyph name="bell" />
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
 function Choice<T extends string>({ label, value, options, onChange }: {
   label: string;
   value: T;
@@ -456,6 +492,7 @@ export function Settings({ theme, setTheme, density, setDensity, onReports }: Pr
         <div className="stack">
           <Reports onReports={onReports} />
           {rs.s && <DataSources {...rs} s={rs.s} />}
+          {rs.s && <Notices {...rs} s={rs.s} />}
         </div>
       </div>
     </Page>

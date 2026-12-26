@@ -10,7 +10,7 @@ import { SiteStatus, SiteTile } from "../components/SiteTile";
 import { PkgTile, pkgNamed } from "../components/PkgTile";
 import type { PlanRow } from "../components/JobSheet";
 import { toolLabel } from "./ClassicMonks";
-import { attention, toFix, vulnerablePlugins } from "../fleet";
+import { attention, endings, toFix, vulnerablePlugins } from "../fleet";
 import { Page } from "../components/page";
 import { dayTime, speed } from "../format";
 
@@ -48,7 +48,7 @@ type Props = {
   onSignInAgain: (id: number) => void;
   onAdd: () => void;
   /** Opens another part of the app, for the getting started steps and the fixes. */
-  onGo?: (section: "Updates" | "AI" | "Sites" | "Security" | "Activity" | "palette") => void;
+  onGo?: (section: "Updates" | "AI" | "Sites" | "Security" | "Monitoring" | "Activity" | "palette") => void;
 };
 
 const TIPS = "mc-tips-hidden";
@@ -313,7 +313,8 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
   // Sites that need you first, then the rest, as many as fit a glance.
   const listed = [...needs, ...sites.filter((s) => !attention(s))].slice(0, SHOW_SITES);
   const plugins = vulnerablePlugins(reports.filter((r) => ids.has(r.site_id)));
-  const fixes = toFix(needs.length, vulns.length, live.length, waiting.length);
+  const ending = endings(sites, monitors);
+  const fixes = toFix(needs.length, ending.length, vulns.length, live.length, waiting.length);
   if (sites.length === 0)
     return (
       <Page>
@@ -403,9 +404,26 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
                     }
                   >
                     {attention(s)}
+                    {s.health === "down" && s.sign_in_again && " It also needs you to sign in again."}
                   </Fix>
                 );
               })}
+              {onGo &&
+                ending.map((e) => (
+                  <Fix
+                    key={`${e.kind}-${e.site.id}`}
+                    icon={e.kind === "domain" ? "globe" : "lock"}
+                    tone={e.tone}
+                    title={e.title}
+                    action={
+                      <Button arrow small onClick={() => onGo("Monitoring")}>
+                        Open Monitoring
+                      </Button>
+                    }
+                  >
+                    On {e.site.name}. {e.body}
+                  </Fix>
+                ))}
               {vulns.length > 0 && onGo && (
                 <Fix
                   icon="shield"

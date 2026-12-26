@@ -22,7 +22,7 @@ for (const s of SCREENS) {
 // 200% zoom on a 1440 x 900 window is a 720 x 450 viewport at twice the pixels.
 test.describe("200% zoom", () => {
   test.use({ viewport: { width: 720, height: 450 }, deviceScaleFactor: 2 });
-  for (const name of ["overview", "sites", "updates", "plugins", "content", "content-editor", "reports-preview"]) {
+  for (const name of ["overview", "alerts", "sites", "updates", "plugins", "content", "content-editor", "reports-preview"]) {
     for (const theme of ["dark", "light"]) {
       test(`${name}-${theme}-zoom200.png`, async ({ page }) => {
         test.skip(dir.endsWith("before"));
@@ -36,7 +36,7 @@ test.describe("200% zoom", () => {
 // A 960px window: the narrowest before the one-column layout. The rail and inspector narrow.
 test.describe("960px wide", () => {
   test.use({ viewport: { width: 960, height: 720 } });
-  for (const name of ["overview", "sites", "updates", "plugins", "content-editor", "clients", "ai", "reports", "reports-preview"]) {
+  for (const name of ["overview", "alerts", "sites", "updates", "plugins", "content-editor", "clients", "ai", "reports", "reports-preview"]) {
     for (const theme of ["dark", "light"]) {
       test(`${name}-${theme}-960.png`, async ({ page }) => {
         test.skip(dir.endsWith("before"));

@@ -82,6 +82,23 @@ export type AppSettings = {
   search_console: boolean;
   agentedseo: boolean;
   auto_update: boolean;
+  /** Which kinds a desktop notice is shown for. Off: listed under Alerts, not told. */
+  notices: { down: boolean; vulnerability: boolean; certificate: boolean; domain: boolean; sign_in: boolean };
+};
+/** One problem from when it opened to when it was over. The words are the core's own. */
+export type Alert = {
+  id: number;
+  /** down, vulnerability, certificate, domain or sign_in; a newer core may know more. */
+  kind: string;
+  site_id: number | null;
+  site: string | null;
+  severity: "danger" | "warning" | "info";
+  title: string;
+  body: string;
+  opened_at: number;
+  resolved_at: number | null;
+  hidden: boolean;
+  seen: boolean;
 };
 /** A newer WP Sites HQ; `notes` is plain text from the release's CHANGELOG section. */
 export type AppUpdateFound = { version: string; notes: string; date: number | null };
@@ -311,8 +328,11 @@ export type Monitor = {
   /** The last 24 hours, an hour each, oldest first: null where no check ran. */
   day: ({ ms: number | null; up: boolean } | null)[];
   cert_expires: number | null;
+  /** When the certificate's end was last read; the same for the domain's below. */
+  cert_seen: number | null;
   domain: string | null;
   domain_expires: number | null;
+  domain_seen: number | null;
   domain_note: string;
   pagespeed: PageSpeed | null;
 };
@@ -619,6 +639,11 @@ export const api = {
   autostart: () => invoke<boolean>("autostart_get"),
   setAutostart: (on: boolean) => invoke<boolean>("autostart_set", { on }),
   saveAppSettings: (settings: AppSettings) => invoke<AppSettings>("app_settings_save", { settings }),
+  alerts: (past: boolean) => invoke<Alert[]>("alerts_list", { past }),
+  alertsSeen: () => invoke<void>("alerts_seen"),
+  hideAlert: (id: number, on: boolean) => invoke<void>("alert_hide", { id, on }),
+  /** Rejects with what to do when the system shows no notices. */
+  testNotice: () => invoke<void>("notice_test"),
   /** Saves into Downloads; returns the file's path. */
   exportSites: (csv: boolean) => invoke<string>("sites_export", { csv }),
   importSites: (text: string) => invoke<Imported>("sites_import", { text }),
@@ -739,6 +764,11 @@ function useLive<T>(load: () => Promise<T>, event: string) {
   }, [reload, event]);
   return { data, error, reload };
 }
+
+const openAlerts = () => api.alerts(false);
+const pastAlerts = () => api.alerts(true);
+export const useAlerts = () => useLive(openAlerts, "alerts-changed");
+export const usePastAlerts = () => useLive(pastAlerts, "alerts-changed");
 
 /** New versions of WP Sites HQ: checked at start and every six hours by the app itself. */
 export function useAppUpdate() {

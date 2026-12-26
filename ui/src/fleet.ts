@@ -2,6 +2,7 @@
 // What the shell (App.tsx) needs from the screens, kept out of them so each screen loads as its own chunk.
 import { api, blocked, checkingAgain, NO_TOOLS, noTools, siteStatus, type Action, type Monitor, type Site, type SiteInventory } from "./api";
 import type { PlanRow } from "./components/JobSheet";
+import { day } from "./format";
 
 /**
  * Leaving the editor with unsaved changes asks first. The editor sets `ask` while it has changes;
@@ -60,9 +61,48 @@ export function attention(s: Site): string | null {
   return null;
 }
 
-/** How many rows the Overview's Needs attention list holds: each site that needs a look, then one row
- * each for known vulnerabilities, AI plans and waiting updates. The sidebar shows the same number. */
-export const toFix = (sites: number, vulns: number, plans: number, updates: number) => sites + +(vulns > 0) + +(plans > 0) + +(updates > 0);
+const DAY = 86400;
+/** Days left when an end is worth a look, and when it is urgent. The core's alerts use the same (alerts.rs). */
+const SOON = { certificate: [14, 3], domain: [30, 7] } as const;
+
+/**
+ * How close an end is: a tone, "12 days left" for a cell and "ends in 12 days" for a sentence. The tone is
+ * by when the date was last `seen`, so while nobody answers nothing gets worse on its own.
+ */
+export function expiry(at: number | null, seen: number | null, kind: keyof typeof SOON, now = Date.now() / 1000) {
+  if (at == null) return null;
+  const [soon, very] = SOON[kind];
+  const read = Math.floor((at - (seen ?? now)) / DAY);
+  const days = Math.floor((at - now) / DAY);
+  const n = days === 1 ? "1 day" : `${days} days`;
+  const tone = read <= very ? "danger" : read <= soon ? "warning" : "ok";
+  const [text, ends] =
+    read < 0 ? ["Expired", "has ended"] : days < 0 ? ["Was due to end", "was due to end"] : days === 0 ? ["Expires today", "ends today"] : [`${n} left`, `ends in ${n}`];
+  return { tone: tone as "ok" | "warning" | "danger", text, ends, date: day(at) };
+}
+
+const CERT: Record<string, string> = { Expired: "Visitors see a security warning.", "Was due to end": "It couldn't be read since. Check it with the host." };
+
+/** Every certificate and domain close to its end, in the alerts' own words. */
+export function endings(sites: Site[], monitors: Monitor[]) {
+  const by = new Map(monitors.map((m) => [m.site_id, m]));
+  return sites.flatMap((site) => {
+    const m = by.get(site.id);
+    if (!m) return [];
+    const cert = expiry(m.cert_expires, m.cert_seen, "certificate");
+    const domain = expiry(m.domain_expires, m.domain_seen, "domain");
+    return [
+      ...(cert && m.cert_seen != null && cert.tone !== "ok"
+        ? [{ site, kind: "certificate" as const, tone: cert.tone, title: `The certificate ${cert.ends}`, body: CERT[cert.text] ?? "Free certificates usually renew by themselves before this. Check it with the host." }]
+        : []),
+      ...(domain && m.domain_seen != null && domain.tone !== "ok" ? [{ site, kind: "domain" as const, tone: domain.tone, title: `${m.domain} ${domain.ends}`, body: domain.text === "Was due to end" ? "Its registry hasn't answered since. Check it where the domain was bought." : "Renew it where the domain was bought." }] : []),
+    ];
+  });
+}
+
+/** How many rows the Overview's Needs attention list holds: each site that needs a look, each certificate and
+ * domain about to end, then one row each for known vulnerabilities, AI plans and waiting updates. The sidebar shows the same number. */
+export const toFix = (sites: number, ends: number, vulns: number, plans: number, updates: number) => sites + ends + +(vulns > 0) + +(plans > 0) + +(updates > 0);
 
 /** Plugins (per site) with a known vulnerability: a plugin with three advisories is one plugin to fix. */
 export const vulnerablePlugins = (reports: { site_id: number; vulnerabilities: { kind: string; id: string }[] }[]) =>

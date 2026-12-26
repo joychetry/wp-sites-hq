@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A stand-in for the Tauri core so Playwright can drive the UI in a plain
 // browser (vite --mode mock). Pick the data with ?fixture=fleet|fleet300|offline|again|refused|autostart|first|empty|loading|error|crash
+// and alerts-none|alerts-hidden|alerts-loading|alerts-error for the Alerts sheet
 // (first: one site, as just after adding it).
 import { version } from "../package.json";
 import { ACF_FIELDS } from "./acf-fixture";
-import type { Action, ActivityRow, AppSettings, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
+import type { Action, ActivityRow, Alert, AppSettings, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
 
 const now = Math.floor(Date.now() / 1000);
 // Real tool names first, so the screens offer the actions a Classic Monks site has.
@@ -529,7 +530,7 @@ const post = (id: number, post_type: string, title: string, status: string, over
   },
   ...over,
 });
-let APP: AppSettings = { report_name: "Studio North", report_footer: "hello@studio-north.test", report_accent: "#1f6feb", white_label: false, search_console: false, agentedseo: false, auto_update: false };
+let APP: AppSettings = { report_name: "Studio North", report_footer: "hello@studio-north.test", report_accent: "#1f6feb", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true } };
 let GSC = { on: false, client: false, connected: false };
 const product = (id: number, name: string, regular_price: string, sale_price: string, stock_status: string, stock_quantity: number | null, sku = "", type = "simple"): Product => ({
   id, name, type, status: "publish", sku, price: sale_price || regular_price, regular_price, sale_price, stock_status, manage_stock: stock_quantity != null, stock_quantity, permalink: `https://mc-a.local/product/${id}`,
@@ -776,8 +777,10 @@ const monitor = (site_id: number, over: Partial<Monitor> = {}): Monitor => ({
   uptime_month: 99.93,
   day: dayOf(site_id, over),
   cert_expires: now + 86400 * 61,
+  cert_seen: now - 90,
   domain: null,
   domain_expires: null,
+  domain_seen: null,
   domain_note: LOCAL_NOTE,
   pagespeed: null,
   ...over,
@@ -796,7 +799,7 @@ let MONITORS: Monitor[] =
     : [
         monitor(1, { ms: 412 }),
         monitor(2, { up: false, status: 0, ms: 20000, error: "The site didn't answer within 20 seconds.", down_since: now - 1500, uptime_day: 91.67, uptime_month: 99.42 }),
-        monitor(3, { ms: 705, cert_expires: now + 86400 * 12 }),
+        monitor(3, { ms: 705, cert_expires: now + 86400 * 12 + 3600 }),
         monitor(4, { checked_at: null, up: null, uptime_day: null, uptime_month: null, cert_expires: null, domain_note: "" }),
         monitor(5, { ms: 530 }),
         monitor(6, {
@@ -804,7 +807,8 @@ let MONITORS: Monitor[] =
           ms: 4210,
           uptime_day: 98.96,
           domain: "portfolio.example.com",
-          domain_expires: now + 86400 * 23,
+          domain_expires: now + 86400 * 23 + 3600,
+          domain_seen: now - 3600,
           domain_note: "",
           pagespeed: { score: 72, lcp: "3.1 s", cls: "0.04", tbt: "180 ms", at: now - 86400 },
         }),
@@ -826,6 +830,30 @@ if (fixture === "refused") {
   MONITORS = MONITORS.map((m) => (m.site_id === 1 ? { ...m, status: 403, note: REFUSED } : m));
   sites = sites.map((s) => (s.id === 1 ? { ...s, health_detail: REFUSED } : s));
 }
+// Alerts read the same facts as the screens, as the core does (crates/core/src/alerts.rs).
+function alertsOf(): Alert[] {
+  const nameOf = (id: number) => sites.find((s) => s.id === id)!.name;
+  const row = (kind: string, site_id: number, severity: Alert["severity"], title: string, body: string, ago: number) => ({ kind, site_id, site: nameOf(site_id), severity, title, body, opened_at: now - ago });
+  const days = (end: number) => `ends in ${Math.floor((end - now) / 86400)} days`;
+  const list = [
+    ...MONITORS.filter((m) => m.up === false).map((m) => row("down", m.site_id, "danger", `${nameOf(m.site_id)} is down`, m.error, 1500)),
+    ...SECURITY.flatMap((r) => r.vulnerabilities.map((v) => row("vulnerability", r.site_id, v.severity === "high" ? "danger" : "warning", `${v.name} ${v.installed} has a known vulnerability`, `On ${nameOf(r.site_id)}. ${v.fixed_in ? `Fixed in ${v.fixed_in}.` : "No fix yet."}`, 3 * 3600))),
+    ...MONITORS.filter((m) => m.cert_expires && m.cert_expires < now + 15 * 86400).map((m) =>
+      row("certificate", m.site_id, "warning", `The certificate ${days(m.cert_expires!)}`, `${sites.find((s) => s.id === m.site_id)!.url.slice(8)}. Free certificates usually renew by themselves before this. Check it with the host.`, 2 * 86400),
+    ),
+    ...MONITORS.filter((m) => m.domain_expires).map((m) => row("domain", m.site_id, "warning", `${m.domain} ${days(m.domain_expires!)}`, "Renew it where the domain was bought.", 7 * 86400)),
+    ...sites.filter((s) => s.sign_in_again).map((s) => row("sign_in", s.id, "warning", `${s.name} needs you to sign in again`, "Checks, updates and reports leave it out until then.", 86400)),
+  ];
+  const order = { danger: 0, warning: 1, info: 2 };
+  return list.sort((a, b) => order[a.severity] - order[b.severity]).map((a, i) => ({ ...a, id: i + 1, resolved_at: null, hidden: false, seen: i > 2 }));
+}
+let ALERTS: Alert[] = ["empty", "first", "alerts-none"].includes(fixture) ? [] : alertsOf().map((a, i) => (fixture === "alerts-hidden" ? { ...a, seen: true, hidden: i > 3 } : a));
+const PAST_ALERTS: Alert[] = !ALERTS.length
+  ? []
+  : [
+      { id: 901, kind: "down", site_id: 6, site: "Portfolio", severity: "danger", title: "Portfolio is back up", body: "It was down for 25 minutes.", opened_at: now - 7 * 3600, resolved_at: now - 6 * 3600, hidden: false, seen: true },
+      { id: 902, kind: "vulnerability", site_id: 5, site: "Studio Blog", severity: "warning", title: "Contact Form 7 6.0.1 has a known vulnerability", body: "On Studio Blog. Fixed in 6.0.2.", opened_at: now - 9 * 86400, resolved_at: now - 4 * 86400, hidden: false, seen: true },
+    ];
 let autostart = fixture === "autostart";
 
 const listeners: Array<() => void> = [];
@@ -973,6 +1001,22 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return r((autostart = args.on as boolean));
     case "app_settings_get":
       return r(APP);
+    case "alerts_list":
+      if (fixture === "alerts-loading") return new Promise<T>(() => {});
+      if (fixture === "alerts-error") throw "The database is busy.";
+      return r(args.past ? PAST_ALERTS : ALERTS);
+    case "alerts_seen":
+      ALERTS = ALERTS.map((a) => ({ ...a, seen: true }));
+      changed();
+      return r(null);
+    case "alert_hide":
+      ALERTS = ALERTS.map((a) => (a.id === id ? { ...a, hidden: args.on as boolean } : a));
+      changed();
+      return r(null);
+    case "notice_test":
+      await new Promise((ok) => setTimeout(ok, 200));
+      if (fixture === "alerts-error") throw "Your system blocks notices from WP Sites HQ. Allow them in its notification settings.";
+      return r(null);
     case "app_update_status":
     case "app_update_check":
       return r({
