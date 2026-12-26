@@ -265,7 +265,7 @@ export function Updates({ sites, inventory, reports = [], onPlan }: Props) {
                   </b>{" "}
                   on {r.site}
                   <small>{vulnSummary(r.vuln!.title)}</small>
-                  <Details>{r.vuln!.title}</Details>
+                  {r.vuln!.kind !== "wordpress" && <Details>{r.vuln!.title}</Details>}
                 </li>
               ))}
             </ul>

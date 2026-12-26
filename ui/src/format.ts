@@ -83,6 +83,8 @@ const HARM: [RegExp, string][] = [
 
 /** The harm in one plain sentence, and who could do it. */
 export function vulnSummary(title: string): string {
+  // WordPress itself: its title is the count.
+  if (/^WordPress \S+ has \d+ known/.test(title)) return `${title}.`;
   const harm = HARM.find(([re]) => re.test(title))?.[1] ?? "A known security problem in this version.";
   const who = /unauthenticated/i.test(title) ? " No account is needed." : /\bauthenticated\b|[a-z]\+/i.test(title) ? " It needs a signed-in account." : "";
   return harm + who;

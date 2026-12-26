@@ -16,9 +16,15 @@ const KIND: Record<string, string> = { plugin: "plugin", theme: "theme", wordpre
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** The update that fixes a vulnerable plugin, when the site already offers one that new. */
+/** The update that fixes a vulnerable plugin or WordPress itself, when the site already offers one that new. */
 export function fixOf(v: Vulnerability, site: Site, inv: SiteInventory | undefined): PlanRow | null {
-  if (v.kind !== "plugin" || !v.fixed_in) return null;
+  if (!v.fixed_in) return null;
+  if (v.kind === "wordpress") {
+    const to = inv?.inventory.wordpress_update;
+    if (to !== v.fixed_in) return null;
+    return { site: site.name, label: "Update WordPress", from: inv!.inventory.wordpress, to, change: { site_id: site.id, action: { do: "update_core" } } };
+  }
+  if (v.kind !== "plugin") return null;
   const p = inv?.inventory.plugins.find((p) => p.id === v.id);
   if (!p?.update || p.update.localeCompare(v.fixed_in, undefined, { numeric: true }) < 0) return null;
   return {
@@ -49,7 +55,8 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
   const vulns = each((r) => r.vulnerabilities);
   const abandoned = each((r) => r.abandoned);
   const changed = each((r) => r.checksums?.changed ?? []);
-  const fixes = vulns.flatMap(({ site, x }) => fixOf(x, site, inventory.get(site.id)) ?? []);
+  // WordPress updates are run one site at a time, from their own card.
+  const fixes = vulns.flatMap(({ site, x }) => (x.kind === "plugin" && fixOf(x, site, inventory.get(site.id))) || []);
   const uniqueFixes = [...new Map(fixes.map((f) => [`${f.change.site_id}:${f.label}`, f])).values()];
   const oldest = Math.min(...scanned.map((s) => byId.get(s.id)!.checked_at));
   // One card per vulnerability, with every site that has it.
@@ -181,9 +188,9 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
                               {x.kind !== "wordpress" && ` · ${kind}`}
                             </span>
                           </span>
-                          <h3>{x.kind === "wordpress" ? "Vulnerability in WordPress" : `Vulnerability in a ${kind}: ${x.name}`}</h3>
+                          <h3>{x.kind === "wordpress" ? "WordPress itself is vulnerable" : `Vulnerability in a ${kind}: ${x.name}`}</h3>
                           <p>{vulnSummary(x.title)}</p>
-                          <Details>{x.title}</Details>
+                          {x.kind !== "wordpress" && <Details>{x.title}</Details>}
                         </div>
                       </div>
                       <dl className="dl well">
@@ -193,7 +200,7 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
                         </div>
                         <div>
                           <dt>Fixed in</dt>
-                          <dd className="m">{x.fixed_in ?? "No fix yet"}</dd>
+                          <dd className="m">{x.fixed_in ?? (x.kind === "wordpress" ? "Not known" : "No fix yet")}</dd>
                         </div>
                         <div>
                           <dt>Sites affected</dt>
@@ -224,6 +231,7 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
                       <div className="row acts">
                         {fixes}
                         {fixes.length === 0 && x.fixed_in && <span className="dim">Update to {x.fixed_in} once the site offers it</span>}
+                        {x.kind === "wordpress" && !x.fixed_in && <span className="dim">Update WordPress to the newest version the site offers, then scan again</span>}
                         {x.link && (
                           <Button className="ghost" aria-label={`Read more about ${x.title}`} onClick={() => api.openLink(x.link!).catch((e) => setError(String(e)))}>
                             Read more
