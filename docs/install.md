@@ -161,4 +161,5 @@ AppImage). Your data stays in the data folder until you delete it:
 Remove each site in the app first (Sites > Remove) if you want the sites to
 forget WP Sites HQ too: that revokes its connection on each site. The master
 key stays in your keychain under `com.goodmonks.wpsiteshq`; delete it
-there.
+there. Turn off "Start WP Sites HQ when this computer starts" in Settings before you
+remove the app, so your system has no entry left for it.

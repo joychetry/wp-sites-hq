@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
+use crate::monitor::Settled;
 use crate::net::{self, Reply, Retry};
 use crate::oauth::{self, RefreshError, Tokens};
 use crate::sites::{self, Details, Health, Mode, NewSite, OAuthClient, Site};
@@ -21,14 +22,17 @@ use crate::{Changed, Core, vault};
 const SIGN_IN_WAIT: Duration = Duration::from_secs(600);
 /// Health checks while the core runs.
 const CHECK_EVERY: Duration = Duration::from_secs(15 * 60);
-/// Slower than this gets a note. Slow is not unhealthy (Phase 1 review).
-const SLOW: Duration = Duration::from_secs(3);
+/// Slower than this, in milliseconds, gets a note. Slow is not unhealthy (Phase 1 review).
+const SLOW: i64 = 3000;
 const TOO_OLD: &str = "Update WordPress to 7.1 or newer first.";
 
 #[derive(Debug, thiserror::Error)]
 pub enum SiteError {
     #[error("{0}")]
     Plain(String),
+    /// No HTTP answer: the site, or this computer's own connection.
+    #[error("{0}")]
+    NoAnswer(&'static str),
     #[error("WP Sites HQ can't read this site's saved sign-in. Sign in again.")]
     SignInAgain,
     #[error("This site runs WordPress {0}. {TOO_OLD}")]
@@ -72,13 +76,20 @@ impl From<rusqlite::Error> for SiteError {
 
 impl From<net::NetError> for SiteError {
     fn from(e: net::NetError) -> Self {
-        plain(e.message)
+        // No source: the hosting's folder password answered.
+        match e.source {
+            Some(_) => SiteError::NoAnswer(e.message),
+            None => plain(e.message),
+        }
     }
 }
 
 impl From<oauth::OAuthError> for SiteError {
     fn from(e: oauth::OAuthError) -> Self {
-        plain(e.to_string())
+        match e {
+            oauth::OAuthError::Net(e) => e.into(),
+            e => plain(e.to_string()),
+        }
     }
 }
 
@@ -620,7 +631,8 @@ impl Core {
     }
 
     async fn after_connect(&self, id: i64) -> Result<Site, SiteError> {
-        self.check_site_inner(id).await;
+        // The home page's own check, with its retries, comes after: nobody waits for it here.
+        self.check_connected(id, None).await;
         self.site(id)
     }
 
@@ -1117,14 +1129,47 @@ impl Core {
 
     /// Check one site and save its health. Never fails: problems become the health.
     pub async fn check_site(&self, id: i64) {
+        let Ok(site) = self.site(id) else { return };
+        // Before the work guard: its retries can take a minute, and Quit waits for the guard.
+        let said = match self.settle(&site).await {
+            Settled::Offline => return,
+            Settled::Down(why) => {
+                let _ = self.db(|c| sites::set_health(c, id, Health::Down, &why));
+                self.notify();
+                return;
+            }
+            Settled::Busy => None,
+            Settled::Up { ms, note } => Some(answered(ms, &note)),
+        };
         let _work = self.working().await;
-        self.check_site_inner(id).await;
+        self.check_connected(id, said).await;
         self.refresh_package_icons().await;
     }
 
-    async fn check_site_inner(&self, id: i64) {
+    /// Check the connection and save the site's health. `said` is what the home
+    /// page's check found; without it, a site last found down stays down.
+    pub(crate) async fn check_connected(&self, id: i64, said: Option<String>) {
         let Ok(site) = self.site(id) else { return };
-        let (health, detail) = self.health(&site).await;
+        let started = Instant::now();
+        let connected = self.check_connection(&site).await;
+        // The connection dropped at this end, not at the site: its last health stands.
+        if matches!(connected, Err(SiteError::NoAnswer(_))) && !self.online(&site, started).await {
+            return;
+        }
+        let version = self.site(id).ok().and_then(|s| s.wp_version);
+        let (health, detail) = if said.is_none() && site.health == Health::Down {
+            (Health::Down, site.health_detail.clone())
+        } else if let Err(e) = connected {
+            (Health::Warning, e.to_string())
+        } else if let Some(v) = version.filter(|v| !at_least_7_1(v)) {
+            (Health::Warning, format!("WordPress {v}. {TOO_OLD}"))
+        } else {
+            let kept = (site.health == Health::Ok).then(|| site.health_detail.clone());
+            (
+                Health::Ok,
+                said.or(kept).unwrap_or_else(|| "Connected.".into()),
+            )
+        };
         let _ = self.db(|c| sites::set_health(c, id, health, &detail));
         self.notify();
         // The icon after the health is saved, so it never holds the check up.
@@ -1137,47 +1182,6 @@ impl Core {
             Health::Down => {}
             _ => self.refresh_icon(&site).await,
         }
-    }
-
-    async fn health(&self, site: &Site) -> (Health, String) {
-        let started = Instant::now();
-        let home = net::send(&self.limits, &site.url, Retry::ReadOnly, || {
-            self.http.get(&site.url)
-        })
-        .await;
-        let took = started.elapsed();
-        match home {
-            // The hosting's folder password said no: the site is up.
-            Err(e) if e.source.is_none() => return (Health::Warning, e.message.to_string()),
-            Err(e) => return (Health::Down, e.message.to_string()),
-            Ok(r) if r.status >= 500 => {
-                return (
-                    Health::Down,
-                    net::explain_status(&r).map_or_else(
-                        || format!("The home page answered {}.", r.status),
-                        String::from,
-                    ),
-                );
-            }
-            Ok(r) if r.status >= 400 => {
-                return (
-                    Health::Warning,
-                    net::explain_status(&r).map_or_else(
-                        || format!("The home page answered {}.", r.status),
-                        String::from,
-                    ),
-                );
-            }
-            Ok(_) => {}
-        }
-        if let Err(e) = self.check_connection(site).await {
-            return (Health::Warning, e.to_string());
-        }
-        let site = self.site(site.id).unwrap_or_else(|_| site.clone());
-        if let Some(v) = site.wp_version.as_deref().filter(|v| !at_least_7_1(v)) {
-            return (Health::Warning, format!("WordPress {v}. {TOO_OLD}"));
-        }
-        (Health::Ok, answered(took))
     }
 
     /// The connection works, and the versions are fresh.
@@ -1271,13 +1275,15 @@ impl Core {
         let _ = self.close_unfinished_jobs();
         let monitors = weak.clone();
         tokio::spawn(async move {
+            // A round with retries doesn't push the next one back, and a longer one never overlaps it.
+            let mut round = tokio::time::interval(crate::monitor::UPTIME_EVERY);
+            round.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
+                round.tick().await;
                 let Some(core) = monitors.upgrade() else {
                     return;
                 };
                 core.check_monitors(false).await;
-                drop(core);
-                tokio::time::sleep(crate::monitor::UPTIME_EVERY).await;
             }
         });
         tokio::spawn(async move {
@@ -1323,6 +1329,7 @@ impl Core {
         })?;
         self.limits.folders.remove(&site.url);
         self.forget_icon(id);
+        self.forget_checks(id);
         self.refresh_locks
             .lock()
             .unwrap()
@@ -1360,15 +1367,18 @@ impl Core {
     }
 }
 
-/// The detail for a healthy site. The UI shows a site whose detail starts with
-/// "Slow" as healthy with a note.
-fn answered(took: Duration) -> String {
-    let said = if took > SLOW {
+/// The detail for a healthy site: the note when it refused the check, else how
+/// long it took. The UI shows both notes on a healthy site ("Slow", "Answered, but").
+pub(crate) fn answered(ms: i64, note: &str) -> String {
+    if !note.is_empty() {
+        return note.into();
+    }
+    let said = if ms > SLOW {
         "Slow: the home page took"
     } else {
         "Answered in"
     };
-    format!("{said} {:.1} s.", took.as_secs_f64())
+    format!("{said} {:.1} s.", ms as f64 / 1000.0)
 }
 
 /// `root` + `route`, for both `/wp-json/` and `?rest_route=/` roots.
@@ -1516,12 +1526,10 @@ mod tests {
 
     #[test]
     fn a_slow_home_page_is_a_note() {
-        assert_eq!(answered(Duration::from_millis(800)), "Answered in 0.8 s.");
-        assert_eq!(answered(SLOW), "Answered in 3.0 s.");
-        assert_eq!(
-            answered(Duration::from_millis(4200)),
-            "Slow: the home page took 4.2 s."
-        );
+        assert_eq!(answered(800, ""), "Answered in 0.8 s.");
+        assert_eq!(answered(SLOW, ""), "Answered in 3.0 s.");
+        assert_eq!(answered(4200, ""), "Slow: the home page took 4.2 s.");
+        assert_eq!(answered(4200, "Refused."), "Refused.");
     }
 
     #[test]
@@ -2224,6 +2232,6 @@ mod tests {
         core.check_all().await;
         let s = core.site(s.id).unwrap();
         assert_eq!(s.health, Health::Down);
-        assert!(s.health_detail.contains("error"), "{}", s.health_detail);
+        assert_eq!(s.health_detail, "The home page answered 503.");
     }
 }

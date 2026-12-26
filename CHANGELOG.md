@@ -6,6 +6,21 @@ All notable changes to WP Sites HQ. The format follows
 
 ## [Unreleased]
 
+### New
+- Start WP Sites HQ with this computer: a switch in Settings, off by default, and a button on Monitoring. It starts in the tray without its window and begins checking. On a desktop without a tray it opens its window instead.
+- Opening WP Sites HQ while it already runs brings its window forward, instead of saying it couldn't start.
+
+### Changes
+- A site is called down only after three failed checks in a row, over about a minute. Until then it says "Checking again" beside its last known state, sends no notice and counts nowhere. "Down since" is the first failed check.
+- When this computer is offline, checks pause: no site is marked down, no notice is sent, and Monitoring, Overview and the tray say so. To tell the two apart, the app makes one small request to WordPress.org when a site doesn't answer and no other site has (see PRIVACY.md).
+- A home page that answers 404, 410 or most other 4xx errors now counts as down, with the reason in words. 401, 403 and 429 count as up with a note: a firewall or password may be blocking the check.
+- "Check again" and "Check all sites" stay busy until the answer is settled.
+
+### Fixes
+- Overview, Sites, the sidebar and Monitoring could disagree about whether a site was down. They now show the same check.
+- The number beside Monitoring in the sidebar counted sites outside the group being shown.
+- A site that went down before the app was closed was announced again at the next start.
+
 ## [0.7.0] - 2026-12-23
 
 Group Plugins and Themes by plugin or by site for large fleets, add sites behind the 8G Firewall, and stop listing updates to the version a site already has.

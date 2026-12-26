@@ -5,13 +5,13 @@ import { dismiss, Empty, toast } from "../components/feedback";
 import { useConnectPlugin } from "../components/blocked";
 import { Combobox, SearchInput, Select, TagInput } from "../components/controls";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ago, api, basicPluginNote, connectionLabel, connectorInfo, connectorOf, hasTool, NO_TOOLS, noTools, siteStatus, slow, useInventory, type Folder, type Item, type PluginZip, type Site } from "../api";
-import { AddSiteButton, Button, Glyph, HeadActions, Icon, Kbd, Logo, Status } from "../components/ui";
-import { SiteTile } from "../components/SiteTile";
+import { ago, api, basicPluginNote, connectionLabel, connectorInfo, connectorOf, hasTool, NO_TOOLS, noteOf, noTools, siteStatus, useInventory, type Folder, type Item, type PluginZip, type Site } from "../api";
+import { AddSiteButton, Button, Glyph, HeadActions, Kbd, Logo, Status } from "../components/ui";
+import { SiteStatus, SiteTile } from "../components/SiteTile";
 import { Page, SidePanel, Toolbar } from "../components/page";
 import { updatesOf } from "./Updates";
 import { ANY_PLUGIN, FolderFields } from "./AddSite";
-import { attention } from "../fleet";
+import { attention, nowOffline, OFFLINE } from "../fleet";
 import "../styles/screens/sites.css";
 
 type Props = {
@@ -115,12 +115,19 @@ export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain
     table.current?.querySelector(`[data-id="${next.id}"]`)?.scrollIntoView?.({ block: "nearest" });
   };
 
-  const check = async (ids: number[]) => {
-    // A toast, not a line above the table, so the rows stay where they are.
-    const t = toast(`Checking ${ids.length === 1 ? "the site" : `${ids.length} sites`}…`, { tone: "info" });
+  const [checking, setChecking] = useState<Set<number>>(new Set());
+  const check = async (which: number[]) => {
+    const ids = which.filter((id) => !checking.has(id));
+    if (!ids.length) return;
+    setChecking((c) => new Set([...c, ...ids]));
+    // A toast, not a line above the table, so the rows stay where they are. It stays until every site is
+    // settled: a site that doesn't answer is tried again for about a minute.
+    const t = toast(`Checking ${ids.length === 1 ? "the site" : `${ids.length} sites`}…`, { tone: "info", stay: true });
     const failed = (await Promise.all(ids.map((id) => api.check(id).then(() => 0, () => 1)))).reduce<number>((a, b) => a + b, 0);
     dismiss(t);
+    setChecking((c) => new Set([...c].filter((id) => !ids.includes(id))));
     if (failed) toast(`${failed === ids.length ? "The check" : `${failed} of ${ids.length} checks`} didn't run. Try again.`, { tone: "danger" });
+    else if (await nowOffline()) toast(OFFLINE, { tone: "info" });
   };
 
   useEffect(() => {
@@ -155,6 +162,7 @@ export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain
           updates={updatesOf(focus, inventory?.get(focus.id))}
           connector={connectorOf(inventory?.get(focus.id)?.inventory)}
           onCheck={() => check([focus.id])}
+          checking={checking.has(focus.id)}
           onSignInAgain={() => onSignInAgain(focus)}
           onUpdates={onUpdates}
           onRemoved={(text, ok) => {
@@ -285,10 +293,9 @@ export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain
               </thead>
               <tbody>
                 {rows.map((s) => {
-                  const st = siteStatus(s);
                   const on = selected.has(s.id);
                   const core = inventory?.get(s.id)?.inventory.wordpress_update;
-                  const again = s.sign_in_again || noTools(s);
+                  const again = s.health !== "down" && (s.sign_in_again || noTools(s));
                   return (
                     <tr
                       key={s.id}
@@ -321,10 +328,7 @@ export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain
                         </span>
                       </td>
                       <td>
-                        <span className={`st pill ${st.tone}`}>
-                          <Icon tone={st.tone} />
-                          {st.label}
-                        </span>
+                        <SiteStatus site={s} />
                       </td>
                       <td>
                         <span className="row nowrap">
@@ -353,8 +357,8 @@ export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain
                               <Glyph name="login" />
                             </button>
                           ) : s.health === "down" ? (
-                            <button type="button" className="icon-btn" tabIndex={-1} aria-label={`Check ${s.name} again`} data-tip="Check again" onClick={() => check([s.id])}>
-                              <Glyph name="refresh" />
+                            <button type="button" className="icon-btn" tabIndex={-1} aria-label={checking.has(s.id) ? `Checking ${s.name}…` : `Check ${s.name} again`} data-tip={checking.has(s.id) ? "Checking…" : "Check again"} onClick={() => check([s.id])}>
+                              <Glyph name={checking.has(s.id) ? "loader" : "refresh"} />
                             </button>
                           ) : (
                             hasTool(s, "create-login-link") && (
@@ -443,6 +447,7 @@ type InspectorProps = {
   /** The connector plugin in the site's plugin list, if any. */
   connector?: Item;
   onCheck: () => void;
+  checking: boolean;
   onSignInAgain: () => void;
   onUpdates?: () => void;
   onRemoved: (message: string, signedOut: boolean) => void;
@@ -519,7 +524,7 @@ function GetPlugin({ site: s, has }: { site: Site; has: boolean }) {
   );
 }
 
-function Inspector({ site: s, groups, allTags, updates, connector, onCheck, onSignInAgain, onUpdates, onRemoved }: InspectorProps) {
+function Inspector({ site: s, groups, allTags, updates, connector, onCheck, checking, onSignInAgain, onUpdates, onRemoved }: InspectorProps) {
   const [group, setGroup] = useState(s.group ?? "");
   const [note, setNote] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -531,7 +536,6 @@ function Inspector({ site: s, groups, allTags, updates, connector, onCheck, onSi
   const savedTags = s.tags.join("\n");
   useEffect(() => setTags(s.tags), [savedTags]);
   const [deleting, setDeleting] = useState<number | null>(null);
-  const st = siteStatus(s);
   const caps = s.capabilities;
   const abilities = Array.isArray(caps.abilities) ? caps.abilities.length : 0;
   const modules = caps.modules && typeof caps.modules === "object" ? (caps.modules as Record<string, boolean>) : null;
@@ -559,10 +563,7 @@ function Inspector({ site: s, groups, allTags, updates, connector, onCheck, onSi
           <h2>{s.name}</h2>
           <small data-tip={s.url.replace(/^https?:\/\//, "")}>{s.url.replace(/^https?:\/\//, "")}</small>
           {s.client && <small className="client">{s.client}</small>}
-          <span className={`st pill ${st.tone}`}>
-            <Icon tone={st.tone} />
-            {st.label}
-          </span>
+          <SiteStatus site={s} />
         </div>
       </header>
       <section>
@@ -584,7 +585,7 @@ function Inspector({ site: s, groups, allTags, updates, connector, onCheck, onSi
           </Button>
           {/* R is in the table's key legend; a key chip here would not fit the half-width button at 1280. */}
           <Button small onClick={onCheck} aria-keyshortcuts="R">
-            Check again
+            {checking ? "Checking…" : "Check again"}
             <Glyph name="refresh" />
           </Button>
         </div>
@@ -624,10 +625,14 @@ function Inspector({ site: s, groups, allTags, updates, connector, onCheck, onSi
           <div>
             <dt>Last check</dt>
             <dd>
-              {s.sign_in_again ? (
+              {s.health === "down" ? (
+                attention(s)
+              ) : s.sign_in_again ? (
                 "Sign-in expired. Sign in again to work on this site."
-              ) : slow(s) ? (
-                <Status tone="info">{s.health_detail} It still works.</Status>
+              ) : siteStatus(s).was ? (
+                "The home page didn't load. Trying again before calling it down."
+              ) : noteOf(s) ? (
+                <Status tone="info">{noteOf(s)}</Status>
               ) : (
                 s.health_detail || "Not checked yet."
               )}

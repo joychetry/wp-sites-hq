@@ -70,6 +70,8 @@ pub enum Changed {
     Security,
     /// Home pages were loaded, or a domain or PageSpeed result came in.
     Monitors,
+    /// The app was started again: bring its window forward.
+    Show,
 }
 
 impl Changed {
@@ -82,6 +84,7 @@ impl Changed {
             Changed::Activity => "activity-changed",
             Changed::Security => "security-changed",
             Changed::Monitors => "monitors-changed",
+            Changed::Show => "app-show",
         }
     }
 }
@@ -95,6 +98,8 @@ pub struct Options {
     /// so a core that never touches a secret never touches the keychain.
     pub keychain: Result<Arc<CredentialStore>, String>,
     pub feeds: security::Feeds,
+    /// How long to wait before each new try of a home page that didn't load.
+    pub retry_after: [Duration; 2],
 }
 
 impl Default for Options {
@@ -103,6 +108,11 @@ impl Default for Options {
             headless: false,
             keychain: Err("no system keychain was given to the core".into()),
             feeds: security::Feeds::default(),
+            retry_after: if cfg!(test) {
+                [Duration::from_millis(20); 2]
+            } else {
+                [Duration::from_secs(20), Duration::from_secs(40)]
+            },
         }
     }
 }
@@ -125,6 +135,12 @@ pub struct Core {
     /// Loads home pages for monitoring, and keeps their certificates.
     probe: reqwest::Client,
     feeds: security::Feeds,
+    retry_after: [Duration; 2],
+    watch: Arc<Mutex<monitor::Watch>>,
+    /// One check of a site's home page at a time; others wait for its answer.
+    check_locks: Mutex<HashMap<i64, RefreshLock>>,
+    /// One question whether this computer is online at a time.
+    asking: tokio::sync::Mutex<()>,
     limits: net::Limits,
     refresh_locks: Mutex<HashMap<(i64, connect::Grant), RefreshLock>>,
     /// One job at a time changes a site, so one job's safe-update check never sees another's.
@@ -162,6 +178,10 @@ impl Core {
             http,
             probe,
             feeds: opts.feeds.clone(),
+            retry_after: opts.retry_after,
+            watch: Default::default(),
+            check_locks: Mutex::new(HashMap::new()),
+            asking: tokio::sync::Mutex::new(()),
             limits: net::Limits::default(),
             refresh_locks: Mutex::new(HashMap::new()),
             site_locks: Mutex::new(HashMap::new()),

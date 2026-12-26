@@ -222,7 +222,7 @@ function Plans({ plans: all, sites, onWatch, focusPlan, onConnect }: PlansProps)
                         </>
                       ) : (
                         <>
-                          <b>{s.name} couldn't be reached</b> at the last check.{s.health_detail && ` ${s.health_detail}`}
+                          <b>{s.name} was down</b> at the last check.{s.health_detail && ` ${s.health_detail}`}
                         </>
                       )}
                     </span>

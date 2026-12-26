@@ -217,7 +217,7 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
                         <p className="callout warning">
                           <Glyph name="unplug" />
                           <span>
-                            <b>{away.map(({ site }) => site.name).join(", ")} couldn't be reached at the last check.</b> Check it again, then update once it answers.
+                            <b>{away.map(({ site }) => site.name).join(", ")} {away.length === 1 ? "was" : "were"} down at the last check.</b> Check again, then update once {away.length === 1 ? "it is" : "they are"} up.
                           </span>
                         </p>
                       )}

@@ -49,7 +49,7 @@ A screen is done when it meets every rule below and `npm test` and `npm run e2e`
 ### Status is never colour alone
 
 Every status has a shape and a word (`<Status>` in `components/ui.tsx`): tick = Healthy,
-warning sign = Needs a look / Sign in again / No tools yet, cross = Down, empty ring = Not checked,
+warning sign = Needs a look / Sign in again / No tools yet, cross = Down, empty ring = Not checked / Checking again,
 "i" = a note (Slow). Later screens follow the same rule: a word next to every coloured cell
 ("Update", "Risk", "Off"), and symbols explained in words in the legend (for example
 "dot = not installed", "struck through = installed but inactive" in the Plugins matrix).

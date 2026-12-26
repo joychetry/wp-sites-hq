@@ -26,6 +26,7 @@ pub const SOCKET_METHODS: &[&str] = &[
     "plan.create",
     "plan.get",
     "core.shutdown",
+    "app.show",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,7 +85,7 @@ pub fn status(core: &crate::Core, role: Role) -> Value {
 
 async fn dispatch_socket(core: &crate::Core, req: &Request) -> Result<Value, RpcError> {
     // The app's Connect dialog says an AI app reached WP Sites HQ; `status` is only a liveness check.
-    if req.method != "status" {
+    if !matches!(req.method.as_str(), "status" | "app.show") {
         let now = crate::oauth::now().max(0) as u64;
         core.agent_seen
             .store(now, std::sync::atomic::Ordering::Relaxed);
@@ -173,6 +174,11 @@ async fn dispatch_socket(core: &crate::Core, req: &Request) -> Result<Value, Rpc
             "app_open",
             "The WP Sites HQ app is already open. Use it, or close it first.",
         )),
+        // The app started a second time asks the first to show its window.
+        "app.show" if !core.headless => {
+            let _ = core.changed.send(crate::Changed::Show);
+            Ok(json!({ "shown": true }))
+        }
         m => Err(RpcError::new(
             "method_not_found",
             format!("Unknown method `{m}`."),

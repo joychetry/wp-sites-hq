@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Overview: what needs you across your sites. The summary sentence is
 // the page head's line; here are the stat cards, the fixes, your sites, the latest changes and versions.
-import { ago, api, noTools, siteStatus, slow, type Entry, type Job, type Monitor, type SecurityReport, type Site, type SiteInventory, useInventory } from "../api";
+import { ago, api, noteOf, noTools, siteStatus, slow, type Entry, type Job, type Monitor, type SecurityReport, type Site, type SiteInventory, useInventory } from "../api";
 import { useEffect, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { AddSiteButton, Button, Glyph, Icon, Kbd, Logo, Status, type GlyphName } from "../components/ui";
+import { AddSiteButton, Button, Glyph, Kbd, Logo, Status, type GlyphName } from "../components/ui";
 import { PALETTE_KEYS } from "../components/Palette";
-import { SiteTile } from "../components/SiteTile";
+import { SiteStatus, SiteTile } from "../components/SiteTile";
 import { PkgTile, pkgNamed } from "../components/PkgTile";
 import type { PlanRow } from "../components/JobSheet";
 import { toolLabel } from "./ClassicMonks";
@@ -44,7 +44,7 @@ type Props = {
   reports?: SecurityReport[];
   monitors?: Monitor[];
   onOpen: (id: number) => void;
-  onCheck: (id: number) => void;
+  onCheck: (s: Site) => Promise<void>;
   onSignInAgain: (id: number) => void;
   onAdd: () => void;
   /** Opens another part of the app, for the getting started steps and the fixes. */
@@ -294,7 +294,16 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
   const cm = sites.filter((s) => s.mode === "classic_monks").length;
   const approvals = sites.reduce((n, s) => n + (Number(s.capabilities.pending_approvals) || 0), 0);
   const needs = sites.filter((s) => attention(s));
-  const slows = sites.filter(slow);
+  const noted = sites.filter(noteOf);
+  const again = sites.filter((s) => siteStatus(s).label === "Checking again").length;
+  // Sites this page's "Check again" is checking: busy until each is settled.
+  const [checking, setChecking] = useState<Set<number>>(new Set());
+  const check = async (s: Site) => {
+    if (checking.has(s.id)) return;
+    setChecking((c) => new Set(c).add(s.id));
+    await onCheck(s);
+    setChecking((c) => new Set([...c].filter((id) => id !== s.id)));
+  };
   const ids = new Set(sites.map((s) => s.id));
   const live = plans.filter((p) => !p.expired);
   const vulns = reports.filter((r) => ids.has(r.site_id)).flatMap((r) => r.vulnerabilities.map((v) => ({ ...v, site: sites.find((s) => s.id === r.site_id)!.name })));
@@ -322,7 +331,8 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
               ["up", tone("ok"), "k-up"],
               ["down", tone("danger"), "k-down"],
               ["need a look", tone("warning"), "k-sign"],
-              ["not checked", tone("unknown"), "k-off"],
+              ["checking again", again, "k-off"],
+              ["not checked", tone("unknown") - again, "k-off"],
             ]}
           />
           <p className="stat-note">{plural(cm, "site")} on the WP Sites HQ plugin</p>
@@ -368,7 +378,7 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
             <ul className="fixes">
               {needs.map((s) => {
                 const st = siteStatus(s);
-                const again = s.sign_in_again || noTools(s);
+                const again = s.health !== "down" && (s.sign_in_again || noTools(s));
                 return (
                   <Fix
                     key={s.id}
@@ -381,8 +391,8 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
                           Sign in again
                         </Button>
                       ) : s.health === "down" ? (
-                        <Button small onClick={() => onCheck(s.id)}>
-                          Check again
+                        <Button small onClick={() => check(s)}>
+                          {checking.has(s.id) ? "Checking…" : "Check again"}
                           <Glyph name="refresh" />
                         </Button>
                       ) : (
@@ -441,12 +451,13 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
                 </Fix>
               )}
             </ul>
-            {slows.map((s) => (
+            {noted.map((s) => (
               <p key={s.id} className="quiet note-row">
                 <Status tone="info">Note</Status>
                 <span>
-                  {s.name} is {s.health_detail.charAt(0).toLowerCase()}
-                  {s.health_detail.slice(1)} It still works.
+                  {s.name} {slow(s) && "is "}
+                  {noteOf(s)!.charAt(0).toLowerCase()}
+                  {noteOf(s)!.slice(1)}
                 </span>
               </p>
             ))}
@@ -499,14 +510,11 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
                         </span>
                       </td>
                       <td>
-                        <span className={`st pill ${st.tone}`}>
-                          <Icon tone={st.tone} />
-                          {st.label}
-                        </span>
+                        <SiteStatus site={s} />
                       </td>
                       <td className={s.wp_version ? "m" : "dim"}>{s.wp_version ?? "Not known"}</td>
                       <td className={m?.uptime_month == null ? "dim r" : "m r"}>{pct(m?.uptime_month)}</td>
-                      <td className={m?.up ? "m r" : "dim r"}>{m?.up ? speed(m.ms) : "No answer"}</td>
+                      <td className={m?.up ? "m r" : "dim r"}>{m?.up == null ? "Not known" : m.up ? speed(m.ms) : "No answer"}</td>
                     </tr>
                   );
                 })}

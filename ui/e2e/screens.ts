@@ -163,6 +163,10 @@ export const SCREENS: Screen[] = [
   },
   { name: "security", open: nav("Security") },
   { name: "monitoring", open: nav("Monitoring") },
+  ...["offline", "again", "refused", "autostart"].flatMap((f): Screen[] => [
+    { name: `monitoring-${f}`, fixture: f, open: nav("Monitoring") },
+    ...(f === "autostart" ? [{ name: "settings-autostart", fixture: f, open: nav("Settings") }] : [{ name: `overview-${f}`, fixture: f }, { name: `sites-${f}`, fixture: f, open: nav("Sites") }]),
+  ]),
   { name: "monitoring-empty", fixture: "empty", open: nav("Monitoring") },
   { name: "security-empty", fixture: "empty", open: nav("Security") },
   { name: "users", open: nav("Users") },

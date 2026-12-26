@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A stand-in for the Tauri core so Playwright can drive the UI in a plain
-// browser (vite --mode mock). Pick the data with ?fixture=fleet|fleet300|first|empty|loading|error|crash
+// browser (vite --mode mock). Pick the data with ?fixture=fleet|fleet300|offline|again|refused|autostart|first|empty|loading|error|crash
 // (first: one site, as just after adding it).
+import { version } from "../package.json";
 import { ACF_FIELDS } from "./acf-fixture";
 import type { Action, ActivityRow, AppSettings, ReportAsk, Bundle, Change, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
 
@@ -732,6 +733,9 @@ const monitor = (site_id: number, over: Partial<Monitor> = {}): Monitor => ({
   status: 200,
   ms: 640,
   error: "",
+  note: "",
+  checking_since: null,
+  offline: false,
   down_since: null,
   uptime_day: 100,
   uptime_month: 99.93,
@@ -779,6 +783,16 @@ if (fixture === "fleet300") {
   MONITORS = sites.map((s, i) => ({ ...MONITORS[i % MONITORS.length], site_id: s.id }));
 }
 
+// The monitoring states a healthy week never shows, each on the usual sites.
+const REFUSED = "Answered, but refused the check (403). A firewall or password may be blocking it.";
+if (fixture === "offline") MONITORS = MONITORS.map((m) => ({ ...m, offline: true, checked_at: m.checked_at && now - 45 * 60 }));
+if (fixture === "again") MONITORS = MONITORS.map((m) => (m.site_id === 1 ? { ...m, checking_since: now - 25, checked_at: now - 330 } : m));
+if (fixture === "refused") {
+  MONITORS = MONITORS.map((m) => (m.site_id === 1 ? { ...m, status: 403, note: REFUSED } : m));
+  sites = sites.map((s) => (s.id === 1 ? { ...s, health_detail: REFUSED } : s));
+}
+let autostart = fixture === "autostart";
+
 const listeners: Array<() => void> = [];
 const progress: Array<(e: { payload: unknown }) => void> = [];
 const changed = () => listeners.forEach((f) => f());
@@ -794,7 +808,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
   switch (cmd) {
     case "core_status":
       if (fixture === "error") throw "The core didn't start: another copy is still closing.";
-      return r({ version: "0.5.0", pid: 1, role: "operator", headless: false, home: "" });
+      return r({ version, pid: 1, role: "operator", headless: false, home: "" });
     case "sites_list":
       if (fixture === "loading") return new Promise<T>(() => {});
       return r(sites);
@@ -881,6 +895,10 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       ACF = ACF.map((f) => (f.key in sent ? { ...f, value: sent[f.key] } : f));
       return r({ values: sent, undo: 77 });
     }
+    case "autostart_get":
+      return r(autostart);
+    case "autostart_set":
+      return r((autostart = args.on as boolean));
     case "app_settings_get":
       return r(APP);
     case "app_update_status":

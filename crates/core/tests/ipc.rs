@@ -133,7 +133,7 @@ async fn app_takes_over_from_a_headless_core() {
 #[tokio::test]
 async fn an_open_app_is_never_stopped_over_the_socket() {
     let home = tempfile::tempdir().unwrap();
-    let _app = Core::start(home.path(), Options::default()).await.unwrap();
+    let app = Core::start(home.path(), Options::default()).await.unwrap();
     match ipc::call(home.path(), "core.shutdown", json!(null)).await {
         Err(ClientError::Rpc(e)) => assert_eq!(e.code, "app_open"),
         other => panic!("{other:?}"),
@@ -143,6 +143,12 @@ async fn an_open_app_is_never_stopped_over_the_socket() {
         .err()
         .unwrap();
     assert!(err.to_string().contains("already open"), "{err}");
+    // A second start asks the open app to show its window instead.
+    let mut events = app.subscribe();
+    ipc::call(home.path(), "app.show", json!(null))
+        .await
+        .unwrap();
+    assert_eq!(events.recv().await.unwrap(), monks_core::Changed::Show);
     ipc::call(home.path(), "status", json!(null)).await.unwrap();
 }
 

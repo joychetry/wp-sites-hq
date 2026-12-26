@@ -140,6 +140,7 @@ async fn main() -> Res<()> {
             headless: true,
             keychain,
             feeds,
+            ..Default::default()
         },
     )
     .await?;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the shell (App.tsx) needs from the screens, kept out of them so each screen loads as its own chunk.
-import { blocked, NO_TOOLS, noTools, siteStatus, type Action, type Site, type SiteInventory } from "./api";
+import { api, blocked, checkingAgain, NO_TOOLS, noTools, siteStatus, type Action, type Monitor, type Site, type SiteInventory } from "./api";
 import type { PlanRow } from "./components/JobSheet";
 
 /**
@@ -9,34 +9,52 @@ import type { PlanRow } from "./components/JobSheet";
  */
 export const leaveGuard: { ask: ((go: () => void) => void) | null } = { ask: null };
 
+export const OFFLINE = "This computer is offline. Checks are paused.";
+/** Whether the check that just ended found this computer offline, so it settled nothing. */
+export const nowOffline = () => api.monitors().then((ms) => ms.some((m) => m.offline)).catch(() => false);
+
+/** Each site with its monitors, so status words agree on every page. */
+export function withMonitors(sites: Site[], monitors: Monitor[]): Site[] {
+  const byId = new Map(monitors.map((m) => [m.site_id, m]));
+  return sites.map((s) => ({ ...s, monitor: byId.get(s.id) }));
+}
+
 const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
 const word = (n: number) => WORDS[n] ?? String(n);
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** "Two sites are down. One needs a look." and the quieter rest. */
-export function summary(sites: Site[]): { lead: string; rest: string } {
+export function summary(sites: Site[], offline = false): { lead: string; rest: string } {
   const n = sites.length;
   if (n === 0) return { lead: "Welcome to WP Sites HQ.", rest: "Add your first site to get started." };
+  if (offline) return { lead: "This computer is offline.", rest: "Checks are paused. Your sites show what was last known." };
   // A site counts as needing a look whenever attention() flags it, as the top bar's chip does.
   const tones = sites.map((s) => { const t = siteStatus(s).tone; return t !== "danger" && attention(s) ? "warning" : t; });
   const down = tones.filter((t) => t === "danger").length;
   const look = tones.filter((t) => t === "warning").length;
   const ok = tones.filter((t) => t === "ok").length;
+  const again = sites.filter((s) => siteStatus(s).label === "Checking again").length;
+  const never = n - down - look - ok - again;
+  const unsettled = [
+    again > 0 && `${cap(word(again))} ${again === 1 ? "is" : "are"} being checked again.`,
+    never > 0 && `${cap(word(never))} not checked yet.`,
+  ].filter(Boolean);
   if (down === 0 && look === 0) {
-    if (ok === 0) return { lead: "Checking your sites.", rest: "This takes a few seconds." };
-    const lead = n === 1 ? "Your one site is healthy." : n === 2 ? "Both sites are healthy." : `All ${word(n)} sites are healthy.`;
-    return { lead, rest: ok < n ? `${cap(word(n - ok))} not checked yet.` : "" };
+    if (ok === 0) return { lead: "Checking your sites.", rest: again ? "This can take a minute." : "This takes a few seconds." };
+    const all = n === 1 ? "Your one site is" : n === 2 ? "Both sites are" : `All ${word(n)} sites are`;
+    return { lead: `${ok === n ? all : `${cap(word(ok))} of ${word(n)} sites ${ok === 1 ? "is" : "are"}`} healthy.`, rest: unsettled.join(" ") };
   }
   const parts = [];
   if (down) parts.push(`${cap(word(down))} ${down === 1 ? "site is" : "sites are"} down.`);
   if (look) parts.push(`${cap(word(look))} ${look === 1 ? "needs" : "need"} a look.`);
-  const rest = ok ? `The other ${word(ok)} ${ok === 1 ? "is" : "are"} fine.` : "";
-  return { lead: parts.join(" "), rest };
+  const fine = ok > 0 && `${unsettled.length ? cap(word(ok)) : `The other ${word(ok)}`} ${ok === 1 ? "is" : "are"} fine.`;
+  return { lead: parts.join(" "), rest: [fine, ...unsettled].filter(Boolean).join(" ") };
 }
 
 export function attention(s: Site): string | null {
+  if (s.health === "down") return s.health_detail || "Down at the last check.";
   if (s.sign_in_again) return "WP Sites HQ can't reach this site until you sign in again.";
-  if (s.health === "down" || s.health === "warning") return s.health_detail || "Needs a look.";
+  if (s.health === "warning" && !checkingAgain(s.monitor)) return s.health_detail || "Needs a look.";
   if (noTools(s)) return NO_TOOLS;
   if (s.capabilities.degraded === true) return "The Classic Monks plugin on this site is an older version. Update it to use every feature.";
   return null;

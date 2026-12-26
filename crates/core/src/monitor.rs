@@ -3,7 +3,11 @@
 //! down, how fast, and when its certificate expires), when its domain expires
 //! (RDAP, once a day), and Google PageSpeed when asked. It runs while the core
 //! runs: the app in the tray, or a headless core.
+//!
+//! Down needs proof: three failed tries in a row, while this computer is online.
+//! Only that settles a site as down, here and in the site's health.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -12,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::connect::{SiteError, plain};
-use crate::sites::Site;
+use crate::sites::{Health, Site};
 use crate::{Changed, Core};
 
 /// How often each home page is loaded.
@@ -44,6 +48,13 @@ pub struct Monitor {
     pub ms: i64,
     /// Why it's down, in plain words.
     pub error: String,
+    /// Up, but the server refused the check: what it answered, in plain words.
+    pub note: String,
+    /// The last check failed and is being tried again: when it first failed.
+    /// The rest still says what was last settled.
+    pub checking_since: Option<i64>,
+    /// The last check didn't count, because this computer was offline.
+    pub offline: bool,
     /// Since when it has been down, while it is.
     pub down_since: Option<i64>,
     /// Share of checks that found it up, as a percentage.
@@ -187,78 +198,400 @@ fn pagespeed_of(v: &Value) -> Option<PageSpeed> {
 /// How much of a home page is read to look for a PHP error printed into it.
 const PAGE_HEAD: usize = 64 * 1024;
 
-impl Core {
-    /// Load the home page as a visitor would, and record what happened.
-    pub async fn check_uptime(&self, site: &Site) -> Result<(), SiteError> {
-        let started = Instant::now();
-        let answer = {
-            let _permits = self.limits.acquire(&site.url).await;
-            match self.limits.execute(self.probe.get(&site.url)).await {
-                // The start of the page: a PHP fatal error with status 200 is printed there.
-                Ok(mut r) => {
-                    let mut head = Vec::new();
-                    while head.len() < PAGE_HEAD {
-                        match r.chunk().await {
-                            Ok(Some(c)) => head.extend_from_slice(&c),
-                            _ => break,
-                        }
-                    }
-                    Ok((r, head))
-                }
-                Err(e) => Err(e),
-            }
-        };
-        let ms = started.elapsed().as_millis() as i64;
-        let (up, status, error, cert) = match answer {
-            Ok((r, head)) => {
-                let status = r.status().as_u16();
-                let cert = r
-                    .extensions()
-                    .get::<reqwest::tls::TlsInfo>()
-                    .and_then(|t| t.peer_certificate())
-                    .and_then(not_after);
-                let fatal = status < 500 && crate::net::php_fatal(&head);
-                let error = if status >= 500 {
-                    format!("The home page answered {status}.")
-                } else if fatal {
-                    "The home page shows a PHP fatal error.".into()
-                } else {
-                    String::new()
-                };
-                (status < 500 && !fatal, status, error, cert)
-            }
-            Err(e) => (
-                false,
-                0,
-                crate::net::NetError::from(e).message.to_string(),
-                None,
+/// What the checks under way know, beyond what is settled in the database.
+#[derive(Default)]
+pub(crate) struct Watch {
+    /// Sites being tried again, and when each first failed.
+    checking: HashMap<i64, i64>,
+    /// Sites whose last check didn't count because this computer was offline.
+    offline: HashSet<i64>,
+    /// When each site last answered, and whether it is on the public internet.
+    answered: HashMap<i64, (Instant, bool)>,
+    /// When this computer was last found offline, asked for a public site or a local one.
+    not_online: HashMap<bool, Instant>,
+    /// A `Changed::Monitors` is on its way.
+    telling: bool,
+}
+
+/// WordPress.org in `Watch::answered`, beside the sites.
+const WORDPRESS_ORG: i64 = 0;
+
+/// An answer proves the connection a site needs: the public internet proves
+/// both, a local site (which answers with no internet) only other local ones.
+fn proves(answered_public: bool, public: bool) -> bool {
+    answered_public || !public
+}
+
+impl Watch {
+    /// Someone answered, so this computer is online as far as they prove it.
+    fn heard(&mut self, id: i64, public: bool, public_ids: &HashSet<i64>) {
+        self.answered.insert(id, (Instant::now(), public));
+        self.offline
+            .retain(|o| !proves(public, public_ids.contains(o)));
+    }
+
+    fn heard_since(&self, since: Instant, public: bool) -> bool {
+        self.answered
+            .values()
+            .any(|&(at, p)| at >= since && proves(p, public))
+    }
+
+    /// The other site that answered last, within the last round or two.
+    fn witness(&self, id: i64, public: bool) -> Option<i64> {
+        self.answered
+            .iter()
+            .filter(|&(&other, &(at, p))| {
+                other != id
+                    && other != WORDPRESS_ORG
+                    && proves(p, public)
+                    && at.elapsed() < UPTIME_EVERY * 2
+            })
+            .max_by_key(|(_, (at, _))| *at)
+            .map(|(&other, _)| other)
+    }
+}
+
+/// One load of a home page.
+struct Load {
+    started: Instant,
+    at: i64,
+    /// An HTTP answer came back, whatever it said.
+    answered: bool,
+    up: bool,
+    status: u16,
+    ms: i64,
+    /// Why it's down, or the note on a site that refused the check.
+    said: String,
+    cert: Option<i64>,
+}
+
+/// How a check of a home page ended.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Settled {
+    Up {
+        ms: i64,
+        note: String,
+    },
+    Down(String),
+    /// This computer is offline: nothing was recorded.
+    Offline,
+    /// WP Sites HQ is changing the site: its maintenance mode isn't downtime.
+    Busy,
+}
+
+/// Up or down by what the home page answered, and what to say about it.
+fn judge(status: u16, fatal: bool) -> (bool, String) {
+    if status >= 500 {
+        return (false, format!("The home page answered {status}."));
+    }
+    if fatal {
+        return (false, "The home page shows a PHP fatal error.".into());
+    }
+    match status {
+        401 | 403 | 429 => (
+            true,
+            format!(
+                "Answered, but refused the check ({status}). A firewall or password may be blocking it."
             ),
+        ),
+        400.. => {
+            let words = reqwest::StatusCode::from_u16(status)
+                .ok()
+                .and_then(|s| s.canonical_reason())
+                .map(|w| format!(" ({})", w.to_lowercase()))
+                .unwrap_or_default();
+            (false, format!("The home page answered {status}{words}."))
+        }
+        _ => (true, String::new()),
+    }
+}
+
+/// Far more time went by than the wait: the computer slept in between.
+fn slept(before: i64, after: i64, wait: Duration) -> bool {
+    after - before > wait.as_secs() as i64 + 60
+}
+
+impl Core {
+    /// Load the home page once, as a visitor would.
+    async fn load_home(&self, site: &Site) -> Load {
+        let _permits = self.limits.acquire(&site.url).await;
+        let (started, at) = (Instant::now(), now());
+        let r = match self.limits.execute(self.probe.get(&site.url)).await {
+            Ok(r) => r,
+            Err(e) => {
+                return Load {
+                    started,
+                    at,
+                    answered: e.is_redirect(),
+                    up: false,
+                    status: 0,
+                    ms: started.elapsed().as_millis() as i64,
+                    said: crate::net::NetError::from(e).message.to_string(),
+                    cert: None,
+                };
+            }
         };
+        let status = r.status().as_u16();
+        let cert = r
+            .extensions()
+            .get::<reqwest::tls::TlsInfo>()
+            .and_then(|t| t.peer_certificate())
+            .and_then(not_after);
+        // The start of the page: a PHP fatal error with status 200 is printed there.
+        let mut r = r;
+        let mut head = Vec::new();
+        while head.len() < PAGE_HEAD {
+            match r.chunk().await {
+                Ok(Some(c)) => head.extend_from_slice(&c),
+                _ => break,
+            }
+        }
+        let (up, said) = judge(status, crate::net::php_fatal(&head));
+        Load {
+            started,
+            at,
+            answered: true,
+            up,
+            status,
+            ms: started.elapsed().as_millis() as i64,
+            said,
+            cert,
+        }
+    }
+
+    fn heard(&self, id: i64, public: bool) {
+        let public_ids = self
+            .sites()
+            .unwrap_or_default()
+            .iter()
+            .filter(|s| public_host(&s.url).is_some())
+            .map(|s| s.id)
+            .collect();
+        self.watch.lock().unwrap().heard(id, public, &public_ids);
+    }
+
+    /// Whether this computer is online, asked because `site` didn't answer a
+    /// request begun at `since`. Another site's answer since then settles it;
+    /// then a site that answered not long ago, loaded again; then WordPress.org.
+    pub(crate) async fn online(&self, site: &Site, since: Instant) -> bool {
+        let _one = self.asking.lock().await;
+        let public = public_host(&site.url).is_some();
+        let witness = {
+            let w = self.watch.lock().unwrap();
+            if w.heard_since(since, public) {
+                return true;
+            }
+            if w.not_online.get(&public).is_some_and(|at| *at >= since) {
+                return false;
+            }
+            w.witness(site.id, public)
+        };
+        let asked = Instant::now();
+        if let Some(other) = witness.and_then(|id| self.site(id).ok()) {
+            let _permits = self.limits.acquire(&other.url).await;
+            if self
+                .limits
+                .execute(self.probe.get(&other.url))
+                .await
+                .is_ok()
+            {
+                self.heard(other.id, public_host(&other.url).is_some());
+                return true;
+            }
+        }
+        for host in &self.feeds.online {
+            let ask = self.http.head(host).timeout(Duration::from_secs(10));
+            if ask.send().await.is_ok() {
+                self.heard(WORDPRESS_ORG, true);
+                return true;
+            }
+        }
+        self.watch.lock().unwrap().not_online.insert(public, asked);
+        false
+    }
+
+    /// A job is changing the site right now.
+    fn changing(&self, id: i64) -> bool {
         self.db(|c| {
+            c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM job_items WHERE site_id = ?1 AND state = 'running')",
+                [id],
+                |r| r.get(0),
+            )
+        })
+        .unwrap_or(false)
+    }
+
+    /// The last check on record.
+    fn last_settled(&self, id: i64) -> Option<Settled> {
+        self.db(|c| {
+            c.query_row(
+                "SELECT up, ms, error FROM uptime WHERE site_id = ?1 ORDER BY rowid DESC LIMIT 1",
+                [id],
+                |r| {
+                    Ok(if r.get(0)? {
+                        Settled::Up {
+                            ms: r.get(1)?,
+                            note: r.get(2)?,
+                        }
+                    } else {
+                        Settled::Down(r.get(2)?)
+                    })
+                },
+            )
+            .optional()
+        })
+        .ok()
+        .flatten()
+    }
+
+    /// Check one home page until the answer is settled, and record it. While
+    /// another check of the site runs, this waits for that one's answer.
+    pub(crate) async fn settle(&self, site: &Site) -> Settled {
+        let lock = self
+            .check_locks
+            .lock()
+            .unwrap()
+            .entry(site.id)
+            .or_default()
+            .clone();
+        let Ok(_one) = lock.try_lock() else {
+            drop(lock.lock().await);
+            if self.watch.lock().unwrap().offline.contains(&site.id) {
+                return Settled::Offline;
+            }
+            return self.last_settled(site.id).unwrap_or(Settled::Busy);
+        };
+        let settled = self.try_home(site).await;
+        self.watch.lock().unwrap().checking.remove(&site.id);
+        self.monitors_changed();
+        settled
+    }
+
+    async fn try_home(&self, site: &Site) -> Settled {
+        // Already down: one try a round, and one success brings it back.
+        let known_down = matches!(self.last_settled(site.id), Some(Settled::Down(_)));
+        let mut waits = self.retry_after.iter();
+        let mut first_failed = None;
+        loop {
+            if self.changing(site.id) {
+                return Settled::Busy;
+            }
+            let load = self.load_home(site).await;
+            if load.answered {
+                self.heard(site.id, public_host(&site.url).is_some());
+            } else if !self.online(site, load.started).await {
+                self.watch.lock().unwrap().offline.insert(site.id);
+                return Settled::Offline;
+            }
+            if load.up {
+                self.record_home(site, &load, None);
+                return Settled::Up {
+                    ms: load.ms,
+                    note: load.said,
+                };
+            }
+            // A job may have started during the load, and its maintenance page answered.
+            if self.changing(site.id) {
+                return Settled::Busy;
+            }
+            let first = *first_failed.get_or_insert(load.at);
+            let wait = if known_down { None } else { waits.next() };
+            let Some(&wait) = wait else {
+                self.record_home(site, &load, (!known_down).then_some(first));
+                return Settled::Down(load.said);
+            };
+            self.watch.lock().unwrap().checking.insert(site.id, first);
+            self.monitors_changed();
+            let before = now();
+            tokio::time::sleep(wait).await;
+            if slept(before, now(), wait) {
+                // A try from before the computer slept says nothing about now.
+                waits = self.retry_after.iter();
+                first_failed = None;
+            }
+        }
+    }
+
+    /// Save a settled check, and the site's health with it, so every screen agrees.
+    fn record_home(&self, site: &Site, load: &Load, failed_at: Option<i64>) {
+        let health = self.db(|c| {
             c.execute(
-                "INSERT INTO uptime (site_id, up, status, ms, error) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![site.id, up, status, ms, error],
+                "INSERT INTO uptime (site_id, up, status, ms, error, failed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![site.id, load.up, load.status, load.ms, load.said, failed_at],
             )?;
             c.execute(
                 "DELETE FROM uptime WHERE site_id = ?1 AND at < unixepoch() - ?2",
                 params![site.id, KEEP],
             )?;
-            if cert.is_some() {
+            if load.cert.is_some() {
                 c.execute(
                     "INSERT INTO monitors (site_id, cert_expires) VALUES (?1, ?2)
                      ON CONFLICT (site_id) DO UPDATE SET cert_expires = excluded.cert_expires",
-                    params![site.id, cert],
+                    params![site.id, load.cert],
                 )?;
             }
-            Ok(())
-        })
+            if load.up {
+                c.execute(
+                    "UPDATE sites SET health = 'ok', health_detail = ?2 WHERE id = ?1 AND health = 'down'",
+                    params![site.id, crate::connect::answered(load.ms, &load.said)],
+                )
+            } else {
+                c.execute(
+                    "UPDATE sites SET health = 'down', health_detail = ?2
+                     WHERE id = ?1 AND (health <> 'down' OR health_detail <> ?2)",
+                    params![site.id, load.said],
+                )
+            }
+        });
+        if health.is_ok_and(|n| n > 0) {
+            self.notify();
+        }
+    }
+
+    /// Tell the window, once for the changes of the same moment.
+    fn monitors_changed(&self) {
+        if std::mem::replace(&mut self.watch.lock().unwrap().telling, true) {
+            return;
+        }
+        let (watch, changed) = (self.watch.clone(), self.changed.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            watch.lock().unwrap().telling = false;
+            let _ = changed.send(Changed::Monitors);
+        });
+    }
+
+    /// The site is gone: forget what its checks knew.
+    pub(crate) fn forget_checks(&self, id: i64) {
+        self.check_locks.lock().unwrap().remove(&id);
+        let mut w = self.watch.lock().unwrap();
+        w.checking.remove(&id);
+        w.offline.remove(&id);
+        w.answered.remove(&id);
     }
 
     /// When the site's domain expires, from its registry over RDAP.
     pub async fn check_domain(&self, site: &Site) -> Result<(), SiteError> {
+        let asked = Instant::now();
         let (domain, expires, note) = match public_host(&site.url) {
             None => (None, None, LOCAL.to_string()),
-            Some(host) => self.rdap(&host).await,
+            Some(host) => match self.rdap(&host).await {
+                Some(found) => found,
+                None if !self.online(site, asked).await => return Ok(()),
+                // Keep the date it gave before.
+                None => {
+                    self.db(|c| {
+                        c.execute(
+                            "INSERT INTO monitors (site_id, domain_note, domain_at) VALUES (?1, ?2, unixepoch())
+                             ON CONFLICT (site_id) DO UPDATE SET domain_note = excluded.domain_note,
+                             domain_at = excluded.domain_at",
+                            params![site.id, "The domain registry didn't answer. It's asked again tomorrow."],
+                        )
+                    })?;
+                    return Ok(());
+                }
+            },
         };
         self.db(|c| {
             c.execute(
@@ -273,16 +606,13 @@ impl Core {
         Ok(())
     }
 
-    async fn rdap(&self, host: &str) -> (Option<String>, Option<i64>, String) {
+    /// The domain, when it expires, and why there's no date. None: no answer.
+    async fn rdap(&self, host: &str) -> Option<(Option<String>, Option<i64>, String)> {
         for name in candidates(host) {
             let url = format!("{}/domain/{name}", self.feeds.rdap);
             // The probe client: rdap.org redirects to each registry's own server.
             let Ok(r) = self.probe.get(&url).send().await else {
-                return (
-                    None,
-                    None,
-                    "The domain registry didn't answer. It's asked again tomorrow.".into(),
-                );
+                return None;
             };
             if !r.status().is_success() {
                 continue;
@@ -298,14 +628,14 @@ impl Core {
                     .and_then(rfc3339)
             });
             if expires.is_some() {
-                return (Some(name), expires, String::new());
+                return Some((Some(name), expires, String::new()));
             }
         }
-        (
+        Some((
             None,
             None,
             "The domain's registry doesn't share when it expires.".into(),
-        )
+        ))
     }
 
     /// Google PageSpeed for a phone. Takes up to a minute; no key needed, but
@@ -359,12 +689,18 @@ impl Core {
     /// Every site's monitors.
     pub fn monitors(&self) -> Result<Vec<Monitor>, SiteError> {
         let sites = self.sites()?;
+        let (checking, offline) = {
+            let w = self.watch.lock().unwrap();
+            (w.checking.clone(), w.offline.clone())
+        };
         self.db(|c| {
             let mut out = Vec::with_capacity(sites.len());
             for s in &sites {
                 let mut m = Monitor {
                     site_id: s.id,
                     public: public_host(&s.url).is_some(),
+                    checking_since: checking.get(&s.id).copied(),
+                    offline: offline.contains(&s.id),
                     ..Default::default()
                 };
                 if let Some((at, up, status, ms, error)) = c
@@ -375,7 +711,8 @@ impl Core {
                     )
                     .optional()?
                 {
-                    (m.checked_at, m.up, m.status, m.ms, m.error) = (Some(at), Some(up), status, ms, error);
+                    (m.checked_at, m.up, m.status, m.ms) = (Some(at), Some(up), status, ms);
+                    *(if up { &mut m.note } else { &mut m.error }) = error;
                 }
                 let share = |secs: i64| -> rusqlite::Result<Option<f64>> {
                     c.query_row(
@@ -399,7 +736,7 @@ impl Core {
                 }
                 if m.up == Some(false) {
                     m.down_since = c.query_row(
-                        "SELECT min(at) FROM uptime WHERE site_id = ?1 AND up = 0
+                        "SELECT min(coalesce(failed_at, at)) FROM uptime WHERE site_id = ?1 AND up = 0
                          AND rowid > coalesce((SELECT max(rowid) FROM uptime WHERE site_id = ?1 AND up = 1), 0)",
                         [s.id],
                         |r| r.get(0),
@@ -422,22 +759,37 @@ impl Core {
         })
     }
 
-    /// Load one site's home page and look up its domain now (a row's "Check again").
+    /// Settle one home page, then look up its domain when that is `due`.
+    async fn check_home_and_domain(&self, site: &Site, due: bool) {
+        let settled = self.settle(site).await;
+        // Back up: the 15 minute check says how the connection is; don't leave that for later.
+        if site.health == Health::Down
+            && let Settled::Up { ms, note } = &settled
+        {
+            let _work = self.working().await;
+            self.check_connected(site.id, Some(crate::connect::answered(*ms, note)))
+                .await;
+        }
+        if due && settled != Settled::Offline {
+            let _ = self.check_domain(site).await;
+        }
+    }
+
+    /// Check one site's home page until it is settled, and look up its domain
+    /// now (a row's "Check again").
     pub async fn check_monitor(&self, id: i64) -> Result<(), SiteError> {
-        let site = self.site(id)?;
-        let _ = self.check_uptime(&site).await;
-        let _ = self.check_domain(&site).await;
+        self.check_home_and_domain(&self.site(id)?, true).await;
         let _ = self.changed.send(Changed::Monitors);
         Ok(())
     }
 
-    /// Load every home page, and look up domains not looked up for a day
-    /// (or every domain, when `all`). Then tell the window. A site Monks
-    /// Central is changing right now is skipped: a safe update puts it in
-    /// maintenance mode, which isn't downtime.
+    /// Check every home page until each is settled, and look up domains not
+    /// looked up for a day (or every domain, when `all`). The window hears of
+    /// each result as it comes. A site WP Sites HQ is changing right now is
+    /// skipped: a safe update puts it in maintenance mode, which isn't downtime.
     pub async fn check_monitors(self: &Arc<Self>, all: bool) {
         let Ok(sites) = self.sites() else { return };
-        let due: Vec<i64> = self
+        let fresh: Vec<i64> = self
             .db(|c| {
                 let mut stmt = c.prepare_cached(
                     "SELECT site_id FROM monitors WHERE domain_at > unixepoch() - ?1",
@@ -445,57 +797,51 @@ impl Core {
                 stmt.query_map([DOMAIN_EVERY], |r| r.get(0))?.collect()
             })
             .unwrap_or_default();
-        let busy: Vec<i64> = self
-            .db(|c| {
-                let mut stmt =
-                    c.prepare_cached("SELECT site_id FROM job_items WHERE state = 'running'")?;
-                stmt.query_map([], |r| r.get(0))?.collect()
-            })
-            .unwrap_or_default();
         let mut set = tokio::task::JoinSet::new();
         for site in sites {
             let core = self.clone();
-            let domain = all || !due.contains(&site.id);
-            let uptime = !busy.contains(&site.id);
-            set.spawn(async move {
-                if uptime {
-                    let _ = core.check_uptime(&site).await;
-                }
-                if domain {
-                    let _ = core.check_domain(&site).await;
-                }
-            });
+            let due = all || !fresh.contains(&site.id);
+            set.spawn(async move { core.check_home_and_domain(&site, due).await });
         }
         while set.join_next().await.is_some() {}
         let _ = self.changed.send(Changed::Monitors);
     }
 }
 
+/// What the tray and the window say while this computer is offline.
+pub const OFFLINE: &str = "This computer is offline. Checks are paused.";
+
 /// The tray's line: "All 4 sites up", or "1 site down: Corner Bakery".
 /// `sites` are (id, name).
 pub fn tray_line(monitors: &[Monitor], sites: &[(i64, &str)]) -> String {
-    let down: Vec<&str> = sites
-        .iter()
-        .filter(|s| {
-            monitors
-                .iter()
-                .any(|m| m.site_id == s.0 && m.up == Some(false))
-        })
-        .map(|s| s.1)
-        .collect();
+    let named = |is: fn(&Monitor) -> bool| -> Vec<&str> {
+        sites
+            .iter()
+            .filter(|s| monitors.iter().any(|m| m.site_id == s.0 && is(m)))
+            .map(|s| s.1)
+            .collect()
+    };
+    if !named(|m| m.offline).is_empty() {
+        return OFFLINE.into();
+    }
+    let down = named(|m| m.up == Some(false));
+    let again = named(|m| m.checking_since.is_some());
+    let up = named(|m| m.up == Some(true)).len();
     match (down.len(), sites.len()) {
         (_, 0) => "No sites yet".into(),
-        (0, 1) => "Your site is up".into(),
-        (0, n) => format!("All {n} sites up"),
         (1, _) => format!("1 site down: {}", down[0]),
-        (n, _) => format!("{n} sites down: {}", down.join(", ")),
+        (n, _) if n > 1 => format!("{n} sites down: {}", down.join(", ")),
+        _ if !again.is_empty() => format!("Checking again: {}", again.join(", ")),
+        (_, n) if up < n => format!("{up} of {n} sites up, the rest not checked yet"),
+        (_, 1) => "Your site is up".into(),
+        (_, n) => format!("All {n} sites up"),
     }
 }
 
 /// Notices after a round of checks: sites that went down, and sites that came
 /// back. `was_down` is updated to the sites down now.
 pub fn news(
-    was_down: &mut std::collections::HashSet<i64>,
+    was_down: &mut HashSet<i64>,
     monitors: &[Monitor],
     sites: &[(i64, &str)],
 ) -> Vec<(String, String)> {
@@ -567,8 +913,25 @@ mod tests {
         );
         assert_eq!(
             tray_line(&[m(1, Some(true)), m(2, None)], &sites),
+            "1 of 2 sites up, the rest not checked yet"
+        );
+        assert_eq!(
+            tray_line(&[m(1, Some(true)), m(2, Some(true))], &sites),
             "All 2 sites up"
         );
+        let again = Monitor {
+            checking_since: Some(5),
+            ..m(2, Some(true))
+        };
+        assert_eq!(
+            tray_line(&[m(1, Some(true)), again], &sites),
+            "Checking again: Corner Bakery"
+        );
+        let offline = Monitor {
+            offline: true,
+            ..m(2, Some(false))
+        };
+        assert_eq!(tray_line(&[m(1, Some(true)), offline], &sites), OFFLINE);
         assert_eq!(
             tray_line(&[m(1, Some(true)), m(2, Some(false))], &sites),
             "1 site down: Corner Bakery"
@@ -708,13 +1071,13 @@ mod tests {
         // A PHP fatal error on the page with status 200 is down too: visitors see only the error.
         site.state().home_status = 200;
         site.state().php_fatal = true;
-        core.check_uptime(&core.site(s.id).unwrap()).await.unwrap();
+        core.check_monitor(s.id).await.unwrap();
         let m = core.monitors().unwrap().remove(0);
         assert_eq!((m.up, m.status), (Some(false), 200));
         assert_eq!(m.error, "The home page shows a PHP fatal error.");
         site.state().php_fatal = false;
         site.state().home_status = 200;
-        core.check_uptime(&core.site(s.id).unwrap()).await.unwrap();
+        core.check_monitor(s.id).await.unwrap();
         assert_eq!(core.monitors().unwrap()[0].down_since, None, "up again");
 
         // While WP Sites HQ changes the site (a safe update's maintenance mode), its home page isn't checked.
@@ -789,6 +1152,300 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .starts_with("Google's shared daily limit")
+        );
+    }
+
+    /// A home page that answers with the next status in the list (the last one
+    /// stays); 0 closes the connection without an answer.
+    struct Page {
+        url: String,
+        next: Arc<std::sync::Mutex<Vec<u16>>>,
+        hits: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Page {
+        async fn start(statuses: &[u16]) -> Self {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let page = Page {
+                url: format!("http://{}", listener.local_addr().unwrap()),
+                next: Arc::new(std::sync::Mutex::new(statuses.to_vec())),
+                hits: Default::default(),
+            };
+            let (next, hits) = (page.next.clone(), page.hits.clone());
+            tokio::spawn(async move {
+                while let Ok((mut c, _)) = listener.accept().await {
+                    let _ = c.read(&mut [0; 4096]).await;
+                    hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let status = {
+                        let mut n = next.lock().unwrap();
+                        if n.len() > 1 { n.remove(0) } else { n[0] }
+                    };
+                    if status != 0 {
+                        let answer = format!(
+                            "HTTP/1.1 {status} x\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                        );
+                        let _ = c.write_all(answer.as_bytes()).await;
+                    }
+                }
+            });
+            page
+        }
+
+        fn say(&self, statuses: &[u16]) {
+            *self.next.lock().unwrap() = statuses.to_vec();
+        }
+
+        fn hits(&self) -> usize {
+            self.hits.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    /// Sites on local pages, and the host that says whether this computer is online.
+    struct Fleet {
+        _home: tempfile::TempDir,
+        core: Arc<Core>,
+        online: Page,
+        was_down: HashSet<i64>,
+    }
+
+    impl Fleet {
+        async fn start(pages: &[&Page]) -> Self {
+            Self::with_waits(pages, [Duration::from_millis(5); 2]).await
+        }
+
+        async fn with_waits(pages: &[&Page], retry_after: [Duration; 2]) -> Self {
+            let online = Page::start(&[200]).await;
+            let home = tempfile::tempdir().unwrap();
+            let opts = Options {
+                keychain: Ok(keyring_core::mock::Store::new().unwrap()),
+                feeds: Feeds {
+                    // The first host never answers: the second one is asked.
+                    online: vec!["http://127.0.0.1:9".into(), online.url.clone()],
+                    ..Default::default()
+                },
+                retry_after,
+                ..Default::default()
+            };
+            let core = Core::start(home.path(), opts).await.unwrap();
+            for (i, p) in pages.iter().enumerate() {
+                core.db(|c| {
+                    c.execute(
+                        "INSERT INTO sites (url, name, mode, api_url, health) VALUES (?1, ?2, 'basic', '', 'ok')",
+                        params![p.url, format!("Site {}", i + 1)],
+                    )
+                })
+                .unwrap();
+            }
+            Fleet {
+                _home: home,
+                core,
+                online,
+                was_down: HashSet::new(),
+            }
+        }
+
+        /// One round, and the notices after it.
+        async fn round(&mut self) -> Vec<String> {
+            self.core.check_monitors(false).await;
+            self.news()
+        }
+
+        fn news(&mut self) -> Vec<String> {
+            let sites = self.core.sites().unwrap();
+            let names: Vec<_> = sites.iter().map(|s| (s.id, s.name.as_str())).collect();
+            news(&mut self.was_down, &self.core.monitors().unwrap(), &names)
+                .into_iter()
+                .map(|n| n.0)
+                .collect()
+        }
+
+        fn monitor(&self, id: i64) -> Monitor {
+            let mut all = self.core.monitors().unwrap().into_iter();
+            all.find(|m| m.site_id == id).unwrap()
+        }
+
+        fn health(&self, id: i64) -> Health {
+            self.core.site(id).unwrap().health
+        }
+
+        fn rows(&self) -> i64 {
+            self.core
+                .db(|c| c.query_row("SELECT count(*) FROM uptime", [], |r| r.get(0)))
+                .unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn one_failure_then_success_stays_up_with_no_notice() {
+        let page = Page::start(&[503, 0, 200]).await;
+        let mut f = Fleet::start(&[&page]).await;
+        assert!(f.round().await.is_empty());
+        let m = f.monitor(1);
+        assert_eq!((m.up, m.uptime_day), (Some(true), Some(100.0)));
+        assert_eq!(
+            (page.hits(), f.rows()),
+            (3, 1),
+            "only the success is recorded"
+        );
+        assert_eq!(m.checking_since, None);
+        assert_eq!(f.health(1), Health::Ok);
+    }
+
+    #[tokio::test]
+    async fn three_failures_are_down_since_the_first_and_one_success_ends_it() {
+        let page = Page::start(&[200]).await;
+        let mut f = Fleet::with_waits(&[&page], [Duration::from_millis(1100); 2]).await;
+        f.round().await;
+        page.say(&[503]);
+        let before = now();
+        // While it is tried again it is neither up nor down, and the last settled state stays.
+        let core = f.core.clone();
+        let round = tokio::spawn(async move { core.check_monitors(false).await });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let m = f.monitor(1);
+        assert_eq!((m.up, m.uptime_day), (Some(true), Some(100.0)));
+        assert!(
+            m.checking_since
+                .is_some_and(|at| (before..=before + 1).contains(&at))
+        );
+        assert!(f.news().is_empty());
+        // Another check of the site waits for the same answer instead of loading it too.
+        f.core.check_monitor(1).await.unwrap();
+        round.await.unwrap();
+        assert_eq!(page.hits(), 4);
+        assert_eq!(f.news(), ["Site 1 is down"]);
+        let m = f.monitor(1);
+        assert_eq!((m.up, m.checking_since), (Some(false), None));
+        assert!(
+            m.down_since.unwrap() <= before + 1,
+            "since the first failed try"
+        );
+        assert!(m.checked_at.unwrap() >= before + 2);
+        assert_eq!(f.health(1), Health::Down);
+
+        // Known down: one try a round, said once.
+        assert!(f.round().await.is_empty());
+        assert_eq!(page.hits(), 5);
+        assert_eq!(f.monitor(1).down_since, m.down_since);
+        page.say(&[200]);
+        assert_eq!(f.round().await, ["Site 1 is back up"]);
+        assert_ne!(f.health(1), Health::Down);
+        assert!(f.round().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn offline_records_nothing_and_says_nothing() {
+        let (a, b) = (Page::start(&[200]).await, Page::start(&[200]).await);
+        let mut f = Fleet::start(&[&a, &b]).await;
+        b.say(&[503]);
+        assert_eq!(f.round().await, ["Site 2 is down"]);
+        let rows = f.rows();
+        for p in [&a, &b, &f.online] {
+            p.say(&[0]);
+        }
+        let hits = a.hits();
+        assert!(f.round().await.is_empty());
+        f.core.check_site(1).await;
+        assert_eq!(f.rows(), rows);
+        assert_eq!(a.hits(), hits + 2, "no retries while offline");
+        for id in [1, 2] {
+            let m = f.monitor(id);
+            assert!(m.offline);
+            assert_eq!(m.up, Some(id == 1), "the last settled state stays");
+        }
+        assert_eq!((f.health(1), f.health(2)), (Health::Ok, Health::Down));
+
+        // Back online: only the site that was down before comes back.
+        for p in [&a, &b, &f.online] {
+            p.say(&[200]);
+        }
+        assert_eq!(f.round().await, ["Site 2 is back up"]);
+        assert!(!f.monitor(1).offline && !f.monitor(2).offline);
+    }
+
+    #[tokio::test]
+    async fn one_site_failing_while_another_answers_is_really_down() {
+        let (a, b) = (Page::start(&[200]).await, Page::start(&[0]).await);
+        let mut f = Fleet::start(&[&a, &b]).await;
+        // Even where WordPress.org is blocked: the other site proves the connection.
+        f.online.say(&[0]);
+        f.round().await;
+        f.round().await;
+        assert_eq!(f.monitor(2).up, Some(false));
+        assert!(!f.monitor(2).offline);
+        assert_eq!(f.monitor(1).up, Some(true));
+
+        // The only site, and the internet works: down too.
+        let c = Page::start(&[0]).await;
+        let mut f = Fleet::start(&[&c]).await;
+        assert_eq!(f.round().await, ["Site 1 is down"]);
+    }
+
+    #[tokio::test]
+    async fn a_computer_that_sleeps_between_tries_says_nothing() {
+        let (a, b) = (Page::start(&[200]).await, Page::start(&[200]).await);
+        let mut f = Fleet::with_waits(&[&a, &b], [Duration::from_millis(300); 2]).await;
+        f.round().await;
+        // Site 2 fails a try while site 1 answers; then the connection goes, as after a wake.
+        b.say(&[0]);
+        let core = f.core.clone();
+        let round = tokio::spawn(async move { core.check_monitors(false).await });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(f.monitor(2).checking_since.is_some());
+        a.say(&[0]);
+        f.online.say(&[0]);
+        round.await.unwrap();
+        assert!(f.news().is_empty());
+        let m = f.monitor(2);
+        assert_eq!(
+            (m.up, m.offline, m.checking_since),
+            (Some(true), true, None)
+        );
+
+        // Tries from before a sleep don't count with those after it.
+        let wait = Duration::from_secs(20);
+        assert!(!slept(100, 125, wait));
+        assert!(slept(100, 4000, wait));
+    }
+
+    #[test]
+    fn a_local_site_does_not_prove_the_internet() {
+        let mut w = Watch::default();
+        let start = Instant::now();
+        let public = HashSet::from([2, 3]);
+        w.offline.extend([1, 2]);
+        w.heard(1, false, &public);
+        assert!(w.heard_since(start, false) && !w.heard_since(start, true));
+        assert_eq!(w.offline, HashSet::from([2]));
+        assert_eq!((w.witness(2, true), w.witness(4, false)), (None, Some(1)));
+        w.heard(3, true, &public);
+        assert!(w.heard_since(start, true) && w.offline.is_empty());
+        assert_eq!(w.witness(2, true), Some(3));
+    }
+
+    #[tokio::test]
+    async fn a_missing_page_is_down_and_a_refused_check_is_up_with_a_note() {
+        let (gone, refused) = (Page::start(&[404]).await, Page::start(&[403]).await);
+        let mut f = Fleet::start(&[&gone, &refused]).await;
+        assert_eq!(f.round().await, ["Site 1 is down"]);
+        let m = f.monitor(1);
+        assert_eq!(m.error, "The home page answered 404 (not found).");
+        let m = f.monitor(2);
+        assert_eq!((m.up, m.status, m.error.as_str()), (Some(true), 403, ""));
+        assert_eq!(
+            m.note,
+            "Answered, but refused the check (403). A firewall or password may be blocking it."
+        );
+        assert_eq!(judge(410, false).1, "The home page answered 410 (gone).");
+        assert_eq!(
+            judge(418, false),
+            (false, "The home page answered 418 (i'm a teapot).".into())
+        );
+        assert!(judge(401, false).0 && judge(429, false).0 && judge(204, false).0);
+        assert!(
+            !judge(403, true).0,
+            "a fatal error page is down whatever its status"
         );
     }
 }
