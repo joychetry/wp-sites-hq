@@ -56,3 +56,5 @@
 /* Label and value as two columns; a long value wraps under itself, left aligned, never as a ragged right edge. */
 .site-pane .dl > div { display: grid; grid-template-columns: 7rem minmax(0, 1fr); }
 .site-pane .dl dd { text-align: left; }
+/* Two lines kept for why a page wasn't added, so nothing below moves. */
+.site-pane .pages-said { min-height: 3em; margin: 0; font-size: var(--fs-sm); overflow-wrap: anywhere; }

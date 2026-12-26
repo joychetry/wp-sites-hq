@@ -24,7 +24,7 @@ type Props = {
   sites: Site[];
   inventory: Map<number, SiteInventory>;
   /** Review first: many sites, or a change that removes or switches something. `onBack` reopens the form the rows came from. */
-  onPlan: (title: string, rows: PlanRow[], start: "plan" | "confirm", danger?: boolean, onBack?: () => void, backLabel?: string) => void;
+  onPlan: (title: string, rows: PlanRow[], start: "plan" | "confirm", danger?: boolean, onBack?: () => void, backLabel?: string, intro?: string) => void;
   /** Run now and show progress: one site, nothing lost if it goes wrong. */
   onRun: (title: string, changes: Change[]) => void;
   onInstall?: () => void;
@@ -657,8 +657,9 @@ function Inspector({ kind, site: s, col, item, vuln, advisories, others, out, ev
   }
   const auto = plugin && item && item.auto_update != null && can(s, "auto_update_plugin");
   const roll = plugin && item && can(s, "rollback_plugin") && can(s, "rollback_plugin", "list-plugin-versions");
+  const kept = !plugin && can(s, "rollback_theme") ? item?.kept_version : null;
   const canDelete = item && !connector && (plugin ? can(s, "delete_plugin") : can(s, "delete_theme")) && !(item.active && (!plugin || s.mode === "basic"));
-  const nothing = acts.length === 0 && !auto && !roll && !canDelete;
+  const nothing = acts.length === 0 && !auto && !roll && !kept && !canDelete;
   const themeInUse = !plugin && item?.active && (nothing || can(s, "delete_theme"));
   const why =
     themeInUse && s.mode !== "basic"
@@ -764,11 +765,31 @@ function Inspector({ kind, site: s, col, item, vuln, advisories, others, out, ev
             </p>
           ))}
         </div>
-        {(roll || canDelete) && (
+        {(roll || kept || canDelete) && (
           <div className="mx-foot">
             {roll && (
               <Button small className="ghost" onClick={() => setRolling(null)}>
                 Choose an older version
+                <Glyph name="history" />
+              </Button>
+            )}
+            {kept && (
+              <Button
+                small
+                className="ghost"
+                onClick={() =>
+                  onPlan(
+                    `Roll back ${name} on ${s.name}`,
+                    [{ site: s.name, label: `Put ${kept} back`, from: item!.version, to: kept, change: { site_id: s.id, action: { do: "rollback_theme", theme: id, version: kept } } }],
+                    "confirm",
+                    true,
+                    undefined,
+                    undefined,
+                    `Put ${name} ${kept} back on ${s.name}? Settings saved since the update stay as they are.`,
+                  )
+                }
+              >
+                Put {kept} back
                 <Glyph name="history" />
               </Button>
             )}

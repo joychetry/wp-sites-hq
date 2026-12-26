@@ -48,6 +48,8 @@ export type Site = {
   icon: string | null;
   /** The username of the hosting's folder password, when the site has one. */
   folder_user: string | null;
+  /** Pages loaded before and after each update, besides the home page: paths like /shop/. */
+  check_pages: string[];
   /** Its monitors, joined in by the app (see `withMonitors`), so every page says the same about it. */
   monitor?: Monitor;
 };
@@ -151,6 +153,8 @@ export type Item = {
   active: boolean;
   auto_update: boolean | null;
   update: string | null;
+  /** The version from before the last update, kept on the site: it can be put back. */
+  kept_version?: string | null;
 };
 
 export type Inventory = {
@@ -175,6 +179,7 @@ export type Action =
   | { do: "auto_update_plugin"; plugin: string; on: boolean }
   | { do: "install_plugin"; source: string; activate: boolean }
   | { do: "update_theme"; theme: string }
+  | { do: "rollback_theme"; theme: string; version: string }
   | { do: "activate_theme"; theme: string }
   | { do: "delete_theme"; theme: string }
   | { do: "update_core" }
@@ -196,8 +201,12 @@ export type JobItem = {
   label: string;
   from_version: string | null;
   to_version: string | null;
-  state: "waiting" | "running" | "done" | "failed" | "rolled_back";
+  /** "skipped": never sent, because an earlier change broke a site or the app closed before it. */
+  state: "waiting" | "running" | "done" | "failed" | "rolled_back" | "skipped";
+  /** While it runs, the step it is at. */
   message: string;
+  /** The plugin a broken WordPress update's error comes from, while it is still on. */
+  blamed?: { plugin: string; name: string } | null;
 };
 
 export type Job = {
@@ -490,6 +499,9 @@ export const api = {
   check: (id?: number) => invoke<void>("site_check", { id }),
   open: (id: number) => invoke<void>("site_open", { id }),
   setGroup: (id: number, group: string | null) => invoke<Site>("site_set_group", { id, group }),
+  /** Saves the pages to check; new ones that don't work are left out and said why. */
+  setCheckPages: (id: number, pages: string[]) =>
+    invoke<{ site: Site; not_added: { path: string; why: string }[] }>("site_set_check_pages", { id, pages }),
   setTags: (id: number, tags: string[]) => invoke<Site>("site_set_tags", { id, tags }),
   addNote: (id: number, body: string) => invoke<Site>("site_add_note", { id, body }),
   deleteNote: (id: number, noteId: number) => invoke<Site>("site_delete_note", { id, noteId }),
@@ -505,6 +517,7 @@ export const api = {
   /** Opens an https link from a feed in the browser. */
   /** `site`: the link came from that site, so it must point at it. */
   openLink: (url: string, site?: number) => invoke<void>("link_open", { url, site }),
+  jobs: () => invoke<Job[]>("jobs_list"),
   startJob: (title: string, changes: Change[]) => invoke<Job>("job_start", { title, changes }),
   job: (id: number) => invoke<Job>("job_get", { id }),
   postTypes: (id: number) => read<PostType[]>("content_types", { id }),
@@ -766,6 +779,7 @@ const TOOL: Record<Action["do"], string> = {
   auto_update_plugin: "set-plugin-auto-update",
   install_plugin: "install-plugin",
   update_theme: "update-theme",
+  rollback_theme: "restore-previous-version",
   activate_theme: "activate-theme",
   delete_theme: "delete-theme",
   update_core: "update-core",
@@ -878,6 +892,15 @@ type Host = { name?: unknown; version?: unknown };
 
 /** Classic Monks Free calls itself Classic Monks. */
 const hostName = (name: unknown) => (name === "Classic Monks" ? "Classic Monks Free" : typeof name === "string" && name ? name : null);
+
+/** The plugin on this site is from before connector 1.1.0: it checks fewer pages, and keeps no earlier version. */
+export function oldPlugin(s: Site): boolean {
+  // One with no tools yet can't run an update at all, and never said its version.
+  if (s.mode === "basic" || noTools(s)) return false;
+  const v = (s.capabilities.connector as { version?: unknown } | undefined)?.version;
+  const [major, minor] = (typeof v === "string" ? v : "0").split(".").map((n) => parseInt(n, 10) || 0);
+  return major < 1 || (major === 1 && !(minor >= 1));
+}
 
 /** The plugin running the site's connector: WP Sites HQ, Classic Monks Free or Classic Monks Pro.
  * A Classic Monks from before the shared connector doesn't say which. */

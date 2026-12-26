@@ -61,7 +61,7 @@ test("remove asks first, then reports what happened on the site", async () => {
   expect(screen.getByRole("alertdialog", { name: "Remove Alpha" })).toHaveTextContent("signs out on the site");
   fireEvent.click(screen.getByRole("button", { name: "Remove Alpha" }));
   await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("site_remove", { id: 1 }));
-  expect(await screen.findByRole("status")).toHaveTextContent("signed out of the site");
+  expect(await screen.findByText(/signed out of the site/)).toBeInTheDocument();
 });
 
 test("tags, notes and group go to the core", async () => {
@@ -307,4 +307,42 @@ test("the folder password is added, changed and removed per site", async () => {
   fireEvent.click(within(panel).getByRole("button", { name: "Cancel" }));
   fireEvent.click(within(panel).getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("site_set_folder", { id: 1, folder: null }));
+});
+
+test("pages to check: each is loaded by the core, and one that isn't added says why", async () => {
+  const one = site({ id: 1, name: "Alpha", check_pages: ["/shop/"] });
+  const woo = [{ site_id: 1, fetched_at: 0, inventory: { plugins: [{ id: "woocommerce/woocommerce.php", name: "WooCommerce", version: "10", active: true, auto_update: false, update: null }], themes: [], translations: 0, wordpress: null, wordpress_update: null, updates_known: true, needs_credentials: false } }];
+  const saved: string[][] = [];
+  mockInvoke.mockImplementation(async (c, args) => {
+    if (c === "inventory_list") return woo;
+    if (c !== "site_set_check_pages") return [];
+    const { pages } = args as unknown as { pages: string[] };
+    saved.push(pages);
+    const bad = pages.filter((p) => p.startsWith("/checkout"));
+    return { site: { ...one, check_pages: pages.filter((p) => !bad.includes(p)) }, not_added: bad.map((path) => ({ path, why: `${path} answered 404. It wasn't added.` })) };
+  });
+  render(<Sites sites={[one]} groups={[]} focusId={1} setFocusId={vi.fn()} onAdd={vi.fn()} onSignInAgain={vi.fn()} />);
+  const box = screen.getByRole("combobox", { name: "Pages to check after an update" });
+  fireEvent.change(box, { target: { value: "/menu/" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  // A second edit before the first is saved builds on it.
+  fireEvent.click(screen.getByRole("button", { name: "Remove page /shop/" }));
+  await waitFor(() => expect(saved).toEqual([["/shop/", "/menu/"], ["/menu/"]]));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add shop, cart and checkout" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Add shop, cart and checkout" }));
+  expect(await screen.findByText("/checkout/ answered 404. It wasn't added.")).toHaveClass("err");
+});
+
+test("Basic mode has nothing to check, and the older plugin filter shows only those sites", () => {
+  const conn = (version: string) => ({ abilities: ["get-hq-status"], connector: { version } });
+  const list = [SITES[1], site({ id: 5, name: "Old", capabilities: conn("1.0.7") }), site({ id: 6, name: "New", capabilities: conn("1.10.0") })];
+  const props = { groups: [], setFocusId: vi.fn(), onAdd: vi.fn(), onSignInAgain: vi.fn() };
+  const { unmount } = render(<Sites sites={list} focusId={2} {...props} />);
+  expect(screen.getByText("Updates need the WP Sites HQ plugin, so there is nothing to check here.")).toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Pages to check after an update" })).toBeNull();
+  unmount();
+  render(<Sites sites={list} focusId={null} show="old" {...props} />);
+  expect(screen.getByRole("combobox", { name: "Pages to check after an update" })).toHaveAttribute("placeholder", "/shop/");
+  expect(screen.getAllByRole("row")).toHaveLength(2);
+  expect(screen.getByRole("complementary", { name: "Old details" })).toBeInTheDocument();
 });

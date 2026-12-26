@@ -275,9 +275,9 @@ export function Updates({ sites, inventory, reports = [], onPlan }: Props) {
       <p className="callout">
         <Glyph name="history" />
         <span>
-          <b>A release misbehaves?</b> After each plugin update on a site with current Classic Monks, WP Sites HQ checks that the
-          site still works and puts the old version back if it doesn't. To go back later, open the plugin in Plugins and choose an
-          older version.
+          <b>A release misbehaves?</b> WP Sites HQ loads each site's home page, and the pages you add under Sites, before and
+          after every update. If one breaks, the plugin or theme is put back. WordPress itself can't be put back from here. To go
+          back later, open the plugin in Plugins or the theme in Themes.
         </span>
       </p>
     </div>

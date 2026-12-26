@@ -1464,6 +1464,8 @@ fn main() {
                 }
             }));
             if let Some(core) = background {
+                // Before the window asks for them: it says which changes the last run was in the middle of.
+                let _ = core.close_unfinished_jobs();
                 let handle = app.handle().clone();
                 // No tray (no tray host on this desktop): closing the window quits, as before.
                 if let Err(e) = tray(&handle, core.clone()) {
