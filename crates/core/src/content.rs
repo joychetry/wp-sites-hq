@@ -21,7 +21,7 @@ use crate::connect::{AppPassword, SiteError, plain, rest_url, site_said};
 use crate::fleet::{Action, has_tool};
 use crate::media::Media;
 use crate::net::{self, Retry};
-use crate::sites::{self, Mode, Site};
+use crate::sites::{Mode, Site};
 
 /// Types WordPress uses for itself, never shown as content.
 const INTERNAL: &[&str] = &[
@@ -670,8 +670,7 @@ impl Core {
                 None => Err(plain("The site sent an answer WP Sites HQ couldn't read.")),
             },
             401 => {
-                self.db(|c| sites::set_sign_in_again(c, site.id, true))?;
-                self.notify();
+                self.mark_sign_in_again(site.id)?;
                 Err(SiteError::SignInAgain)
             }
             s => {

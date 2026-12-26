@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -63,8 +63,11 @@ pub struct Monitor {
     /// The last 24 hours, an hour each, oldest first: None where no check ran.
     pub day: Vec<Option<Hour>>,
     pub cert_expires: Option<i64>,
+    /// When that was last read. While nobody answers, how close it is says nothing new.
+    pub cert_seen: Option<i64>,
     pub domain: Option<String>,
     pub domain_expires: Option<i64>,
+    pub domain_seen: Option<i64>,
     /// Why there's no expiry date, when there isn't.
     pub domain_note: String,
     pub pagespeed: Option<PageSpeed>,
@@ -230,6 +233,11 @@ impl Watch {
             .retain(|o| !proves(public, public_ids.contains(o)));
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_offline(&mut self, id: i64) {
+        self.offline.insert(id);
+    }
+
     fn heard_since(&self, since: Instant, public: bool) -> bool {
         self.answered
             .values()
@@ -311,6 +319,27 @@ fn judge(status: u16, fatal: bool) -> (bool, String) {
 /// Far more time went by than the wait: the computer slept in between.
 pub(crate) fn slept(before: i64, after: i64, wait: Duration) -> bool {
     after - before > wait.as_secs() as i64 + 60
+}
+
+/// Save when the certificate a check was given ends. A host with several servers can give
+/// another one at each check: then the one that ends first stays until no server gave it for an hour.
+pub(crate) fn saw_certificate(
+    c: &Connection,
+    site: i64,
+    now: i64,
+    end: i64,
+) -> rusqlite::Result<()> {
+    const KEPT: &str = "(cert_expires < ?2 AND cert_mixed_at BETWEEN ?3 - 86400 AND ?3
+                         AND cert_seen_at BETWEEN ?3 - 3600 AND ?3)";
+    c.prepare_cached(&format!(
+        "INSERT INTO monitors (site_id, cert_expires, cert_seen_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (site_id) DO UPDATE SET
+             cert_mixed_at = iif(cert_expires > ?2 OR {KEPT}, ?3, cert_mixed_at),
+             cert_expires = iif({KEPT}, cert_expires, ?2),
+             cert_seen_at = iif({KEPT}, cert_seen_at, ?3)"
+    ))?
+    .execute([site, end, now])?;
+    Ok(())
 }
 
 impl Core {
@@ -531,11 +560,12 @@ impl Core {
                 "DELETE FROM uptime WHERE site_id = ?1 AND at < unixepoch() - ?2",
                 params![site.id, KEEP],
             )?;
-            if load.cert.is_some() {
+            if let Some(end) = load.cert {
+                saw_certificate(c, site.id, now(), end)?;
+            } else if load.said == crate::net::EXPIRED {
                 c.execute(
-                    "INSERT INTO monitors (site_id, cert_expires) VALUES (?1, ?2)
-                     ON CONFLICT (site_id) DO UPDATE SET cert_expires = excluded.cert_expires",
-                    params![site.id, load.cert],
+                    "UPDATE monitors SET cert_seen_at = ?2 WHERE site_id = ?1 AND cert_expires <= ?2",
+                    params![site.id, now()],
                 )?;
             }
             if load.up {
@@ -569,6 +599,11 @@ impl Core {
         });
     }
 
+    /// The last checks found this computer offline.
+    pub(crate) fn is_offline(&self) -> bool {
+        !self.watch.lock().unwrap().offline.is_empty()
+    }
+
     /// The site is gone: forget what its checks knew.
     pub(crate) fn forget_checks(&self, id: i64) {
         self.check_locks.lock().unwrap().remove(&id);
@@ -581,33 +616,55 @@ impl Core {
     /// When the site's domain expires, from its registry over RDAP.
     pub async fn check_domain(&self, site: &Site) -> Result<(), SiteError> {
         let asked = Instant::now();
+        // The date it gave before for this same domain.
+        let before: Option<String> = self.db(|c| {
+            c.query_row(
+                "SELECT domain FROM monitors WHERE site_id = ?1 AND domain_expires IS NOT NULL",
+                [site.id],
+                |r| r.get(0),
+            )
+            .optional()
+        })?;
         let (domain, expires, note) = match public_host(&site.url) {
             None => (None, None, LOCAL.to_string()),
             Some(host) => match self.rdap(&host).await {
-                Some(found) => found,
+                Some(found)
+                    if found.1.is_some()
+                        || !before.is_some_and(|d| candidates(&host).contains(&d)) =>
+                {
+                    found
+                }
+                // An answer without the date, where there was one, is no answer.
+                Some(_) => return self.domain_silent(site),
                 None if !self.online(site, asked).await => return Ok(()),
                 // Keep the date it gave before.
-                None => {
-                    self.db(|c| {
-                        c.execute(
-                            "INSERT INTO monitors (site_id, domain_note, domain_at) VALUES (?1, ?2, unixepoch())
-                             ON CONFLICT (site_id) DO UPDATE SET domain_note = excluded.domain_note,
-                             domain_at = excluded.domain_at",
-                            params![site.id, "The domain registry didn't answer. It's asked again tomorrow."],
-                        )
-                    })?;
-                    return Ok(());
-                }
+                None => return self.domain_silent(site),
             },
         };
         self.db(|c| {
             c.execute(
-                "INSERT INTO monitors (site_id, domain, domain_expires, domain_note, domain_at)
-                 VALUES (?1, ?2, ?3, ?4, unixepoch())
+                "INSERT INTO monitors (site_id, domain, domain_expires, domain_note, domain_at, domain_seen_at)
+                 VALUES (?1, ?2, ?3, ?4, unixepoch(), iif(?3 IS NULL, NULL, unixepoch()))
                  ON CONFLICT (site_id) DO UPDATE SET domain = excluded.domain,
                  domain_expires = excluded.domain_expires, domain_note = excluded.domain_note,
-                 domain_at = excluded.domain_at",
+                 domain_at = excluded.domain_at, domain_seen_at = excluded.domain_seen_at",
                 params![site.id, domain, expires, note],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// The registry didn't say: the date it gave before stays, and when that was.
+    fn domain_silent(&self, site: &Site) -> Result<(), SiteError> {
+        self.db(|c| {
+            c.execute(
+                "INSERT INTO monitors (site_id, domain_note, domain_at) VALUES (?1, ?2, unixepoch())
+                 ON CONFLICT (site_id) DO UPDATE SET domain_note = excluded.domain_note,
+                 domain_at = excluded.domain_at",
+                params![
+                    site.id,
+                    "The domain registry didn't answer. It's asked again tomorrow."
+                ],
             )
         })?;
         Ok(())
@@ -615,16 +672,21 @@ impl Core {
 
     /// The domain, when it expires, and why there's no date. None: no answer.
     async fn rdap(&self, host: &str) -> Option<(Option<String>, Option<i64>, String)> {
+        let mut silent = false;
         for name in candidates(host) {
             let url = format!("{}/domain/{name}", self.feeds.rdap);
             // The probe client: rdap.org redirects to each registry's own server.
             let Ok(r) = self.probe.get(&url).send().await else {
                 return None;
             };
-            if !r.status().is_success() {
+            let status = r.status();
+            if !status.is_success() {
+                // Busy or broken is not "no such domain".
+                silent |= status.as_u16() == 429 || status.is_server_error();
                 continue;
             }
             let Ok(v) = r.json::<Value>().await else {
+                silent = true;
                 continue;
             };
             let expires = v["events"].as_array().and_then(|events| {
@@ -637,6 +699,9 @@ impl Core {
             if expires.is_some() {
                 return Some((Some(name), expires, String::new()));
             }
+        }
+        if silent {
+            return None;
         }
         Some((
             None,
@@ -712,7 +777,7 @@ impl Core {
                 };
                 if let Some((at, up, status, ms, error)) = c
                     .query_row(
-                        "SELECT at, up, status, ms, error FROM uptime WHERE site_id = ?1 ORDER BY at DESC, rowid DESC LIMIT 1",
+                        "SELECT at, up, status, ms, error FROM uptime WHERE site_id = ?1 ORDER BY rowid DESC LIMIT 1",
                         [s.id],
                         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
                     )
@@ -749,15 +814,17 @@ impl Core {
                         |r| r.get(0),
                     )?;
                 }
-                if let Some((cert, domain, expires, note, ps)) = c
+                if let Some((cert, domain, expires, note, ps, cert_seen, domain_seen)) = c
                     .query_row(
-                        "SELECT cert_expires, domain, domain_expires, domain_note, pagespeed FROM monitors WHERE site_id = ?1",
+                        "SELECT cert_expires, domain, domain_expires, domain_note, pagespeed, cert_seen_at, domain_seen_at
+                         FROM monitors WHERE site_id = ?1",
                         [s.id],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?)),
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?, r.get(5)?, r.get(6)?)),
                     )
                     .optional()?
                 {
                     (m.cert_expires, m.domain, m.domain_expires, m.domain_note) = (cert, domain, expires, note);
+                    (m.cert_seen, m.domain_seen) = (cert_seen, domain_seen);
                     m.pagespeed = ps.and_then(|p| serde_json::from_str(&p).ok());
                 }
                 out.push(m);
@@ -786,6 +853,7 @@ impl Core {
     /// now (a row's "Check again").
     pub async fn check_monitor(&self, id: i64) -> Result<(), SiteError> {
         self.check_home_and_domain(&self.site(id)?, true).await;
+        self.problems_changed();
         let _ = self.changed.send(Changed::Monitors);
         Ok(())
     }
@@ -796,10 +864,13 @@ impl Core {
     /// skipped: a safe update puts it in maintenance mode, which isn't downtime.
     pub async fn check_monitors(self: &Arc<Self>, all: bool) {
         let Ok(sites) = self.sites() else { return };
+        let batch = self.batch();
         let fresh: Vec<i64> = self
             .db(|c| {
                 let mut stmt = c.prepare_cached(
-                    "SELECT site_id FROM monitors WHERE domain_at > unixepoch() - ?1",
+                    "SELECT site_id FROM monitors WHERE domain_at BETWEEN unixepoch() - ?1 AND unixepoch()
+                     -- Past its end since it was asked: ask whether it was renewed.
+                     AND NOT coalesce(domain_expires BETWEEN domain_at AND unixepoch(), 0)",
                 )?;
                 stmt.query_map([DOMAIN_EVERY], |r| r.get(0))?.collect()
             })
@@ -811,6 +882,8 @@ impl Core {
             set.spawn(async move { core.check_home_and_domain(&site, due).await });
         }
         while set.join_next().await.is_some() {}
+        // Before the window hears of the round, as it then tells what is new.
+        drop(batch);
         let _ = self.changed.send(Changed::Monitors);
     }
 }
@@ -845,36 +918,6 @@ pub fn tray_line(monitors: &[Monitor], sites: &[(i64, &str)]) -> String {
     }
 }
 
-/// Notices after a round of checks: sites that went down, and sites that came
-/// back. `was_down` is updated to the sites down now.
-pub fn news(
-    was_down: &mut HashSet<i64>,
-    monitors: &[Monitor],
-    sites: &[(i64, &str)],
-) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for &(id, name) in sites {
-        let Some(m) = monitors.iter().find(|m| m.site_id == id) else {
-            continue;
-        };
-        match m.up {
-            Some(false) if was_down.insert(id) => {
-                out.push((format!("{name} is down"), m.error.clone()));
-            }
-            Some(true) if was_down.remove(&id) => {
-                out.push((
-                    format!("{name} is back up"),
-                    format!("It answered in {:.1} s.", m.ms as f64 / 1000.0),
-                ));
-            }
-            _ => {}
-        }
-    }
-    let known: Vec<i64> = sites.iter().map(|s| s.0).collect();
-    was_down.retain(|id| known.contains(id));
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -904,7 +947,7 @@ mod tests {
     }
 
     #[test]
-    fn the_tray_says_what_is_down_and_notices_say_what_changed() {
+    fn the_tray_says_what_is_down() {
         let sites = [(1, "MC A"), (2, "Corner Bakery")];
         let m = |id, up: Option<bool>| Monitor {
             site_id: id,
@@ -947,32 +990,6 @@ mod tests {
             tray_line(&[m(1, Some(false)), m(2, Some(false))], &sites),
             "2 sites down: MC A, Corner Bakery"
         );
-
-        let mut down = std::collections::HashSet::new();
-        assert!(news(&mut down, &[m(1, Some(true)), m(2, None)], &sites).is_empty());
-        let n = news(&mut down, &[m(1, Some(true)), m(2, Some(false))], &sites);
-        assert_eq!(
-            n,
-            [(
-                "Corner Bakery is down".to_string(),
-                "The site didn't answer.".to_string()
-            )]
-        );
-        assert!(
-            news(&mut down, &[m(2, Some(false))], &sites).is_empty(),
-            "said once"
-        );
-        let n = news(&mut down, &[m(2, Some(true))], &sites);
-        assert_eq!(
-            n,
-            [(
-                "Corner Bakery is back up".to_string(),
-                "It answered in 0.4 s.".to_string()
-            )]
-        );
-        down.insert(9);
-        news(&mut down, &[], &sites);
-        assert!(down.is_empty(), "removed sites are forgotten");
     }
 
     #[test]
@@ -1011,6 +1028,9 @@ mod tests {
                             { "eventAction": "registration", "eventDate": "1995-08-14T04:00:00Z" },
                             { "eventAction": "expiration", "eventDate": "2027-08-13T04:00:00Z" }] }))
                         .into_response(),
+                        "busy.com" => axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                        "blank.com" => axum::Json(json!({ "events": [] })).into_response(),
+                        "broken.com" => "<html>".into_response(),
                         _ => axum::http::StatusCode::NOT_FOUND.into_response(),
                     }
                 }),
@@ -1038,6 +1058,7 @@ mod tests {
             keychain: Ok(keyring_core::mock::Store::new().unwrap()),
             feeds: Feeds {
                 rdap: feed.clone(),
+                online: vec![feed.clone()],
                 pagespeed: format!("{feed}/pagespeed"),
                 ..Default::default()
             },
@@ -1135,6 +1156,32 @@ mod tests {
             "The domain's registry doesn't share when it expires."
         );
 
+        // A registry that is busy, broken or answers without a date says nothing: the date it gave
+        // stays, with when it gave it.
+        for name in ["busy.com", "broken.com", "blank.com"] {
+            core.db(|c| {
+                c.execute(
+                    "UPDATE monitors SET domain = ?1, domain_expires = 5000, domain_seen_at = 40, domain_note = ''",
+                    [name],
+                )
+            })
+            .unwrap();
+            let silent = Site {
+                url: format!("https://www.{name}"),
+                ..core.site(s.id).unwrap()
+            };
+            core.check_domain(&silent).await.unwrap();
+            let m = core.monitors().unwrap().remove(0);
+            assert_eq!(
+                (m.domain.as_deref(), m.domain_expires, m.domain_seen),
+                (Some(name), Some(5000), Some(40))
+            );
+            assert_eq!(
+                m.domain_note,
+                "The domain registry didn't answer. It's asked again tomorrow."
+            );
+        }
+
         let err = core.run_pagespeed(s.id).await.unwrap_err();
         assert_eq!(
             err.to_string(),
@@ -1213,7 +1260,6 @@ mod tests {
         _home: tempfile::TempDir,
         core: Arc<Core>,
         online: Page,
-        was_down: HashSet<i64>,
     }
 
     impl Fleet {
@@ -1235,6 +1281,15 @@ mod tests {
                 ..Default::default()
             };
             let core = Core::start(home.path(), opts).await.unwrap();
+            // These sites have no password saved, so they need a new sign-in too: not told here.
+            core.save_app_settings(&crate::business::AppSettings {
+                notices: crate::alerts::Notices {
+                    sign_in: false,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .unwrap();
             for (i, p) in pages.iter().enumerate() {
                 core.db(|c| {
                     c.execute(
@@ -1248,23 +1303,19 @@ mod tests {
                 _home: home,
                 core,
                 online,
-                was_down: HashSet::new(),
             }
         }
 
         /// One round, and the notices after it.
-        async fn round(&mut self) -> Vec<String> {
+        async fn round(&self) -> Vec<String> {
             self.core.check_monitors(false).await;
             self.news()
         }
 
-        fn news(&mut self) -> Vec<String> {
-            let sites = self.core.sites().unwrap();
-            let names: Vec<_> = sites.iter().map(|s| (s.id, s.name.as_str())).collect();
-            news(&mut self.was_down, &self.core.monitors().unwrap(), &names)
-                .into_iter()
-                .map(|n| n.0)
-                .collect()
+        /// The titles of the notice a window would show now.
+        fn news(&self) -> Vec<String> {
+            let notice = self.core.alerts_to_tell();
+            notice.into_iter().map(|n| n.title).collect()
         }
 
         fn monitor(&self, id: i64) -> Monitor {
@@ -1286,7 +1337,7 @@ mod tests {
     #[tokio::test]
     async fn one_failure_then_success_stays_up_with_no_notice() {
         let page = Page::start(&[503, 0, 200]).await;
-        let mut f = Fleet::start(&[&page]).await;
+        let f = Fleet::start(&[&page]).await;
         assert!(f.round().await.is_empty());
         let m = f.monitor(1);
         assert_eq!((m.up, m.uptime_day), (Some(true), Some(100.0)));
@@ -1302,7 +1353,7 @@ mod tests {
     #[tokio::test]
     async fn three_failures_are_down_since_the_first_and_one_success_ends_it() {
         let page = Page::start(&[200]).await;
-        let mut f = Fleet::with_waits(&[&page], [Duration::from_millis(1100); 2]).await;
+        let f = Fleet::with_waits(&[&page], [Duration::from_millis(1100); 2]).await;
         f.round().await;
         page.say(&[503]);
         let before = now();
@@ -1344,7 +1395,7 @@ mod tests {
     #[tokio::test]
     async fn offline_records_nothing_and_says_nothing() {
         let (a, b) = (Page::start(&[200]).await, Page::start(&[200]).await);
-        let mut f = Fleet::start(&[&a, &b]).await;
+        let f = Fleet::start(&[&a, &b]).await;
         b.say(&[503]);
         assert_eq!(f.round().await, ["Site 2 is down"]);
         let rows = f.rows();
@@ -1374,7 +1425,7 @@ mod tests {
     #[tokio::test]
     async fn one_site_failing_while_another_answers_is_really_down() {
         let (a, b) = (Page::start(&[200]).await, Page::start(&[0]).await);
-        let mut f = Fleet::start(&[&a, &b]).await;
+        let f = Fleet::start(&[&a, &b]).await;
         // Even where WordPress.org is blocked: the other site proves the connection.
         f.online.say(&[0]);
         f.round().await;
@@ -1385,14 +1436,14 @@ mod tests {
 
         // The only site, and the internet works: down too.
         let c = Page::start(&[0]).await;
-        let mut f = Fleet::start(&[&c]).await;
+        let f = Fleet::start(&[&c]).await;
         assert_eq!(f.round().await, ["Site 1 is down"]);
     }
 
     #[tokio::test]
     async fn a_computer_that_sleeps_between_tries_says_nothing() {
         let (a, b) = (Page::start(&[200]).await, Page::start(&[200]).await);
-        let mut f = Fleet::with_waits(&[&a, &b], [Duration::from_millis(300); 2]).await;
+        let f = Fleet::with_waits(&[&a, &b], [Duration::from_millis(300); 2]).await;
         f.round().await;
         // Site 2 fails a try while site 1 answers; then the connection goes, as after a wake.
         b.say(&[0]);
@@ -1434,7 +1485,7 @@ mod tests {
     #[tokio::test]
     async fn a_missing_page_is_down_and_a_refused_check_is_up_with_a_note() {
         let (gone, refused) = (Page::start(&[404]).await, Page::start(&[403]).await);
-        let mut f = Fleet::start(&[&gone, &refused]).await;
+        let f = Fleet::start(&[&gone, &refused]).await;
         assert_eq!(f.round().await, ["Site 1 is down"]);
         let m = f.monitor(1);
         assert_eq!(m.error, "The home page answered 404 (not found).");

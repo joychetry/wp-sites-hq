@@ -985,14 +985,21 @@ impl Core {
             }
         };
         let json = serde_json::to_string(&inv).expect("plain struct");
-        self.db(|c| {
+        let ended = self.db(|c| {
             c.execute(
                 "INSERT INTO inventory (site_id, snapshot, fetched_at) VALUES (?1, ?2, unixepoch())
                  ON CONFLICT (site_id) DO UPDATE SET snapshot = ?2, fetched_at = unixepoch()",
                 params![id, json],
-            )
+            )?;
+            crate::history::inventoried(c, id, crate::monitor::now(), |kind, item| {
+                crate::history::runs(&inv, site.mode, kind, item)
+            })
         })?;
         let _ = self.changed.send(Changed::Inventory);
+        if ended {
+            let _ = self.changed.send(Changed::Security);
+            self.problems_changed();
+        }
         Ok(inv)
     }
 
@@ -1538,8 +1545,7 @@ impl Core {
         match reply.status {
             200 | 201 => Ok("Done.".into()),
             401 => {
-                self.db(|c| crate::sites::set_sign_in_again(c, site.id, true))?;
-                self.notify();
+                self.mark_sign_in_again(site.id)?;
                 Err(SiteError::SignInAgain)
             }
             s => {

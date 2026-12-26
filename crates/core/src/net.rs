@@ -82,6 +82,8 @@ impl NetError {
     }
 }
 
+/// Monitoring knows the certificate ended by this, as it can't read one that has.
+pub const EXPIRED: &str = "This site's certificate has expired.";
 pub const FOLDER_NEEDED: &str = "This site is behind a folder password set on the hosting. Enter that username and password under Folder password, then try again.";
 pub const FOLDER_WRONG: &str = "The hosting didn't accept the folder password for this site. Check the username and password under Folder password, then try again.";
 pub const FOLDER_OLD_PLUGIN: &str = "Update the WP Sites HQ plugin or Classic Monks on the site. Older versions can't sign in behind a folder password.";
@@ -436,7 +438,7 @@ fn explain(err: &reqwest::Error) -> &'static str {
         return match tls {
             rustls::Error::InvalidCertificate(
                 CertificateError::Expired | CertificateError::ExpiredContext { .. },
-            ) => "This site's certificate has expired.",
+            ) => EXPIRED,
             rustls::Error::InvalidCertificate(
                 CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. },
             ) => "This site's certificate is for a different address.",
