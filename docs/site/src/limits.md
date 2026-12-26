@@ -18,10 +18,15 @@ Honest limits of a desktop app, and of this first beta:
 - **A report can only say what was measured.** Uptime and speed come from this
   computer's checks, so a month it was mostly off has gaps, and the report shows
   them. Months from before this version have what was still kept: at most the last
-  62 days of checks. Security problems already known when you updated the app count
+  62 days of checks. Versions up to 0.7.0 never compared WordPress itself with the
+  known vulnerabilities, so a report on a month they scanned speaks of plugins and
+  themes only. Security problems already known when you updated the app count
   as found before. A site with less than a day of checks in a month (288) gets no
   uptime percentage or average speed. The report says so, and still tells when it
   was down.
+- **Known vulnerabilities are the ones WPVulnerability lists.** Many have no rating,
+  and the app then says "Not rated" instead of guessing. A version it doesn't know,
+  such as a beta, can't be compared: Security says so and doesn't call the site clear.
 - **Reports are in English**, with the client's own names and words in any
   language. Letters no font on your computer has are shown as boxes, and the app
   tells you which.

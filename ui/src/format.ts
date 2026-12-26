@@ -88,6 +88,10 @@ export function vulnSummary(title: string): string {
   return harm + who;
 }
 
+/** "WordPress 7.1.3 has 46 known vulnerabilities", as the alerts say it. */
+export const vulnTitle = (v: { name: string; installed: string; count?: number }): string =>
+  `${v.name} ${v.installed} has ${(v.count ?? 1) === 1 ? "a known vulnerability" : `${v.count} known vulnerabilities`}`;
+
 /** A post status in words. */
 export const STATUS_LABEL: Record<string, string> = {
   publish: "Published",

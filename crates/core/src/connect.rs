@@ -1308,6 +1308,8 @@ impl Core {
                 let Some(core) = weak.upgrade() else { return };
                 core.explain_interrupted().await;
                 core.check_all().await;
+                // Before anything is told, so that what it finds is in the same notice.
+                core.compare_wordpress().await;
                 core.started(&mut first);
                 // Sites not scanned for a day.
                 core.scan_all_security(true).await;

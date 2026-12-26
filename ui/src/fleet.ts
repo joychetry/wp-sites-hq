@@ -104,8 +104,8 @@ export function endings(sites: Site[], monitors: Monitor[]) {
  * domain about to end, then one row each for known vulnerabilities, AI plans and waiting updates. The sidebar shows the same number. */
 export const toFix = (sites: number, ends: number, vulns: number, plans: number, updates: number) => sites + ends + +(vulns > 0) + +(plans > 0) + +(updates > 0);
 
-/** Plugins (per site) with a known vulnerability: a plugin with three advisories is one plugin to fix. */
-export const vulnerablePlugins = (reports: { site_id: number; vulnerabilities: { kind: string; id: string }[] }[]) =>
+/** Security fixes needed: each plugin, theme or WordPress of a site is one, however many vulnerabilities it has. */
+export const securityFixes = (reports: { site_id: number; vulnerabilities: { kind: string; id: string }[] }[]) =>
   new Set(reports.flatMap((r) => r.vulnerabilities.map((v) => `${r.site_id} ${v.kind} ${v.id}`))).size;
 
 export type Kind = "WordPress" | "Plugin" | "Theme" | "Translations";

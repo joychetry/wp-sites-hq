@@ -693,6 +693,8 @@ fn holes(n: usize, open: usize, is_new: bool) -> Vec<Problem> {
     let f = case("base").facts;
     (0..n)
         .map(|i| Problem {
+            wordpress: false,
+            offer: None,
             item: format!("p{i}"),
             name: format!("Thing {i}"),
             title: "A hole".into(),
@@ -2340,4 +2342,111 @@ fn a_logo_of_any_shape_starts_at_the_margin_and_stays_in_its_place() {
         assert!((x - 20.0 * mm).abs() < 0.5, "{w} by {h} starts at {x}");
         assert!(end - x <= 80.1 * mm, "{w} by {h} is {} wide", end - x);
     }
+}
+
+/// WordPress itself with known problems, as one problem.
+fn old_wordpress(gone: bool, offer: Option<Offer>) -> Problem {
+    Problem {
+        wordpress: true,
+        offer,
+        item: String::new(),
+        name: "WordPress".into(),
+        title: "Known vulnerabilities in this version of WordPress".into(),
+        installed: "7.1.3".into(),
+        fixed_in: None,
+        gone_to: gone.then(|| "7.2".into()),
+        ..holes(1, usize::from(!gone), true).remove(0)
+    }
+}
+
+#[test]
+fn a_vulnerable_wordpress_is_one_calm_sentence() {
+    let to = |v: Option<&str>, left| {
+        Some(Offer {
+            version: v.map(String::from),
+            left,
+        })
+    };
+    for (offer, says) in [
+        (
+            to(Some("7.2"), Some(0)),
+            "We suggest updating WordPress from 7.1.3 to 7.2, which has no known security problems.",
+        ),
+        (
+            to(Some("7.1.4"), Some(24)),
+            "We suggest updating WordPress from 7.1.3 to 7.1.4, which settles some of its known security problems.",
+        ),
+        (
+            to(Some("7.1.4"), None),
+            "We suggest updating WordPress from 7.1.3 to 7.1.4, because 7.1.3 has known security problems.",
+        ),
+        (
+            to(None, None),
+            "WordPress 7.1.3 has known security problems, and the site isn't offered an update yet.",
+        ),
+        (
+            None,
+            "WordPress 7.1.3 has known security problems, and we suggest updating it.",
+        ),
+    ] {
+        let mut c = case("base");
+        c.facts.sites.truncate(1);
+        c.site().security.problems = vec![old_wordpress(false, offer)];
+        assert_eq!(said(&c, "Security"), says);
+        let s = c.summary();
+        assert!(
+            s.iter()
+                .any(|l| l.starts_with("One security problem is still open. It is in WordPress")),
+            "{s:?}"
+        );
+        assert_eq!(c.figures()[2].0, "1 found, 1 open", "one thing to do");
+    }
+    // Updated by us, by somebody else, and beside another problem.
+    let mut c = case("base");
+    c.site().security.problems = vec![old_wordpress(true, None)];
+    c.site().updates = vec![];
+    let other = "WordPress went from 7.1.3 to 7.2 by 10 November, which settled the known security problems of 7.1.3.";
+    assert_eq!(said(&c, "Security"), other);
+    let mut ours = tried(1, Kind::WordPress, Fate::Done).remove(0);
+    (ours.id, ours.to) = (String::new(), Some("7.2".into()));
+    c.site().updates = vec![ours];
+    assert_eq!(
+        said(&c, "Security"),
+        "We updated WordPress from 7.1.3 to 7.2 on 9 November, which settled the known security problems of 7.1.3."
+    );
+    c.site().security.problems.extend(holes(1, 0, true));
+    assert!(said(&c, "Security").contains("Two problems found, both fixed."));
+}
+
+#[test]
+fn a_scan_that_left_wordpress_out_claims_nothing_about_it() {
+    let mut c = case("base");
+    c.facts.sites.truncate(1);
+    c.site().security.problems = vec![];
+    c.site().security_before.problems = vec![];
+    let scans = c.site().security.scans;
+    assert!(scans > 1);
+    for (without, says) in [(1, "all of these checks"), (scans, "these checks")] {
+        c.site().security.without_wordpress = without;
+        let s = said(&c, "Security");
+        assert!(
+            s.starts_with("No known problems in plugins and themes. We compared every one with "),
+            "{s}"
+        );
+        assert!(
+            s.ends_with(&format!("WordPress itself was not part of {says}.")),
+            "{s}"
+        );
+        assert!(
+            c.summary().contains(
+                &"We found no known security problems in plugins and themes.".to_string()
+            )
+        );
+        assert_eq!(c.figures()[2].0, "None found in plugins and themes");
+        assert!(how(&c, "Security").ends_with("WordPress itself was not part of every check."));
+    }
+    c.site().security.without_wordpress = 0;
+    c.site().security_before.without_wordpress = 1;
+    assert_eq!(c.figures()[2].1, "None in plugins and themes in October");
+    assert!(said(&c, "Security").contains("every plugin, the theme and WordPress"));
 }

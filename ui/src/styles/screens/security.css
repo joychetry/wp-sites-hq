@@ -32,3 +32,19 @@
   .sec-split { grid-template-columns: minmax(0, 1fr); }
 }
 .sec .t .site .sub { white-space: normal; }
+/* WordPress: the row opens to everything its version has. */
+.sec-open { display: inline-flex; align-items: center; gap: var(--sp-1); justify-self: start; min-height: 24px; padding: 0; border: 0; background: none; color: var(--brand-text); font: 600 var(--fs-sm) var(--sans); cursor: pointer; }
+.sec-open:hover { text-decoration: underline; }
+.sec-open .glyph { width: 16px; height: 16px; transition: transform var(--dur) var(--ease); }
+.sec-open[aria-expanded="true"] .glyph { transform: rotate(180deg); }
+.dl.well dd .sec-open { justify-self: end; }
+.advisories { list-style: none; margin: 0; padding: 0; }
+.advisories li { display: grid; grid-template-columns: 104px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); padding: var(--sp-3) 0; border-top: 1px solid var(--line); }
+.advisories li > .st { justify-self: start; }
+.advisories li > div { display: grid; gap: 2px; min-width: 0; }
+.advisories b { font-weight: 600; }
+.advisories div span { font-size: var(--fs-sm); color: var(--text-2); overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .advisories li { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
+  .advisories li > .btn { justify-self: start; }
+}

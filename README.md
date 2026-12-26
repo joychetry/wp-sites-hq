@@ -107,7 +107,8 @@ Linux notes: `docs/dev-linux.md`.
   loaded again before the job says "Rolled back". WordPress itself can't be put back;
   the job says what broke and stops the other WordPress updates.
 - **Security.** Once a day each site's WordPress, plugins and themes are looked up
-  in [WPVulnerability](https://www.wpvulnerability.net) (free, no key). The same
+  in [WPVulnerability](https://www.wpvulnerability.net) (free, no key).
+  WordPress counts as one problem on each site, with the full list a click away. The same
   answers show plugins WordPress.org closed or nobody released for two years.
   Classic Monks Pro compares files with WordPress.org's checksums.
 - **Monitoring.** Every 5 minutes each home page is loaded (up or down, how fast,

@@ -44,6 +44,9 @@ pub struct Item {
 pub struct Inventory {
     pub wordpress: Option<String>,
     pub wordpress_update: Option<String>,
+    /// The connection says whether WordPress has an update; without it, none offered means nothing.
+    #[serde(default)]
+    pub wordpress_update_known: bool,
     pub plugins: Vec<Item>,
     pub themes: Vec<Item>,
     /// Translation updates waiting.
@@ -526,6 +529,7 @@ pub fn from_snapshot(s: &Value) -> Inventory {
             wordpress.as_deref().unwrap_or_default(),
         ),
         wordpress,
+        wordpress_update_known: s["core"].get("update").is_some(),
         plugins: items(&s["plugins"], "plugin"),
         themes: items(&s["themes"], "stylesheet"),
         translations: s["updates"]["translations"].as_array().map_or(0, Vec::len),
@@ -929,7 +933,7 @@ impl Core {
 
     pub(crate) async fn refresh_inventory_inner(&self, id: i64) -> Result<Inventory, SiteError> {
         let site = self.site(id)?;
-        let inv = match site.mode {
+        let mut inv = match site.mode {
             Mode::ClassicMonks if has_tool(&site, "get-site-snapshot") => from_snapshot(
                 &self
                     .call_ability_inner(id, "get-site-snapshot", json!({}))
@@ -966,7 +970,7 @@ impl Core {
                 let (plugins, themes) = (get("/wp/v2/plugins").await?, get("/wp/v2/themes").await?);
                 let read = |r: &net::Reply| -> Result<Value, SiteError> {
                     match r.status {
-                        200 => r.json().ok_or_else(|| {
+                        200 => r.json().filter(Value::is_array).ok_or_else(|| {
                             plain("The site sent a plugin list WP Sites HQ couldn't read.")
                         }),
                         403 if net::blocked(r) => Err(plain(net::FIREWALL)),
@@ -979,12 +983,14 @@ impl Core {
                         ))),
                     }
                 };
-                let mut inv = from_rest(&read(&plugins)?, &read(&themes)?);
-                inv.wordpress = site.wp_version.clone();
-                inv
+                from_rest(&read(&plugins)?, &read(&themes)?)
             }
         };
+        // Only the snapshot has it; the site's own check does too.
+        inv.wordpress = inv.wordpress.or_else(|| site.wp_version.clone());
         let json = serde_json::to_string(&inv).expect("plain struct");
+        // What to do about a vulnerable WordPress is in the words of its row.
+        let offered = self.inventory_of(id)?.map(|i| i.wordpress_update);
         let ended = self.db(|c| {
             c.execute(
                 "INSERT INTO inventory (site_id, snapshot, fetched_at) VALUES (?1, ?2, unixepoch())
@@ -996,7 +1002,7 @@ impl Core {
             })
         })?;
         let _ = self.changed.send(Changed::Inventory);
-        if ended {
+        if ended || offered.is_some_and(|o| o != inv.wordpress_update) {
             let _ = self.changed.send(Changed::Security);
             self.problems_changed();
         }

@@ -462,11 +462,16 @@ impl Writer<'_> {
                 } else {
                     String::new()
                 };
-                let fix = match &p.fixed_in {
-                    Some(v) => format!("Version {v} fixes it."),
-                    None => "No fixed version is listed yet.".into(),
+                let fix = match (&p.offer, &p.fixed_in) {
+                    (None, _) if p.wordpress => String::new(),
+                    (Some(o), _) => match &o.version {
+                        Some(v) => format!("We suggest updating to {v}."),
+                        None => "No update is offered yet.".into(),
+                    },
+                    (_, Some(v)) => format!("Version {v} fixes it."),
+                    _ => "No fixed version is listed yet.".into(),
                 };
-                format!(" It is in {}{on}. {fix}", p.name)
+                format!(" It is in {}{on}. {fix}", p.name).trim_end().into()
             } else if names.len() <= 4 {
                 format!(" They are in {}.", list(&names))
             } else {
@@ -717,6 +722,15 @@ impl Writer<'_> {
         s.scans > s.partial
     }
 
+    /// Said after "None found": WordPress itself wasn't in every check of these sites.
+    fn without<'b>(all: impl IntoIterator<Item = &'b Security>) -> &'static str {
+        if all.into_iter().any(|s| s.without_wordpress > 0) {
+            " in plugins and themes"
+        } else {
+            ""
+        }
+    }
+
     fn is_new(&self, p: &Problem) -> bool {
         p.is_new && p.found.at >= self.f.start
     }
@@ -725,14 +739,15 @@ impl Writer<'_> {
         let sites = &self.f.sites;
         if all.is_empty() {
             let clear = sites.iter().filter(|s| Self::scanned(&s.security)).count();
+            let none = format!(
+                "We found no known security problems{}",
+                Self::without(sites.iter().map(|s| &s.security))
+            );
             return match clear {
                 0 => None,
-                n if n == sites.len() => Some("We found no known security problems.".into()),
-                1 => Some("We found no known security problems on the one site we checked.".into()),
-                n => Some(format!(
-                    "We found no known security problems on the {} sites we checked.",
-                    word(n)
-                )),
+                n if n == sites.len() => Some(format!("{none}.")),
+                1 => Some(format!("{none} on the one site we checked.")),
+                n => Some(format!("{none} on the {} sites we checked.", word(n))),
             };
         }
         let fixed: Vec<_> = all.iter().filter(|(_, p)| !open(p)).collect();
@@ -878,6 +893,7 @@ impl Writer<'_> {
         let all: Vec<&Problem> = sites.iter().flat_map(|s| &s.security.problems).collect();
         let scans = |f: fn(&Site) -> &Security| sites.iter().all(|s| Self::scanned(f(s)));
         let looked = scans(|s| &s.security);
+        let part = Self::without(sites.iter().map(|s| &s.security));
         let value = if all.is_empty() {
             if looked {
                 vec![
@@ -885,7 +901,7 @@ impl Writer<'_> {
                         t: "None".into(),
                         big: true,
                     },
-                    little(" found"),
+                    little(&format!(" found{part}")),
                 ]
             } else if sites.iter().any(|s| Self::scanned(&s.security)) {
                 vec![
@@ -893,7 +909,7 @@ impl Writer<'_> {
                         t: "None".into(),
                         big: true,
                     },
-                    little(" found, not every site checked"),
+                    little(&format!(" found{part}, not every site checked")),
                 ]
             } else {
                 vec![little("Not checked")]
@@ -920,7 +936,10 @@ impl Writer<'_> {
             "Security problems",
             value,
             match old.len() {
-                0 if scans(|s| &s.security_before) => not("None"),
+                0 if scans(|s| &s.security_before) => not(&format!(
+                    "None{}",
+                    Self::without(sites.iter().map(|s| &s.security_before))
+                )),
                 0 => not("Not checked"),
                 1 if old_open == 1 => format!("1 in {}, still open", self.prev),
                 n if old_open == n => format!("{n} in {}, {} still open", self.prev, every(n)),
@@ -1506,6 +1525,12 @@ impl Writer<'_> {
                     "We found no known problems, but the public lists never answered for everything on the site {}.",
                     self.when()
                 )
+            } else if x.without_wordpress > 0 {
+                format!(
+                    "No known problems in plugins and themes. We compared every one with public lists of known problems {}. {}",
+                    self.how_often(x.scans),
+                    Self::not_wordpress(x)
+                )
             } else {
                 format!(
                     "No known problems. We compared every plugin, the theme and WordPress with public lists of known problems {}.",
@@ -1513,6 +1538,11 @@ impl Writer<'_> {
                 )
             };
             return section("Security", vec![say(vec![text(line)])]);
+        }
+        if let [p] = &x.problems[..]
+            && p.wordpress
+        {
+            return section("Security", vec![say(vec![text(self.wordpress(s, p))])]);
         }
         let n = x.problems.len();
         let o = x.problems.iter().filter(|p| open(p)).count();
@@ -1545,8 +1575,66 @@ impl Writer<'_> {
                 if n == 1 { "now" } else { every(n) }
             )
         })])];
-        parts.extend(x.problems.iter().map(|p| self.problem(s, p)));
+        parts.extend(x.problems.iter().map(|p| match p.wordpress {
+            true => say(vec![text(self.wordpress(s, p))]),
+            false => self.problem(s, p),
+        }));
         section("Security", parts)
+    }
+
+    fn not_wordpress(s: &Security) -> &'static str {
+        if s.without_wordpress == s.scans {
+            "WordPress itself was not part of these checks."
+        } else {
+            "WordPress itself was not part of all of these checks."
+        }
+    }
+
+    /// The update this app made that ended a problem. Only that one is ours to claim.
+    fn ours<'b>(s: &'b Site, p: &Problem) -> Option<&'b Update> {
+        let (gone, to) = (p.gone.as_ref()?, p.gone_to.as_ref()?);
+        s.updates.iter().rfind(|u| {
+            u.id == p.item
+                && u.fate == Fate::Done
+                && u.to.as_ref() == Some(to)
+                && (p.found.at..=gone.at).contains(&u.on.at)
+        })
+    }
+
+    /// WordPress itself: what was done or is suggested, in one sentence, and never the list.
+    fn wordpress(&self, s: &Site, p: &Problem) -> String {
+        let was = &p.installed;
+        if let Some(gone) = &p.gone {
+            let to = p.gone_to.as_deref().unwrap_or("a newer version");
+            return match Self::ours(s, p) {
+                Some(u) => format!(
+                    "We updated WordPress from {was} to {to} on {}, which settled the known security problems of {was}.",
+                    self.on(&u.on)
+                ),
+                None => format!(
+                    "WordPress went from {was} to {to} by {}, which settled the known security problems of {was}.",
+                    self.on(gone)
+                ),
+            };
+        }
+        let offer = p.offer.as_ref();
+        match offer.map(|o| (o.version.as_deref(), o.left)) {
+            Some((Some(v), Some(0))) => format!(
+                "We suggest updating WordPress from {was} to {v}, which has no known security problems."
+            ),
+            Some((Some(v), Some(_))) => format!(
+                "We suggest updating WordPress from {was} to {v}, which settles some of its known security problems."
+            ),
+            Some((Some(v), None)) => format!(
+                "We suggest updating WordPress from {was} to {v}, because {was} has known security problems."
+            ),
+            Some((None, _)) => format!(
+                "WordPress {was} has known security problems, and the site isn't offered an update yet."
+            ),
+            None => {
+                format!("WordPress {was} has known security problems, and we suggest updating it.")
+            }
+        }
     }
 
     fn problem(&self, s: &Site, p: &Problem) -> Part {
@@ -1579,14 +1667,7 @@ impl Writer<'_> {
                 vec![bold("Still open."), text(format!(" {found}"))]
             }
             (Some(g), Some(v)) => {
-                // Only an update this app made is ours to claim.
-                let ours = s.updates.iter().rfind(|u| {
-                    u.id == p.item
-                        && u.fate == Fate::Done
-                        && u.to.as_ref() == Some(v)
-                        && (p.found.at..=g.at).contains(&u.on.at)
-                });
-                let how = match ours {
+                let how = match Self::ours(s, p) {
                     Some(u) if (u.on.m, u.on.d) == (p.found.m, p.found.d) => {
                         format!("We updated to {v} the same day.")
                     }
@@ -1971,6 +2052,9 @@ impl Writer<'_> {
                     " In {} of them the lists didn't answer for everything.",
                     word(partial as usize)
                 );
+            }
+            if scans.iter().any(|s| s.without_wordpress > 0) {
+                t += " WordPress itself was not part of every check.";
             }
             rows.push(("Security", t));
         }

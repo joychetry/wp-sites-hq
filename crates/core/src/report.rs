@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use monks_report::facts::{
-    Branding, Checked, Choices, Facts, Fate, Kind, Month, Outage, Post, Posts, Problem, Query,
-    Read, Sales, Search, Security, Stamp, Store, Update,
+    Branding, Checked, Choices, Facts, Fate, Kind, Month, Offer, Outage, Post, Posts, Problem,
+    Query, Read, Sales, Search, Security, Stamp, Store, Update,
 };
 use monks_report::{doc::Logo, words};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -277,7 +277,12 @@ fn updates(
     Ok(out)
 }
 
-fn security(c: &Connection, site: i64, (start, end): (i64, i64)) -> rusqlite::Result<Security> {
+fn security(
+    c: &Connection,
+    site: i64,
+    (start, end): (i64, i64),
+    inv: &Inventory,
+) -> rusqlite::Result<Security> {
     let s = history::scans(c, site, start, end)?;
     let at = |t: Option<i64>| t.map(|t| stamp(c, t)).transpose();
     Ok(Security {
@@ -285,11 +290,23 @@ fn security(c: &Connection, site: i64, (start, end): (i64, i64)) -> rusqlite::Re
         first: at(s.first_at)?,
         last: at(s.last_at)?,
         partial: s.partial,
+        without_wordpress: s.without_wordpress,
         changed: s.changed.unwrap_or_default(),
         problems: history::found(c, site, start, end)?
             .into_iter()
             .map(|f| {
+                let offer = if f.kind == "wordpress" && f.gone_at.is_none() {
+                    let update = inv.wordpress_update.clone();
+                    history::offer(c, update, inv.wordpress_update_known)?
+                } else {
+                    None
+                };
                 Ok(Problem {
+                    wordpress: f.kind == "wordpress",
+                    offer: offer.map(|o| Offer {
+                        version: o.version,
+                        left: o.left,
+                    }),
                     item: f.item,
                     name: f.name,
                     title: f.title,
@@ -639,8 +656,8 @@ impl Core {
                 outages: outages(c, site.id, span, now)?,
                 updates: updates(c, site.id, span, &inv)?,
                 updates_before: words::in_place(&updates(c, site.id, before, &inv)?) as i64,
-                security: security(c, site.id, span)?,
-                security_before: security(c, site.id, before)?,
+                security: security(c, site.id, span, &inv)?,
+                security_before: security(c, site.id, before, &inv)?,
                 phone: match &phone {
                     Some(p) if (span.0..span.1).contains(&p.at) => Some((p.score, stamp(c, p.at)?)),
                     _ => None,
@@ -1282,5 +1299,53 @@ mod tests {
             (&*back.name, back.logo.is_some(), own),
             ("Studio North", true, false)
         );
+    }
+
+    #[test]
+    fn wordpress_and_the_scans_without_it_reach_the_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(&dir.path().join("monks.db")).unwrap();
+        let c = store.conn();
+        c.execute_batch(
+            r#"INSERT INTO sites (id, url, name, mode, api_url) VALUES (1, 'https://a.test', 'A', 'basic', 'x');
+             INSERT INTO security_scans (site_id, at, missed, wordpress) VALUES (1, 10, 0, NULL), (1, 20, 0, 1);
+             INSERT INTO security_found (site_id, kind, item, name, title, installed, found_at, is_new, count)
+             VALUES (1, 'wordpress', '', 'WordPress', 'Known', '7.1.3', 20, 0, 46);
+             INSERT INTO lookups (key, fetched_at, body) VALUES ('core/7.2', unixepoch(), '{"vulnerability":null}');"#,
+        )
+        .unwrap();
+        let inv = |update: Option<&str>, known| Inventory {
+            wordpress: Some("7.1.3".into()),
+            wordpress_update: update.map(String::from),
+            wordpress_update_known: known,
+            ..Default::default()
+        };
+        let offer = |inv: &Inventory| {
+            security(c, 1, (0, 99), inv)
+                .unwrap()
+                .problems
+                .remove(0)
+                .offer
+        };
+        let some = |version: Option<&str>, left| {
+            Some(Offer {
+                version: version.map(String::from),
+                left,
+            })
+        };
+        assert_eq!(offer(&inv(Some("7.2"), true)), some(Some("7.2"), Some(0)));
+        assert_eq!(
+            offer(&inv(Some("7.3"), true)),
+            some(Some("7.3"), None),
+            "nobody asked"
+        );
+        assert_eq!(offer(&inv(None, true)), some(None, None));
+        assert_eq!(offer(&inv(None, false)), None, "can't see updates");
+        let s = security(c, 1, (0, 99), &inv(None, true)).unwrap();
+        assert_eq!((s.scans, s.without_wordpress, s.problems.len()), (2, 1, 1));
+        assert!(s.problems[0].wordpress && !s.problems[0].is_new);
+        // Before it was found, the month only has a scan that didn't look.
+        let s = security(c, 1, (0, 15), &inv(None, true)).unwrap();
+        assert_eq!((s.scans, s.without_wordpress, s.problems.len()), (1, 1, 0));
     }
 }

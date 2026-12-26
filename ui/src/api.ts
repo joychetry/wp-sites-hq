@@ -294,7 +294,17 @@ export type Vulnerability = {
   severity: string | null;
   fixed_in: string | null;
   link: string | null;
+  /** WordPress is one problem, however many its version has. Missing: one. */
+  count?: number;
+  /** WordPress: one of them is rated high or critical, or needs no account. */
+  urgent?: boolean;
+  /** WordPress: the update to it (`left`: how many that version has); null when the connection can't see updates. */
+  offer?: { version: string | null; left: number | null } | null;
+  /** WordPress: what to do, in the core's own words. */
+  todo?: string;
 };
+/** One of the known vulnerabilities in a version of WordPress. */
+export type Advisory = { title: string; severity: string | null; link: string | null; unauthenticated: boolean };
 export type Abandoned = { id: string; name: string; version: string; last_updated: number | null; closed: boolean; reason: string | null };
 export type Differs = { name: string; modified: string[]; missing: string[]; added: string[] };
 export type SecurityReport = {
@@ -304,6 +314,8 @@ export type SecurityReport = {
   abandoned: Abandoned[];
   checksums: { checked: number; not_verifiable: string[]; changed: Differs[] } | null;
   notes: string[];
+  /** How many things the site runs nobody could answer for: finding nothing there says nothing. */
+  unanswered?: number;
 };
 
 export type PageSpeed = { score: number; lcp: string; cls: string; tbt: string; at: number };
@@ -560,6 +572,7 @@ export const api = {
   pluginVersions: (id: number, plugin: string) => invoke<PluginVersions>("plugin_versions", { id, plugin }),
   searchPlugins: (query: string) => invoke<Found[]>("plugin_search", { query }),
   security: () => invoke<SecurityReport[]>("security_list"),
+  wordpressProblems: (version: string) => invoke<Advisory[]>("security_wordpress", { version }),
   scanSecurity: (id?: number) => invoke<void>("security_scan", { id }),
   monitors: () => invoke<Monitor[]>("monitors_list"),
   checkMonitors: (id?: number) => invoke<void>("monitors_check", { id }),

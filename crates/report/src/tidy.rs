@@ -103,6 +103,9 @@ pub(crate) fn all(f: &Facts, c: &Choices, b: &Branding) -> (Facts, Choices, Bran
                 fix(&mut p.installed);
                 fix_some(&mut p.fixed_in);
                 fix_some(&mut p.gone_to);
+                if let Some(o) = &mut p.offer {
+                    fix_some(&mut o.version);
+                }
             }
         }
         if let Read::Got(p) = &mut s.posts {

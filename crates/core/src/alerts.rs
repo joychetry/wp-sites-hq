@@ -181,40 +181,42 @@ fn problems(c: &Connection, now: i64) -> rusqlite::Result<Vec<Problem>> {
             since: r.get(3)?,
         });
     }
-    let mut st = c.prepare_cached(
-        "SELECT f.id, s.id, s.name, f.kind, f.item, f.name, f.installed, f.severity, f.fixed_in, f.found_at
-         FROM security_found f JOIN sites s ON s.id = f.site_id WHERE f.gone_at IS NULL",
-    )?;
-    let mut rows = st.query([])?;
-    while let Some(r) = rows.next()? {
-        let (id, site, name): (i64, i64, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
-        let (kind, item): (String, String) = (r.get(3)?, r.get(4)?);
-        let (what, installed): (String, String) = (r.get(5)?, r.get(6)?);
-        let (severity, fixed_in): (Option<String>, Option<String>) = (r.get(7)?, r.get(8)?);
+    let names: HashMap<i64, String> = c
+        .prepare_cached("SELECT id, name FROM sites")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for o in crate::history::open_problems(c, None)? {
+        let (id, site, v) = (o.id, o.site, o.what);
+        let wordpress = v.kind == "wordpress";
+        let has = match v.count {
+            1 => "a known vulnerability".into(),
+            n => format!("{n} known vulnerabilities"),
+        };
+        let fix = match v.fixed_in {
+            _ if wordpress => tidy(&v.todo, 200),
+            Some(v) => format!("Fixed in {}.", tidy(&v, 20)),
+            None => "No fix yet.".into(),
+        };
         out.push(Problem {
-            key: format!("vuln:{site}:{kind}:{item}:{id}"),
+            key: format!("vuln:{site}:{}:{}:{id}", v.kind, v.id),
             kind: "vulnerability",
             site,
-            severity: match severity.as_deref() {
+            severity: match v.severity.as_deref() {
+                _ if wordpress && v.urgent => "danger",
+                _ if wordpress => "warning",
                 Some("critical" | "high") => "danger",
                 Some("low") => "info",
                 _ => "warning",
             },
-            stage: 0,
+            // WordPress is one alert for all it has: told once more when an urgent one joins.
+            stage: i64::from(wordpress && v.urgent),
             title: format!(
-                "{} {} has a known vulnerability",
-                tidy(&what, NAME),
-                tidy(&installed, 20)
+                "{} {} has {has}",
+                tidy(&v.name, NAME),
+                tidy(&v.installed, 20)
             ),
-            body: format!(
-                "On {}. {}",
-                tidy(&name, NAME),
-                fixed_in.map_or("No fix yet.".into(), |v| format!(
-                    "Fixed in {}.",
-                    tidy(&v, 20)
-                ))
-            ),
-            since: r.get(9)?,
+            body: format!("On {}. {fix}", tidy(&names[&site], NAME)),
+            since: o.since,
         });
     }
     let mut st = c.prepare_cached(
@@ -428,17 +430,21 @@ fn take(c: &Connection, now: i64, want: &Notices) -> rusqlite::Result<Option<Not
         [],
         |r| r.get(0),
     )?;
-    let waiting: Vec<(Row, bool, Option<String>)> = tx
+    let waiting: Vec<(Row, bool, Option<String>, bool)> = tx
         .prepare_cached(
             "SELECT a.id, a.site_id, a.kind, a.severity, a.title, a.body, a.stage, a.opened_at,
-                    a.resolved_at, a.hidden_at IS NOT NULL, s.name
+                    a.resolved_at, a.hidden_at IS NOT NULL, s.name,
+                    EXISTS (SELECT 1 FROM security_found f WHERE f.site_id = a.site_id AND NOT f.is_new
+                            AND a.key = concat('vuln:', f.site_id, ':', f.kind, ':', f.item, ':', f.id))
              FROM alerts a LEFT JOIN sites s ON s.id = a.site_id WHERE a.told_at IS NULL
              ORDER BY a.severity = 'info', a.severity = 'warning', a.id",
         )?
-        .query_map([], |r| Ok((row(r)?, r.get(9)?, r.get(10)?)))?
+        .query_map([], |r| Ok((row(r)?, r.get(9)?, r.get(10)?, r.get(11)?)))?
         .collect::<Result<_, _>>()?;
     let mut told = Vec::new();
-    for (r, hidden, site) in waiting {
+    // Problems this app only learned to see are not new ones: said as calmly as the first time.
+    let mut old = false;
+    for (r, hidden, site, known) in waiting {
         // It kept going down: "back up" once it stayed up.
         if r.stage > 0 && r.resolved_at.is_some_and(|t| (now - t).abs() < SETTLED) {
             continue;
@@ -447,11 +453,12 @@ fn take(c: &Connection, now: i64, want: &Notices) -> rusqlite::Result<Option<Not
             .execute([r.id, now])?;
         let worth = r.resolved_at.is_some() || r.severity != "info";
         if worth && !hidden && want.on(&r.kind) {
+            old |= known && r.resolved_at.is_none();
             told.push((r, tidy(&site.unwrap_or_default(), NOTICE_NAME)));
         }
     }
     tx.commit()?;
-    Ok(words(&told, first))
+    Ok(words(&told, first || old))
 }
 
 /// One notice for all of it. `told` are the alerts with their site's name, worst first.
@@ -738,6 +745,10 @@ mod tests {
                 severity: (!severity.is_empty()).then(|| severity.to_string()),
                 fixed_in: Some("1.2".into()),
                 link: None,
+                count: 1,
+                urgent: false,
+                offer: None,
+                todo: String::new(),
             })
             .collect();
         let r = Report {
@@ -1292,5 +1303,188 @@ mod tests {
             started.elapsed()
         );
         assert_eq!(core.alerts_to_tell(), None);
+    }
+
+    /// The feed: 7.1.3 has two known vulnerabilities, 7.2 has none, everything else is clean.
+    async fn feed() -> String {
+        let app = axum::Router::new().route(
+            "/{kind}/{slug}/",
+            axum::routing::get(
+                |axum::extract::Path((kind, slug)): axum::extract::Path<(String, String)>| async move {
+                    let hole = |id: &str| serde_json::json!({ "source": [{ "id": id, "name": format!("Unauthenticated hole {id}") }], "impact": [] });
+                    let list = (kind == "core" && slug == "7.1.3").then(|| [hole("a"), hole("b")]);
+                    axum::Json(serde_json::json!({ "error": 0, "data": { "vulnerability": list } }))
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        url
+    }
+
+    /// 300 sites that `version` of the app scanned, on a WordPress it never mentioned.
+    async fn upgraded(home: &Path, version: u32, feed: &str) -> Arc<Core> {
+        let at = now();
+        crate::store::old_version(&crate::paths::database(home), version, |c| {
+            for id in 1..=300_i64 {
+                add_site(c, id);
+                let (runs, offered) = if id % 10 == 0 {
+                    ("7.2", "null")
+                } else {
+                    ("7.1.3", "\"7.2\"")
+                };
+                let snapshot = format!(
+                    r#"{{"wordpress":"{runs}","wordpress_update":{offered},"wordpress_update_known":true,"plugins":[],"themes":[],"translations":0,"updates_known":true,"needs_credentials":false}}"#
+                );
+                c.execute(
+                    "INSERT INTO inventory (site_id, snapshot) VALUES (?1, ?2)",
+                    params![id, snapshot],
+                )
+                .unwrap();
+                let report = format!(
+                    r#"{{"site_id":{id},"checked_at":{at},"abandoned":[],"checksums":null,"notes":[],"vulnerabilities":[]}}"#
+                );
+                c.execute(
+                    "INSERT INTO security (site_id, checked_at, report) VALUES (?1, ?2, ?3)",
+                    params![id, at, report],
+                )
+                .unwrap();
+            }
+        });
+        let opts = Options {
+            keychain: Ok(keyring_core::mock::Store::new().unwrap()),
+            feeds: crate::security::Feeds {
+                vulnerabilities: feed.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        Core::start(home, opts).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn many_old_sites_on_a_vulnerable_wordpress_are_one_calm_notice() {
+        let feed = feed().await;
+        // From 0.7.0, and from a version with alerts that has told things before.
+        for (version, told) in [(11, false), (15, true)] {
+            let home = tempfile::tempdir().unwrap();
+            let core = upgraded(home.path(), version, &feed).await;
+            if told {
+                breaks(&core, 10);
+                core.evaluate_alerts();
+                assert!(core.alerts_to_tell().is_some());
+            }
+            core.compare_wordpress().await;
+            let n = core.alerts_to_tell().unwrap();
+            assert_eq!(
+                n.title, "270 things need a look on 270 sites",
+                "from {version}"
+            );
+            assert_eq!(n.body, "Open Alerts to see them.");
+            let open = core.alerts(false).unwrap();
+            let of_wordpress: Vec<_> = open.iter().filter(|a| a.kind == "vulnerability").collect();
+            assert_eq!(
+                of_wordpress.len(),
+                270,
+                "one a site, not one a vulnerability"
+            );
+            let a = of_wordpress.iter().find(|a| a.site_id == Some(1)).unwrap();
+            assert_eq!(
+                (a.title.as_str(), a.body.as_str(), a.severity.as_str()),
+                (
+                    "WordPress 7.1.3 has 2 known vulnerabilities",
+                    "On Site 1. Update to 7.2, which has none known.",
+                    "danger"
+                )
+            );
+            let old: i64 = core
+                .db(|c| {
+                    c.query_row(
+                        "SELECT count(*) FROM security_found WHERE is_new = 0 AND count = 2",
+                        [],
+                        |r| r.get(0),
+                    )
+                })
+                .unwrap();
+            assert_eq!(old, 270);
+            // Nothing left to do, and nothing told again.
+            core.compare_wordpress().await;
+            core.evaluate_alerts();
+            assert_eq!(
+                (core.alerts_to_tell(), core.alerts(false).unwrap().len()),
+                (None, open.len())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn without_an_answer_about_wordpress_the_old_sites_keep_waiting() {
+        let home = tempfile::tempdir().unwrap();
+        let core = upgraded(home.path(), 15, "http://127.0.0.1:9").await;
+        core.compare_wordpress().await;
+        assert_eq!(core.alerts(false).unwrap().len(), 0);
+        let waiting: i64 = core
+            .db(|c| {
+                c.query_row(
+                    "SELECT count(*) FROM security WHERE wordpress = 0",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap();
+        assert_eq!(waiting, 300);
+    }
+
+    #[test]
+    fn wordpress_is_told_once_and_once_more_when_it_turns_urgent() {
+        let d = Db::new(1);
+        d.check(1, T, true);
+        d.scan(1, T, &[("form", "high")], &[]);
+        d.told(T);
+        let has = |t: i64, count: u32, urgent: bool, version: &str| {
+            let what = Vulnerability {
+                kind: "wordpress".into(),
+                id: String::new(),
+                name: "WordPress".into(),
+                installed: version.into(),
+                title: "Known vulnerabilities".into(),
+                severity: Some("low".into()),
+                fixed_in: None,
+                link: None,
+                count,
+                urgent,
+                offer: None,
+                todo: String::new(),
+            };
+            let r = Report {
+                site_id: 1,
+                checked_at: t,
+                vulnerabilities: vec![what],
+                ..Default::default()
+            };
+            crate::history::scanned(d.c(), &r, &[("plugin".into(), "form".into())], |_, _| {
+                Some(Some(version.into()))
+            })
+            .unwrap();
+            d.told(t)
+        };
+        assert_eq!(
+            has(T + DAY, 1, false, "7.1.3").unwrap(),
+            "WordPress 7.1.3 has a known vulnerability\nOn Site 1. This connection can't see WordPress updates. Look under Dashboard, Updates on the site."
+        );
+        assert_eq!(
+            has(T + 2 * DAY, 3, false, "7.1.3"),
+            None,
+            "more of the same"
+        );
+        assert!(
+            has(T + 3 * DAY, 4, true, "7.1.3")
+                .unwrap()
+                .starts_with("WordPress 7.1.3 has 4 known vulnerabilities")
+        );
+        assert_eq!(has(T + 4 * DAY, 2, false, "7.1.4"), None);
+        assert_eq!(has(T + 5 * DAY, 2, true, "7.1.4"), None);
+        assert_eq!(d.open(), 2);
     }
 }

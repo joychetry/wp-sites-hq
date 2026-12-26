@@ -11,7 +11,7 @@ import { Select } from "./components/controls";
 import { Page } from "./components/page";
 import { AddSite, ANY_PLUGIN } from "./screens/AddSite";
 import { Install, type InstallStart } from "./screens/Install";
-import { attention, endings, leaveGuard, nowOffline, OFFLINE, planTitle, summary, toFix, updatesOf, vulnerablePlugins, withMonitors } from "./fleet";
+import { attention, endings, leaveGuard, nowOffline, OFFLINE, planTitle, securityFixes, summary, toFix, updatesOf, withMonitors } from "./fleet";
 import { preload, prefetchIdle, SCREENS as S } from "./preload";
 import { JobSheet, type PlanRow, type SheetState } from "./components/JobSheet";
 import { AlertsSheet } from "./components/AlertsSheet";
@@ -252,14 +252,14 @@ export default function App() {
   const down = scoped.filter((s) => s.monitor?.up === false).length;
   const inScope = new Set(scoped.map((s) => s.id));
   const scopedReports = (reports ?? []).filter((r) => inScope.has(r.site_id));
-  const vulnerable = vulnerablePlugins(scopedReports);
+  const vulnerable = securityFixes(scopedReports);
   const advisories = scopedReports.reduce((n, r) => n + r.vulnerabilities.length, 0);
   const ending = endings(scoped, monitors ?? []).length;
   const approvals = scoped.reduce((n, s) => n + (Number(s.capabilities.pending_approvals) || 0), 0);
   // The summary looks at uptime; open problems join it, so it never calls a site healthy next to a known vulnerability.
   const open = [
     ending && `${ending === 1 ? "One certificate or domain ends" : `${ending} certificates and domains end`} soon.`,
-    vulnerable && `${vulnerable === 1 ? "One plugin needs" : `${vulnerable} plugins need`} a fix.`,
+    vulnerable && `${vulnerable === 1 ? "One security fix is" : `${vulnerable} security fixes are`} needed.`,
     approvals + livePlans && `${approvals + livePlans === 1 ? "One decision waits" : `${approvals + livePlans} decisions wait`} on you.`,
   ].filter(Boolean);
   const sentence = [open.length ? lead.replace(/ healthy\.$/, " up.") : lead, rest, ...open].filter(Boolean).join(" ");
@@ -275,7 +275,7 @@ export default function App() {
         ["Themes", ofKind("Theme"), "with an update waiting"],
         ["Classic Monks", approvals, "waiting for approval"],
         ["Monitoring", down, "down", true],
-        ["Security", advisories, "known vulnerabilities", true],
+        ["Security", advisories, advisories === 1 ? "security problem" : "security problems", true],
         ["AI", livePlans, "plans to confirm"],
       ] as const
     )

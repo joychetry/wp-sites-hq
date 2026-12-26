@@ -5,7 +5,8 @@
 // (first: one site, as just after adding it).
 import { version } from "../package.json";
 import { ACF_FIELDS } from "./acf-fixture";
-import type { Action, ActivityRow, Alert, AppSettings, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
+import { vulnTitle } from "../src/format";
+import type { Action, ActivityRow, Alert, AppSettings, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
 
 const now = Math.floor(Date.now() / 1000);
 // Real tool names first, so the screens offer the actions a Classic Monks site has.
@@ -733,7 +734,22 @@ let ACTIVITY: ActivityRow[] = [
 ];
 
 // Security: what each site's last scan found.
-const SECURITY: SecurityReport[] =
+const HAS: Record<string, number> = { "7.1.3": 46, "7.1.4": 24 };
+/** A vulnerable WordPress as the core has it (crates/core/src/security.rs): one problem, and what to do. */
+const wordpress = (installed: string, version: string | null): SecurityReport["vulnerabilities"][number] => {
+  const left = version ? (HAS[version] ?? 0) : null;
+  const todo = !version ? "No update is offered on this site yet." : left ? `Update to ${version}, which still has ${left} known vulnerabilities.` : `Update to ${version}, which has none known.`;
+  return { kind: "wordpress", id: "", name: "WordPress", installed, title: "Known vulnerabilities in this version of WordPress", severity: installed === "7.1.3" ? "high" : null, fixed_in: null, link: null, count: HAS[installed], urgent: true, offer: { version, left }, todo };
+};
+const ADVISORIES: Advisory[] = [
+  ["Unauthenticated SQL Injection via Nested WP_Meta_Query Relation", null],
+  ["Unauthenticated Stored Cross-Site Scripting via Escaped Shortcode Attributes in Comments", null],
+  ["Unauthenticated Private Taxonomy Term Disclosure via REST Search", null],
+  ["Remote Code Execution during full-package core upgrades (CVE-2026-119977)", "high"],
+  ["Authenticated (Author+) Private Note Publication via Admin Comment Type Change", null],
+  ["Authenticated (Administrator+) Privilege Escalation to Super Administrator via Customizer Menu Preview", null],
+].map(([what, severity]) => ({ title: `WordPress Core 4.1.0 - 7.1.4 - ${what}`, severity, link: "https://www.wordfence.com/threat-intel/vulnerabilities/wordpress-core/", unauthenticated: what!.startsWith("Unauth") }));
+let SECURITY: SecurityReport[] =
   fixture === "empty"
     ? []
     : [
@@ -830,6 +846,19 @@ if (fixture === "refused") {
   MONITORS = MONITORS.map((m) => (m.site_id === 1 ? { ...m, status: 403, note: REFUSED } : m));
   sites = sites.map((s) => (s.id === 1 ? { ...s, health_detail: REFUSED } : s));
 }
+// WordPress itself: "core-old" on two versions, "core-none" without an update, "core-one" the only problem, "core-unknown" not answered for.
+if (fixture.startsWith("core-")) {
+  const only = (site_id: number, v: SecurityReport["vulnerabilities"]): SecurityReport => ({ site_id, checked_at: now - 3 * 3600, vulnerabilities: v, abandoned: [], checksums: null, notes: [] });
+  const offer = (id: number, from: string, to: string | null) => (inventory = inventory.map((i) => (i.site_id === id ? { ...i, inventory: { ...i.inventory, wordpress: from, wordpress_update: to } } : i)));
+  if (fixture === "core-unknown") SECURITY = [{ ...only(1, []), unanswered: 1, notes: ["WPVulnerability didn't answer for 1 of the things this site runs. Scan again later."] }];
+  else if (fixture === "core-none") (offer(1, "7.1.3", null), (SECURITY = [only(1, [wordpress("7.1.3", null)])]));
+  else if (fixture === "core-one") (offer(1, "7.1.3", "7.2"), (SECURITY = [only(1, [wordpress("7.1.3", "7.2")])]));
+  else {
+    (offer(1, "7.1.3", "7.1.4"), offer(3, "7.1.3", "7.2"), offer(6, "7.1.4", "7.2"));
+    SECURITY = SECURITY.map((r) => ({ ...r, vulnerabilities: [wordpress(...((r.site_id === 1 ? ["7.1.3", "7.1.4"] : r.site_id === 3 ? ["7.1.3", "7.2"] : ["7.1.4", "7.2"]) as [string, string])), ...r.vulnerabilities] }));
+  }
+}
+if (fixture === "fleet300") SECURITY = sites.map((s, i) => ({ ...SECURITY[i % SECURITY.length], site_id: s.id, vulnerabilities: [wordpress("7.1.3", "7.2"), ...SECURITY[i % SECURITY.length].vulnerabilities] }));
 // Alerts read the same facts as the screens, as the core does (crates/core/src/alerts.rs).
 function alertsOf(): Alert[] {
   const nameOf = (id: number) => sites.find((s) => s.id === id)!.name;
@@ -837,7 +866,7 @@ function alertsOf(): Alert[] {
   const days = (end: number) => `ends in ${Math.floor((end - now) / 86400)} days`;
   const list = [
     ...MONITORS.filter((m) => m.up === false).map((m) => row("down", m.site_id, "danger", `${nameOf(m.site_id)} is down`, m.error, 1500)),
-    ...SECURITY.flatMap((r) => r.vulnerabilities.map((v) => row("vulnerability", r.site_id, v.severity === "high" ? "danger" : "warning", `${v.name} ${v.installed} has a known vulnerability`, `On ${nameOf(r.site_id)}. ${v.fixed_in ? `Fixed in ${v.fixed_in}.` : "No fix yet."}`, 3 * 3600))),
+    ...SECURITY.flatMap((r) => r.vulnerabilities.map((v) => row("vulnerability", r.site_id, v.severity === "high" || v.urgent ? "danger" : "warning", vulnTitle(v), `On ${nameOf(r.site_id)}. ${v.todo ? v.todo : v.fixed_in ? `Fixed in ${v.fixed_in}.` : "No fix yet."}`, 3 * 3600))),
     ...MONITORS.filter((m) => m.cert_expires && m.cert_expires < now + 15 * 86400).map((m) =>
       row("certificate", m.site_id, "warning", `The certificate ${days(m.cert_expires!)}`, `${sites.find((s) => s.id === m.site_id)!.url.slice(8)}. Free certificates usually renew by themselves before this. Check it with the host.`, 2 * 86400),
     ),
@@ -1327,6 +1356,10 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return r(args.before ? [] : ENTRIES);
     case "security_list":
       return r(SECURITY);
+    case "security_wordpress":
+      if (fixture === "core-none") throw "The list couldn't be read: WPVulnerability didn't answer.";
+      if (fixture === "core-one") return new Promise(() => {});
+      return r(Array.from({ length: HAS[args.version as string] }, (_, i) => ADVISORIES[Math.floor((i * ADVISORIES.length) / HAS[args.version as string])]));
     case "security_scan":
       await new Promise((ok) => setTimeout(ok, 300));
       return r(null);

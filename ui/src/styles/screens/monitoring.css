@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Monitoring (board 11): the note, four stat cards, then a card with every home page. */
-/* A callout with one button at its end, as tall without it. */
-.mon .callout.with-act { grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; min-height: calc(var(--control-sm) + 2 * var(--sp-3)); }
 .mon .callout.with-act > .glyph { margin-top: 0; }
 .mon .watching { margin: 0; font-size: var(--fs-sm); color: var(--text-2); }
 .mon .sub .ico { width: 12px; height: 12px; vertical-align: -2px; }
