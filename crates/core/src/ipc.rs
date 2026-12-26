@@ -547,11 +547,30 @@ mod tests {
             .unwrap();
         assert!(read["plugins"].is_array());
         let calls = site.state().calls.len();
-        let err = dispatch_socket(&core, &run("update-plugin"))
+        let err = dispatch_socket(&core, &run("activate-plugin"))
             .await
             .unwrap_err();
         assert_eq!(err.code, "no_agent_access");
+        let err = dispatch_socket(&core, &run("update-plugin"))
+            .await
+            .unwrap_err();
+        assert!(err.message.contains("Use plan_changes"), "{}", err.message);
         assert_eq!(site.state().calls.len(), calls);
+        // Which pages are checked is a person's choice: no method on the socket sets it.
+        for method in [
+            "site.set_check_pages",
+            "site.check_pages",
+            "set_check_pages",
+            "job.start",
+        ] {
+            let ask = Request {
+                id: json!(1),
+                method: method.into(),
+                params: json!({ "site": site.url, "pages": [] }),
+            };
+            let err = dispatch_socket(&core, &ask).await.unwrap_err();
+            assert_eq!(err.code, "method_not_found", "{method}");
+        }
         let err = dispatch_socket(&core, &run("nope")).await.unwrap_err();
         assert_eq!(err.code, "site");
     }
