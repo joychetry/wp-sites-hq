@@ -31,7 +31,7 @@ export function SiteTile({ site, size }: { site: Pick<Site, "id" | "name"> & { i
     };
   }, [key, site.id]);
   return (
-    <span className={["fav", size, src ? "pic" : `m${site.id % 4}`].filter(Boolean).join(" ")} aria-hidden="true">
+    <span className={["fav", size, src ? "pic" : `m${Math.abs(site.id) % 4}`].filter(Boolean).join(" ")} aria-hidden="true">
       {src ? (
         <img
           src={src}

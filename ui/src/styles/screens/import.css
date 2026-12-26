@@ -1,0 +1,9 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+.sheet.dialog:has(.import) { width: 560px; }
+.import p { margin: 0 0 var(--sp-3); color: var(--text-2); }
+.import .alert { color: var(--danger); }
+.import .drop { justify-content: center; padding: var(--sp-6) var(--sp-4); }
+.import table { width: 100%; border-collapse: collapse; margin-top: var(--sp-3); }
+.import td { padding: 9px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.import td:last-child { text-align: right; white-space: nowrap; padding-left: var(--sp-4); }
+.import small { display: block; color: var(--text-3); font: 400 var(--fs-xs)/1.5 var(--mono); }

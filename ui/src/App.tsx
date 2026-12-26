@@ -5,7 +5,8 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api, contentBlocked, hasTool, neverSignedIn, useAlerts, useAppUpdate, useInventory, useMonitors, usePlans, useSecurity, useSites, type Alert, type Change, type CheckAsk, type ContentHit, type CoreStatus, type Site } from "./api";
 import { useDensity, useTheme, type ThemeChoice } from "./theme";
 import { ago, dayTime, time } from "./format";
-import { AddSiteButton, Button, CmLogo, Glyph, HeadSlot, Kbd, Lockup, type GlyphName } from "./components/ui";
+import { AddSiteButton, Button, CmLogo, Glyph, HeadSlot, Kbd } from "./components/ui";
+import { NAV_ICONS, Rail, SECTIONS, type Counts, type Section } from "./components/Rail";
 import { Palette, PALETTE_KEYS, type Command } from "./components/Palette";
 import { Select } from "./components/controls";
 import { Page } from "./components/page";
@@ -16,45 +17,18 @@ import { preload, prefetchIdle, SCREENS as S } from "./preload";
 import { JobSheet, type PlanRow, type SheetState } from "./components/JobSheet";
 import { ConnectionCheck, type CheckUse } from "./components/ConnectionCheck";
 import { AlertsSheet } from "./components/AlertsSheet";
+import { added, ImportSites } from "./components/ImportSites";
+import { FirstVisit } from "./components/Setup";
+import { DEMO_SAYS, useStart, type Open } from "./start";
 import type { View } from "./screens/Matrix";
 import type { ReportHead } from "./screens/Reports";
 
 export type { CoreStatus };
 
-const GROUPS = [
-  ["", ["Overview"]],
-  ["Your sites", ["Sites", "Updates", "Plugins", "Themes"]],
-  ["Content", ["Content", "Media", "Users", "Comments"]],
-  ["Care", ["Classic Monks", "Monitoring", "Security"]],
-  ["Business", ["Clients", "Store", "Reports"]],
-  ["App", ["AI", "Settings"]],
-] as const;
-
-export const SECTIONS = GROUPS.flatMap(([, items]) => items);
-
-// One of the design's line icons per sidebar item (Classic Monks shows its own mark).
-const NAV_ICONS: Record<(typeof SECTIONS)[number], GlyphName | null> = {
-  Overview: "dashboard",
-  Sites: "globe",
-  Updates: "download",
-  Plugins: "plug",
-  Themes: "palette",
-  Content: "file",
-  Media: "image",
-  Users: "users",
-  Comments: "message",
-  "Classic Monks": null,
-  Monitoring: "activity",
-  Security: "shield",
-  Clients: "briefcase",
-  Store: "bag",
-  Reports: "chart",
-  AI: "sparkle",
-  Settings: "gear",
-};
-type Section = (typeof SECTIONS)[number];
 /** What a palette find opens its page on: a plugin or theme by name, a client, a post or page. */
 type Pick = { name?: string; client?: number; post?: { siteId: number; type: string; postId: number } };
+
+export { SECTIONS };
 
 // The line under each page title.
 const ABOUT: Record<Section, string> = {
@@ -84,14 +58,15 @@ const GROUPED_ABOUT = (noun: string, view: Exclude<View, "grid">) =>
 const CHECK_EVERY = 15 * 60;
 
 const THEME_NEXT: Record<ThemeChoice, ThemeChoice> = { system: "light", light: "dark", dark: "system" };
-const THEMES: [ThemeChoice, GlyphName, string][] = [
-  ["system", "monitor", "Theme: same as my computer"],
-  ["light", "sun", "Theme: light"],
-  ["dark", "moon", "Theme: dark"],
-];
 
-export default function App() {
-  const [section, setSectionNow] = useState<Section>("Overview");
+// Pages that only make sense with a site that answers; the demo says so instead of showing an error.
+const LIVE_ONLY: Section[] = ["Content", "Media", "Users", "Comments", "Classic Monks", "Store", "Reports", "Settings"];
+
+export default function App({ open: opened }: { open?: Open }) {
+  const [section, setSectionNow] = useState<Section>(opened?.section ?? "Overview");
+  const { at, save, demo, openDemo, leaveDemo } = useStart();
+  // For people who come from an earlier version, until they go on to any page.
+  const whatsNew = at.news && !demo;
   // The Plugins or Themes view, told by the screen, for the line under the title.
   const [mxView, setMxView] = useState<View>("grid");
   // A report being made takes over the page head: whose it is, and the way back to the list.
@@ -107,6 +82,7 @@ export default function App() {
   const [pick, setPick] = useState<Pick>({});
   const setSection = (s: Section, p: Pick = {}) =>
     guarded(() => {
+      if (whatsNew) save({ news: false });
       setSectionNow(s);
       setPick(p);
     });
@@ -138,12 +114,13 @@ export default function App() {
     if (section !== "Sites") setSitesShow("any");
     if (section !== "AI") setAiTab("plans");
   }, [section]);
-  const [focusId, setFocusId] = useState<number | null>(null);
+  const [focusId, setFocusId] = useState<number | null>(opened?.site ?? null);
   const [focusPlan, setFocusPlan] = useState<number | null>(null);
   const [palette, setPalette] = useState(false);
-  // Under 900px wide (and at 200% zoom) the nav folds behind a Menu button, so the page comes first.
-  const [menu, setMenu] = useState(false);
-  const [adding, setAdding] = useState<{ again?: Site; use?: CheckUse } | null>(null);
+  const [adding, setAddingNow] = useState<{ again?: Site; first?: Site; use?: CheckUse } | null>(null);
+  // A real site can't join the made-up ones: adding one leaves the demo first.
+  const setAdding = (a: typeof adding) => (demo && a ? (a.again ? toast(DEMO_SAYS, { tone: "info" }) : leaveDemo("site")) : setAddingNow(a));
+  const [importing, setImporting] = useState(false);
   // The connection check: what to check, or "ask" for an address first.
   const [connecting, setConnecting] = useState<CheckAsk | "ask" | null>(null);
   const [checking, setChecking] = useState(false);
@@ -222,12 +199,13 @@ export default function App() {
         !document.querySelector('[aria-modal="true"]')
       ) {
         e.preventDefault();
-        setAdding({});
+        if (demo) leaveDemo("site");
+        else setAdding({});
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, []);
+  }, [demo]);
 
   // Once the sites are in, the likely next pages load while the app is idle, so a click opens them at once.
   const sitesIn = sites !== null;
@@ -268,7 +246,7 @@ export default function App() {
   const sentence = [open.length ? lead.replace(/ healthy\.$/, " up.") : lead, rest, ...open].filter(Boolean).join(" ");
   const ofKind = (k: string) => new Set(waiting.filter((w) => w.kind === k).map((w) => w.name)).size;
   // The design's sidebar counts: what waits on each page, amber where something is wrong.
-  const counts: Partial<Record<Section, { n: number; say: string; alert?: boolean }>> = Object.fromEntries(
+  const counts: Counts = Object.fromEntries(
     (
       [
         ["Overview", toFix(needs, ending, vulnerable, livePlans, waiting.length), "to do", true],
@@ -331,9 +309,11 @@ export default function App() {
     if (!scoped.some((s) => s.id === a.site_id)) guarded(() => setScope(""));
     setSection(a.kind === "vulnerability" ? "Security" : "Monitoring");
   };
+  // A site from a list has nothing to renew yet: it is added for real by its first sign-in.
+  const signIn = (s: Site) => setAdding(neverSignedIn(s) ? { first: s } : { again: s });
   const signInAgain = (id: number) => {
     const site = all.find((s) => s.id === id);
-    if (site) setAdding({ again: site });
+    if (site) signIn(site);
   };
 
   // Any screen can ask for these (components/feedback.tsx Blocked).
@@ -351,6 +331,22 @@ export default function App() {
   const commands: Command[] = [
     { id: "add", group: "Actions", label: "Add a site", keys: "A", icon: "plus", run: () => setAdding({}) },
     { id: "check", group: "Actions", label: "Check all sites", icon: "refresh", run: checkAll },
+    ...(demo
+      ? []
+      : [
+          { id: "import-sites", group: "Actions", label: "Import a list of sites", icon: "upload" as const, run: () => setImporting(true) },
+          {
+            id: "setup-list",
+            group: "Actions",
+            label: "Show the setup list on Overview",
+            icon: "check-circle" as const,
+            run: () => {
+              save({ hidden: false });
+              setSection("Overview");
+            },
+          },
+          { id: "first-steps", group: "Actions", label: "Go through the first steps again", hint: "Setup", icon: "history" as const, run: () => guarded(() => save({ step: "welcome", url: "", site_id: null, hidden: false })) },
+        ]),
     { id: "check-connection", group: "Actions", label: "Check a connection", icon: "plug", run: () => setConnecting("ask") },
     {
       id: "update-all",
@@ -460,6 +456,26 @@ export default function App() {
     body = (
       <Skeleton label="Loading your sites…" />
     );
+  } else if (whatsNew) {
+    body = <S.News onOpen={setSection} />;
+  } else if (demo && LIVE_ONLY.includes(section)) {
+    body = (
+      <Page>
+        <section className="card">
+          <Empty
+            picture="sites"
+            title={`${section} isn't part of the demo`}
+            action={
+              <Button kind="primary" arrow onClick={() => leaveDemo("site")}>
+                Add your first site
+              </Button>
+            }
+          >
+            <p>The demo sites don&rsquo;t exist, so there is nothing to show here. This page fills in with a site of your own.</p>
+          </Empty>
+        </section>
+      </Page>
+    );
   } else if (all.length === 0 && !["Overview", "Sites", "Settings", "AI", "Clients", "Reports"].includes(section)) {
     body = (
       <Page>
@@ -485,8 +501,10 @@ export default function App() {
         onOpen={openSite}
         onCheck={checkOne}
         onSignInAgain={signInAgain}
-        onAdd={() => setAdding({})}
-        onGo={(s) => (s === "palette" ? setPalette(true) : s === "Activity" ? (setAiTab("activity"), setSection("AI")) : setSection(s))}
+        onAdd={() => save({ step: "site" })}
+        onDemo={openDemo}
+        onSetup={(to) => (to === "add" ? save({ step: "site" }) : to === "import" ? setImporting(true) : setSection(to))}
+        onGo={(s) => (s === "Activity" ? (setAiTab("activity"), setSection("AI")) : setSection(s))}
       />
     );
   } else if (section === "Sites") {
@@ -499,7 +517,7 @@ export default function App() {
         focusId={focusId}
         setFocusId={setFocusId}
         onAdd={() => setAdding({})}
-        onSignInAgain={(s) => setAdding({ again: s })}
+        onSignInAgain={signIn}
         onFindOut={(s) => setConnecting({ siteId: s.id })}
         onUpdates={() => setSection("Updates")}
       />
@@ -552,60 +570,7 @@ export default function App() {
       <a className="skip" href="#content">
         Skip to content
       </a>
-      <nav className={menu ? "rail open" : "rail"} aria-label="Main">
-        <div className="brand">
-          <Lockup />
-          <button type="button" className="btn sm rail-menu" aria-expanded={menu} aria-controls="rail-nav" onClick={() => setMenu(!menu)}>
-            {menu ? "Close menu" : "Menu"}
-            <Glyph name={menu ? "x" : "menu"} />
-          </button>
-        </div>
-        <div className="rail-nav" id="rail-nav">
-          {GROUPS.map(([g, items]) => (
-            <div key={g || "top"}>
-              {g && <p className="navgroup">{g}</p>}
-              <ul>
-                {items.map((s) => (
-                  <li key={s}>
-                    <button
-                      type="button"
-                      className="navitem"
-                      aria-current={s === section ? "page" : undefined}
-                      onClick={() => {
-                        setSection(s);
-                        setMenu(false);
-                      }}
-                      onPointerEnter={() => preload(s, scoped)}
-                      onFocus={() => preload(s, scoped)}
-                    >
-                      {NAV_ICONS[s] ? <Glyph name={NAV_ICONS[s]} /> : <CmLogo />}
-                      {s}
-                      {live && counts[s] && (
-                        <span className={counts[s].alert ? "n alert" : "n"}>
-                          {counts[s].n}
-                          <span className="sr-only"> {counts[s].say}</span>
-                        </span>
-                      )}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
-        <div className="foot">
-          <div className="foot-row">
-            <div className="themes" role="group" aria-label="Theme">
-              {THEMES.map(([t, icon, label]) => (
-                <button key={t} type="button" aria-label={label} aria-pressed={choice === t} data-tip={label} onClick={() => setChoice(t)}>
-                  <Glyph name={icon} />
-                </button>
-              ))}
-            </div>
-            {status && <span className="ver">v{status.version}</span>}
-          </div>
-        </div>
-      </nav>
+      <Rail section={section} onGo={setSection} onPoint={(s) => preload(s, scoped)} counts={live ? counts : {}} version={status?.version} choice={choice} setChoice={setChoice} />
       <div className="main">
         <header className="top">
           {live && (
@@ -685,6 +650,18 @@ export default function App() {
             )}
           </div>
         </header>
+        {demo && (
+          <div className="demo" role="region" aria-label="Demo sites">
+            <b>Demo sites</b>
+            <span>These sites are made up. Nothing is sent anywhere, and nothing stays when you leave.</span>
+            <Button small onClick={() => leaveDemo()}>
+              Leave the demo
+            </Button>
+            <Button small kind="primary" arrow onClick={() => leaveDemo("site")}>
+              Add your first site
+            </Button>
+          </div>
+        )}
         <main className="body" id="content" tabIndex={-1}>
           <header className="phead">
             <div className={section === "Classic Monks" ? "marked" : undefined}>
@@ -694,17 +671,24 @@ export default function App() {
                   Back to all reports
                 </Button>
               )}
-              <h1 tabIndex={report ? -1 : undefined}>{report?.title ?? section}</h1>
+              <h1 tabIndex={report ? -1 : undefined}>{whatsNew ? "What's new in version 1" : (report?.title ?? section)}</h1>
               <p>
-                {report?.about ?? (section === "Overview" && all.length > 0 && live
+                {whatsNew ? "You updated from an earlier version. Your sites, sign-ins and settings are as you left them." : report?.about ?? (section === "Overview" && all.length > 0 && live
                   ? sentence
                   : (section === "Plugins" || section === "Themes") && mxView !== "grid"
                     ? GROUPED_ABOUT(section === "Plugins" ? "plugin" : "theme", mxView)
-                    : ABOUT[section])}
+                    : section === "Overview" && live
+                      ? "Add a site and this page shows what needs you."
+                      : ABOUT[section])}
               </p>
             </div>
             <div className="phead-acts" ref={setHeadSlot}>
-              {section === "Overview" && all.length > 0 && live && <AddSiteButton onClick={() => setAdding({})} />}
+              {whatsNew && live && (
+                <Button kind="primary" arrow onClick={() => setSection("Overview")}>
+                  Go to Overview
+                </Button>
+              )}
+              {!whatsNew && section === "Overview" && all.length > 0 && live && <AddSiteButton onClick={() => setAdding({})} />}
             </div>
           </header>
           <HeadSlot.Provider value={headSlot}>
@@ -715,7 +699,8 @@ export default function App() {
                 </div>
               }
             >
-              <PageError key={section}>{body}</PageError>
+              {live && all.length > 0 && !whatsNew && !report && <FirstVisit page={section} />}
+              <PageError key={whatsNew ? "news" : section}>{body}</PageError>
             </Suspense>
           </HeadSlot.Provider>
         </main>
@@ -764,12 +749,27 @@ export default function App() {
           onClose={() => setConnecting(null)}
         />
       )}
+      {importing && (
+        <ImportSites
+          onClose={() => setImporting(false)}
+          onAdded={(n) => {
+            setImporting(false);
+            toast(added(n), { action: { label: "Open Sites", run: () => setSection("Sites") } });
+          }}
+        />
+      )}
       {adding && (
         <AddSite
+          key={adding.first?.id}
           again={adding.again}
+          first={adding.first}
           use={adding.use}
           onClose={() => setAdding(null)}
           onDone={(site) => {
+            // Sites from a list are signed in to one after the other, until the person closes the form.
+            const next = adding.first && all.find((s) => neverSignedIn(s) && s.id !== site.id);
+            if (next) toast(`${site.name} is signed in.`);
+            if (next) return setAdding({ first: next });
             setAdding(null);
             openSite(site.id);
           }}

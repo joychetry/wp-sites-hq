@@ -4,8 +4,10 @@
 import { ago, api, neverSignedIn, noteOf, noTools, signInWord, siteStatus, slow, type Entry, type Job, type Monitor, type SecurityReport, type Site, type SiteInventory, useInventory } from "../api";
 import { useEffect, useState, type ReactNode } from "react";
 import { listen } from "../core";
-import { AddSiteButton, Button, Glyph, Kbd, Logo, Status, type GlyphName } from "../components/ui";
-import { PALETTE_KEYS } from "../components/Palette";
+import { Button, Glyph, Status, type GlyphName } from "../components/ui";
+import { Empty } from "../components/feedback";
+import { SetupList, type SetupGo } from "../components/Setup";
+import { useStart } from "../start";
 import { SiteStatus, SiteTile } from "../components/SiteTile";
 import { PkgTile, pkgNamed } from "../components/PkgTile";
 import type { PlanRow } from "../components/JobSheet";
@@ -46,87 +48,15 @@ type Props = {
   onOpen: (id: number) => void;
   onCheck: (s: Site) => Promise<void>;
   onSignInAgain: (id: number) => void;
+  /** With no site yet: the first steps, and the demo. */
   onAdd: () => void;
-  /** Opens another part of the app, for the getting started steps and the fixes. */
-  onGo?: (section: "Updates" | "AI" | "Sites" | "Security" | "Monitoring" | "Activity" | "palette") => void;
+  onDemo?: () => void;
+  onSetup?: (to: SetupGo) => void;
+  /** Opens another part of the app, for the fixes. */
+  onGo?: (section: "Updates" | "AI" | "Sites" | "Security" | "Monitoring" | "Activity") => void;
+  /** The latest changes to show instead of reading them: Welcome draws this page with made-up ones. */
+  feed?: Entry[];
 };
-
-const TIPS = "mc-tips-hidden";
-
-/** First run: what WP Sites HQ does, in three steps, with the first one as the main button. */
-function Welcome({ onAdd }: Pick<Props, "onAdd">) {
-  return (
-    <section className="welcome" aria-label="Getting started">
-      <div className="card">
-        <div className="empty">
-          <span className="brand-disc" aria-hidden="true">
-            <Logo />
-          </span>
-          <h2>Every WordPress site you look after, in one place</h2>
-          <p>WP Sites HQ checks your sites, keeps them updated and tells you what needs you. Add your first site to start.</p>
-          <AddSiteButton onClick={onAdd} />
-          <ol className="steps-line" aria-label="Three steps">
-            <li aria-current="step">
-              <i>1</i>Add a site
-            </li>
-            <li>
-              <i>2</i>Sign in once
-            </li>
-            <li>
-              <i>3</i>See what needs you
-            </li>
-          </ol>
-        </div>
-      </div>
-      <p className="dim">
-        Your sign-ins stay on this computer, encrypted. Nothing goes to a WP Sites HQ server. Press <Kbd>{PALETTE_KEYS}</Kbd> to search or run a
-        command from any page.
-      </p>
-    </section>
-  );
-}
-
-/** After the first site: a few next steps until they are done or hidden. */
-function NextSteps({ sites, onGo, onAdd }: { sites: Site[]; onGo: NonNullable<Props["onGo"]>; onAdd: () => void }) {
-  const [hidden, setHidden] = useState(() => localStorage.getItem(TIPS) === "1");
-  const steps: [string, boolean, string, () => void][] = [
-    ["Add more sites", sites.length > 1, "Add a site", onAdd],
-    ["Put sites in groups, so the sidebar can show one group at a time", sites.some((s) => s.group), "Open Sites", () => onGo("Sites")],
-    ["Review the updates waiting", false, "Open Updates", () => onGo("Updates")],
-    ["Let an AI app plan work for you, with your confirmation", false, "Connect an AI app", () => onGo("AI")],
-  ];
-  // Only while the list of sites is new; after that the steps are in the way.
-  if (hidden || sites.length > 2 || steps.every(([, done]) => done)) return null;
-  return (
-    <section className="next-steps" aria-label="Next steps">
-      <h2>Next steps</h2>
-      <ul>
-        {steps.map(([what, done, label, go]) => (
-          <li key={what} className={done ? "done" : ""}>
-            <Status tone={done ? "ok" : "unknown"}>
-              {what}
-              <span className="sr-only">{done ? ": done" : ": not done yet"}</span>
-            </Status>
-            {!done && (
-              <Button arrow={!label.startsWith("Add")} small onClick={go}>
-                {label}
-              </Button>
-            )}
-          </li>
-        ))}
-      </ul>
-      <Button
-        small
-        onClick={() => {
-          localStorage.setItem(TIPS, "1");
-          setHidden(true);
-        }}
-      >
-        Hide these steps
-      </Button>
-    </section>
-  );
-}
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -225,7 +155,6 @@ export function said(r: Entry, inventory?: Map<number, SiteInventory> | null) {
 function Feed({ onGo }: { onGo?: Props["onGo"] }) {
   const [rows, setRows] = useState<Entry[] | null>(null);
   const [error, setError] = useState(false);
-  const [who, setWho] = useState<"All" | "You" | "AI">("All");
   const { inventory } = useInventory();
   useEffect(() => {
     const load = () => api.activityLog().then((r) => (setRows(r), setError(false)), () => setError(true));
@@ -235,6 +164,11 @@ function Feed({ onGo }: { onGo?: Props["onGo"] }) {
       off.then((f) => f()).catch(() => {});
     };
   }, []);
+  return <Latest rows={rows} error={error} inventory={inventory} onGo={onGo} />;
+}
+
+function Latest({ rows, error, inventory, onGo }: { rows: Entry[] | null; error: boolean; inventory?: Map<number, SiteInventory> | null; onGo?: Props["onGo"] }) {
+  const [who, setWho] = useState<"All" | "You" | "AI">("All");
   const shown = (rows ?? []).filter((r) => who === "All" || (who === "You") === (r.actor === "human")).slice(0, FEED);
   return (
     <section className="card" aria-labelledby="feed-t">
@@ -289,7 +223,7 @@ function Feed({ onGo }: { onGo?: Props["onGo"] }) {
 const pct = (n: number | null | undefined) => (n == null ? "Not known" : `${n >= 99.95 || n === 0 ? n.toFixed(0) : n.toFixed(2)}%`);
 const SHOW_SITES = 8;
 
-export function Overview({ sites, waiting = [], plans = [], reports = [], monitors = [], onOpen, onCheck, onSignInAgain, onAdd, onGo }: Props) {
+export function Overview({ sites, waiting = [], plans = [], reports = [], monitors = [], onOpen, onCheck, onSignInAgain, onAdd, onDemo, onSetup, onGo, feed }: Props) {
   const tone = (t: string) => sites.filter((s) => siteStatus(s).tone === t).length;
   const cm = sites.filter((s) => s.mode === "classic_monks").length;
   const approvals = sites.reduce((n, s) => n + (Number(s.capabilities.pending_approvals) || 0), 0);
@@ -317,15 +251,33 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
   const fixIn = (v: (typeof vulns)[number]) => (v.kind === "wordpress" ? v.todo : v.fixed_in ? `Fixed in ${v.fixed_in}.` : "");
   const ending = endings(sites, monitors);
   const fixes = toFix(needs.length, ending.length, vulns.length, live.length, waiting.length);
+  const { at, demo } = useStart();
+  const setup = onSetup && !at.hidden && !demo && <SetupList sites={sites} onGo={onSetup} />;
   if (sites.length === 0)
     return (
       <Page>
-        <Welcome onAdd={onAdd} />
+        {setup}
+        <section className="card">
+          <Empty
+            picture="sites"
+            title="No sites yet"
+            action={
+              <>
+                <Button kind="primary" disc="plus" onClick={onAdd}>
+                  Add your first site
+                </Button>
+                {onDemo && <Button onClick={onDemo}>Look around with demo sites</Button>}
+              </>
+            }
+          >
+            <p>Add your first site, or look around with demo sites first.</p>
+          </Empty>
+        </section>
       </Page>
     );
   return (
     <Page className="ov">
-      {onGo && <NextSteps sites={sites} onGo={onGo} onAdd={onAdd} />}
+      {setup}
       <div className="stats">
         <Stat label="Sites" icon="globe" n={sites.length} unit={sites.length === 1 ? "site connected" : "sites connected"}>
           <Mix
@@ -547,7 +499,7 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
           </section>
         </div>
         <div className="ov-col">
-          <Feed onGo={onGo} />
+          {feed ? <Latest rows={feed} error={false} onGo={onGo} /> : <Feed onGo={onGo} />}
           <section className="card" aria-labelledby="versions-t">
             <div className="card-head">
               <h2 id="versions-t">Versions</h2>

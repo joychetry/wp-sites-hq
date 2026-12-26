@@ -3,8 +3,9 @@
 // kept for the client's next report and drawn again; only the pages it changed are replaced.
 import { listen } from "../core";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { api, fileBase64, type DrawnReport, type OpenReport, type ReportAsk, type ReportBranding, type ReportChoices, type ReportEdits, type ReportPart, type SavedReport, type Site } from "../api";
-import { ColorInput, FilePicker, Menu, Select } from "../components/controls";
+import { api, type DrawnReport, type OpenReport, type ReportAsk, type ReportBranding, type ReportChoices, type ReportEdits, type ReportPart, type SavedReport, type Site } from "../api";
+import { ColorInput, Menu, Select } from "../components/controls";
+import { LogoField } from "../components/LogoField";
 import { Button, Glyph, HeadActions, Status } from "../components/ui";
 import { SiteTile } from "../components/SiteTile";
 import { Skeleton, toast } from "../components/feedback";
@@ -17,7 +18,6 @@ const count = (n: number, one: string) => `${NUMBERS[n] ?? n} ${n === 1 ? one : 
 const big = (s: string) => s[0].toUpperCase() + s.slice(1);
 const fail = (e: unknown) => toast(String(e), { tone: "danger" });
 /** The core refuses more, so a huge file isn't read for nothing. */
-const LOGO_MAX = 1024 * 1024;
 const NEXT_MAX = 5;
 
 /** Where a file is, as an address a browser or a mail opens on this computer. */
@@ -569,26 +569,8 @@ function Words({ c, onChange }: { c: ReportChoices; onChange: (c: ReportChoices)
   );
 }
 
-const MIME = { svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg" };
-
 function Branding({ open, b, darker, onChange, onOwn }: { open: OpenReport; b: ReportBranding; darker?: string | null; onChange: (b: ReportBranding, keep?: boolean) => void; onOwn: (on: boolean) => Promise<void> }) {
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const client = open.ask.client_id;
-  const box = useRef<HTMLDivElement>(null);
-  const logo = async (file?: File) => {
-    setError(null);
-    if (file && file.size > LOGO_MAX) return setError("This file is over 1 MB. Use a smaller one.");
-    setBusy(true);
-    try {
-      onChange({ ...b, logo: await api.setReportLogo(client, file ? await fileBase64(file) : null) }, false);
-      requestAnimationFrame(() => box.current?.querySelector<HTMLElement>("button")?.focus());
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
     <>
       {client !== null && open.client && (
@@ -605,25 +587,7 @@ function Branding({ open, b, darker, onChange, onOwn }: { open: OpenReport; b: R
           <small>{open.own ? `Only ${open.client} gets this. Other clients keep your usual branding.` : "Changes show in every client's next report."}</small>
         </div>
       )}
-      <div className="field" ref={box}>
-        <span>Logo</span>
-        {b.logo ? (
-          <div className="rp-logo">
-            <img src={`data:${MIME[b.logo.ext]};base64,${b.logo.data}`} alt="Your logo" />
-            <Button small disabled={busy} aria-label="Remove the logo" onClick={() => logo()}>
-              Remove
-            </Button>
-          </div>
-        ) : (
-          <FilePicker label="Choose a logo" accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml" hint="or drop it here" disabled={busy} busy={busy ? "Checking…" : undefined} onFile={(f) => f && logo(f)} />
-        )}
-        {error && (
-          <span className="err" role="alert">
-            {error}
-          </span>
-        )}
-        <small>PNG, JPG or SVG, up to 1 MB. It stays on this computer.</small>
-      </div>
+      <LogoField client={client} logo={b.logo} onChange={(logo) => onChange({ ...b, logo }, false)} />
       <label className="field">
         <span>Business name</span>
         <input className="input" maxLength={120} value={b.name} onChange={(e) => onChange({ ...b, name: e.target.value })} />

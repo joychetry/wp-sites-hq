@@ -3,6 +3,7 @@
 // browser (vite --mode mock). Pick the data with ?fixture=fleet|fleet300|offline|again|refused|autostart|first|empty|loading|error|crash|check-problem|check-firewall|check-moved|check-folder|check-offline|check-running
 // and alerts-none|alerts-hidden|alerts-loading|alerts-error for the Alerts sheet
 // (first: one site, as just after adding it).
+import { FIRST_STOPS, firstOf, firstSite, readList } from "./mock-first";
 import { version } from "../package.json";
 import { ACF_FIELDS } from "./acf-fixture";
 import { vulnTitle } from "../src/format";
@@ -70,6 +71,7 @@ const TOOLS = [
 ];
 const ABILITIES = [...TOOLS, ...Array(184 - TOOLS.length).fill("x")];
 const fixture = new URLSearchParams(location.search).get("fixture") ?? "fleet";
+const none = fixture === "empty" || fixture.startsWith("ob-");
 
 function site(over: Partial<Site>): Site {
   return {
@@ -169,21 +171,25 @@ const FLEET: Site[] = [
   site({ id: 6, client_id: 2, client: "Studio North", name: "Portfolio", capabilities: { ...site({}).capabilities, plugin: { name: "WP Sites HQ", version: "0.4.0" }, connector: { version: "1.0.7", hosts: [{ name: "WP Sites HQ", version: "0.4.0", connector: "1.0.7" }] } }, url: "https://portfolio.local", group: "Personal", tags: ["static"], php_version: "8.3.14", health: "ok", health_detail: "Slow: the home page took 4.2 s.", checked_at: now - 3600 * 2 }),
 ];
 
-let sites: Site[] = fixture === "empty" ? [] : fixture === "first" ? [{ ...FLEET[0] }] : FLEET.map((s) => ({ ...s }));
+// The first steps: nothing is here until a site is added, or one site when they were closed later on.
+const first = firstSite(fixture, site({}), fixture === "ob-long" ? "Bäckerei und Konditorei Süßkind-Oberhauser am Marktplatz in Garmisch-Partenkirchen" : fixture === "ob-arabic" ? "مخبز الزاوية للخبز والحلويات" : undefined);
+let AT = firstOf(fixture);
+const later = fixture === "ob-done" || AT.site_id !== null;
+let sites: Site[] = fixture === "empty" || (fixture.startsWith("ob-") && !later) ? [] : fixture.startsWith("ob-") ? [first.site] : fixture === "first" ? [{ ...FLEET[0] }] : FLEET.map((s) => ({ ...s }));
 
-let BUNDLES: Bundle[] = fixture === "empty" ? [] : [
+let BUNDLES: Bundle[] = none ? [] : [
   { id: 1, name: "New shop", plugins: [{ source: "woocommerce", name: "WooCommerce" }, { source: "wordpress-seo", name: "Yoast SEO" }, { source: "wp-mail-smtp", name: "" }] },
   { id: 2, name: "Blog basics", plugins: [{ source: "akismet", name: "Akismet" }, { source: "jetpack", name: "" }] },
 ];
 
-let CLIENTS: Client[] = fixture === "empty" || fixture === "noclients" ? [] : [
+let CLIENTS: Client[] = none || fixture === "noclients" ? [] : [
   { id: 1, name: "Corner Bakery", email: "rosa@corner-bakery.test", notes: "Pays by bank transfer, 14 days." },
   { id: 2, name: "Studio North", email: "hello@studio-north.test", notes: "" },
 ];
 const cost = (id: number, on: { site_id?: number; client_id?: number }, kind: Cost["kind"], label: string, cents: number, currency: string, every: Cost["every"], renews_on: string | null = null): Cost => ({
   id, site_id: on.site_id ?? null, client_id: on.client_id ?? null, kind, label, cents, currency, every, renews_on,
 });
-let COSTS: Cost[] = fixture === "empty" ? [] : [
+let COSTS: Cost[] = none ? [] : [
   cost(1, { site_id: 1 }, "cost", "Hosting", 24000, "EUR", "year", "2027-03-01"),
   cost(2, { site_id: 2 }, "cost", "Domain", 1500, "EUR", "year", "2026-12-14"),
   cost(3, { site_id: 1 }, "cost", "WooCommerce Subscriptions licence", 27900, "USD", "year", "2027-05-20"),
@@ -219,7 +225,7 @@ const inv = (site_id: number, over: Partial<SiteInventory["inventory"]>): SiteIn
   },
 });
 let inventory: SiteInventory[] =
-  fixture === "empty"
+  none
     ? []
     : [
         inv(1, {
@@ -391,7 +397,7 @@ const planItem = (id: number, site_id: number, site_name: string, from: string) 
   message: "",
 });
 let PLANS: Job[] =
-  fixture === "empty"
+  none
     ? []
     : [
         {
@@ -430,7 +436,7 @@ const entry = (id: number, ago: number, actor: Entry["actor"], site_name: string
   detail,
 });
 const ENTRIES: Entry[] =
-  fixture === "empty"
+  none
     ? []
     : [
         entry(6, 240, "agent", "", "Proposed a plan: Update WooCommerce on 3 sites", "waiting", "3 changes on 3 sites. Waiting for you to confirm it under AI."),
@@ -750,7 +756,7 @@ const ADVISORIES: Advisory[] = [
   ["Authenticated (Administrator+) Privilege Escalation to Super Administrator via Customizer Menu Preview", null],
 ].map(([what, severity]) => ({ title: `WordPress Core 4.1.0 - 7.1.4 - ${what}`, severity, link: "https://www.wordfence.com/threat-intel/vulnerabilities/wordpress-core/", unauthenticated: what!.startsWith("Unauth") }));
 let SECURITY: SecurityReport[] =
-  fixture === "empty"
+  none
     ? []
     : [
         {
@@ -810,7 +816,7 @@ function dayOf(id: number, over: Partial<Monitor>): Monitor["day"] {
 }
 
 let MONITORS: Monitor[] =
-  fixture === "empty"
+  none
     ? []
     : [
         monitor(1, { ms: 412 }),
@@ -876,7 +882,7 @@ function alertsOf(): Alert[] {
   const order = { danger: 0, warning: 1, info: 2 };
   return list.sort((a, b) => order[a.severity] - order[b.severity]).map((a, i) => ({ ...a, id: i + 1, resolved_at: null, hidden: false, seen: i > 2 }));
 }
-let ALERTS: Alert[] = ["empty", "first", "alerts-none"].includes(fixture) ? [] : alertsOf().map((a, i) => (fixture === "alerts-hidden" ? { ...a, seen: true, hidden: i > 3 } : a));
+let ALERTS: Alert[] = none || ["first", "alerts-none"].includes(fixture) ? [] : alertsOf().map((a, i) => (fixture === "alerts-hidden" ? { ...a, seen: true, hidden: i > 3 } : a));
 const PAST_ALERTS: Alert[] = !ALERTS.length
   ? []
   : [
@@ -884,6 +890,19 @@ const PAST_ALERTS: Alert[] = !ALERTS.length
       { id: 902, kind: "vulnerability", site_id: 5, site: "Studio Blog", severity: "warning", title: "Contact Form 7 6.0.1 has a known vulnerability", body: "On Studio Blog. Fixed in 6.0.2.", opened_at: now - 9 * 86400, resolved_at: now - 4 * 86400, hidden: false, seen: true },
     ];
 let autostart = fixture === "autostart";
+
+if (fixture.startsWith("ob-")) {
+  inventory = later ? [first.inventory] : [];
+  MONITORS = later ? [monitor(1, first.monitor)] : [];
+  SECURITY = later && first.security ? [first.security] : [];
+}
+const addFirst = (basic = false) => {
+  sites = [{ ...first.site, ...(basic ? { mode: "basic" as const, username: "rosa" } : {}) }];
+  setTimeout(changed);
+  return sites[0];
+};
+let refuse = () => {};
+const folderAsked = fixture.startsWith("ob-folder");
 
 const listeners: Array<() => void> = [];
 const progress: Array<(e: { payload: unknown }) => void> = [];
@@ -961,15 +980,32 @@ const CHECK_STOPS: Record<string, Row> = {
 let check: Check | null = null;
 let checkId = 0;
 const tellCheck = () => checkers.forEach((f) => f({ payload: JSON.parse(JSON.stringify(check)) }));
-function startCheck(args: { url?: string; siteId?: number }): number {
+function startCheck(args: { url?: string; siteId?: number; folder?: { username: string; password: string } }): number {
   const site = !!(args.url || args.siteId);
-  const at = CHECK_STOPS[fixture];
+  const pass = args.folder?.password && args.folder.password !== "wrong";
+  const at =
+    CHECK_STOPS[fixture] ??
+    (args.siteId || !fixture.startsWith("ob-")
+      ? undefined
+      : folderAsked && !pass
+        ? args.folder
+          ? (["folder", "Folder password", "problem", "The hosting didn't accept this username and password. Check both and try again.", FOLDER] as Row)
+          : CHECK_STOPS["check-folder"]
+        : fixture === "ob-firewall"
+          ? CHECK_STOPS["check-firewall"]
+          : fixture === "ob-moved"
+            ? args.url?.includes("www.") ? undefined : CHECK_STOPS["check-moved"]
+            : fixture === "ob-noplugin" || fixture === "ob-basic"
+              ? CHECK_STOPS["check-problem"]
+              : fixture === "ob-foldernoplugin"
+                ? (["plugin", "Plugin", "problem", "No WP Sites HQ plugin found.", { ...NO_PLUGIN, why: "Basic mode can't work behind a folder password, so this site needs the plugin.", acts: NO_PLUGIN.acts!.slice(0, 1) }] as Row)
+                : FIRST_STOPS[fixture.slice(3)]);
   let rows: Row[] = [...COMPUTER, ...(site ? (args.siteId ? [...SITE.slice(0, 12), ...KNOWN] : SITE) : [])];
   if (at && site) {
     const i = rows.findIndex(([id]) => id === at[0]);
     rows = rows.map((row, n) => (n < i ? row : n === i ? at : [row[0], row[1], "skipped", "Not checked."]));
   }
-  if (fixture === "check-offline") {
+  if (fixture === "check-offline" || (fixture === "ob-offline" && !navigator.onLine) || fixture === "ob-offline-now") {
     const fix = { title: "This computer is offline", why: "Nothing is wrong with the address. Connect to the internet, then check again." };
     rows = rows.map((row, n) => (row[0] === "internet" ? ["internet", "Internet", "problem", "This computer is offline.", fix] : n > 4 ? [row[0], row[1], "skipped", "Not checked: this computer is offline."] : row));
   }
@@ -980,7 +1016,7 @@ function startCheck(args: { url?: string; siteId?: number }): number {
     state: "running",
     said: "",
     now: 0,
-    host: args.siteId ? sites.find((x) => x.id === args.siteId)!.url.replace(/^https?:\/\//, "") : site ? "example.com" : null,
+    host: args.siteId ? sites.find((x) => x.id === args.siteId)!.url.replace(/^https?:\/\//, "") : args.url ? args.url.replace(/^https?:\/\//, "").replace(/\/$/, "") : null,
     site_id: args.siteId ?? null,
     steps,
     found: { home_status: null, home_ms: null, wordpress: null, version: null, plugin: null, plugin_version: null, connector_version: null, folder: null, firewall: false, way: null },
@@ -1000,10 +1036,19 @@ function startCheck(args: { url?: string; siteId?: number }): number {
     }
     Object.assign(mine, { now: n, said: `Checking… step ${n + 1} of ${rows.length}` });
     tellCheck();
-    if (fixture === "check-running" && n === 8) return;
+    if ((fixture === "check-running" && n === 8) || (fixture === "ob-looking" && n === 14)) return;
     setTimeout(() => {
       if (mine.state !== "running") return;
-      const [, , level, detail, fix] = rows[n];
+      const [step, , level, detail, fix] = rows[n];
+      const found = mine.found;
+      if (step === "home" && level === "ok") Object.assign(found, { home_status: 200, home_ms: 800 });
+      if (step === "folder" && level !== "skipped") found.folder = level === "ok" ? (args.folder ? "accepted" : "none") : args.folder ? "wrong" : "needed";
+      if (step === "wordpress" && level === "ok") found.wordpress = true;
+      if (step === "version" && level === "ok") found.version = "7.1.3";
+      if (step === "rest" && level === "problem") found.firewall = true;
+      if (step === "plugin") Object.assign(found, level === "ok" ? { plugin: "WP Sites HQ plugin", plugin_version: "1.0.6" } : level === "problem" ? { way: "install_plugin" } : {});
+      if (step === "switch" && level === "problem") found.way = "switch_on";
+      if (step === "page" && level === "ok") found.way = "plugin";
       mine.steps[n] = { ...mine.steps[n], level, detail, fix: fix ? { title: "", why: "", steps: [], message: null, acts: [], ...fix } : null };
       next(n + 1);
     }, 5);
@@ -1054,12 +1099,27 @@ const pastOf = (id: number, client_id: number, ago: number, days: number, here =
   const client = CLIENTS.find((c) => c.id === client_id)?.name ?? "";
   return { id, client_id, client, month: monthsAgo(ago), sites: client_id === 1 ? 2 : 1, made_at: now - days * 86400, pdf: `/home/you/Downloads/report-${id}.pdf`, html: `/home/you/Downloads/report-${id}.html`, here };
 };
-let PAST_REPORTS: PastReport[] = ["empty", "noclients", "nopast"].includes(fixture) ? [] : [pastOf(4, 2, 1, 2), pastOf(3, 1, 2, 31), pastOf(2, 2, 2, 31, false), pastOf(1, 1, 3, 62)];
+let PAST_REPORTS: PastReport[] = none || ["noclients", "nopast"].includes(fixture) ? [] : [pastOf(4, 2, 1, 2), pastOf(3, 1, 2, 31), pastOf(2, 2, 2, 31, false), pastOf(1, 1, 3, 62)];
 
 export async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   const id = args.id as number;
   const r = (v: unknown) => v as T;
   switch (cmd) {
+    case "onboarding_get":
+      return r({ ...AT });
+    case "onboarding_save":
+      AT = { ...(args.at as typeof AT) };
+      return r({ ...AT });
+    case "site_list_read":
+      return r(readList(args.text as string));
+    case "site_list_add":
+      sites = [...sites, ...(args.list as { url: string; name: string }[]).map((l, i) => site({ id: 90 + i, name: l.name, url: l.url, api_url: "", sign_in_again: true, health: "unknown", health_detail: "", wp_version: null, php_version: null, capabilities: {}, icon: null }))];
+      changed();
+      return r((args.list as unknown[]).length);
+    case "notice_settings_open":
+      return r(true);
+    case "report_branding":
+      return r({ name: "", contact: "", accent: "#1f4e79", white_label: false, logo: null });
     case "core_status":
       if (fixture === "error") throw "The core didn't start: another copy is still closing.";
       return r({ version, pid: 1, role: "operator", headless: false, home: "" });
@@ -1102,12 +1162,16 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       changed();
       return r({ signed_out: true, message: "Removed. WP Sites HQ signed out on the site." });
     case "sign_in_cancel":
+      refuse();
+      return r(null);
     case "site_open":
       return r(null);
     case "inventory_list":
       return r(inventory);
     case "inventory_refresh":
+      if (fixture === "ob-read") return new Promise<T>(() => {});
       await new Promise((ok) => setTimeout(ok, 300));
+      if (fixture.startsWith("ob-") && !inventory.length) inventory = [first.inventory];
       inventory = inventory.map((i) => ({ ...i, fetched_at: Math.floor(Date.now() / 1000) }));
       changed();
       return r(null);
@@ -1160,6 +1224,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
     case "autostart_get":
       return r(autostart);
     case "autostart_set":
+      if (fixture === "ob-refused") throw "The folder for start-up apps can't be written to.";
       return r((autostart = args.on as boolean));
     case "app_settings_get":
       return r(APP);
@@ -1486,7 +1551,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
     case "agent_access_off":
       return r(edit(id, { agent_access: false }));
     case "activity_list":
-      return r(args.before ? [] : ENTRIES);
+      return r(args.before ? [] : later ? [entry(1, 60, "human", "Corner Bakery", "Added this site", "done")] : ENTRIES);
     case "security_list":
       return r(SECURITY);
     case "security_wordpress":
@@ -1495,10 +1560,18 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return r(Array.from({ length: HAS[args.version as string] }, (_, i) => ADVISORIES[Math.floor((i * ADVISORIES.length) / HAS[args.version as string])]));
     case "security_scan":
       await new Promise((ok) => setTimeout(ok, 300));
+      if (fixture === "ob-partial") throw "The list of known problems didn't answer.";
+      if (fixture.startsWith("ob-") && first.security) (SECURITY = [first.security]), changed();
       return r(null);
     case "link_open":
       return r(null);
+    case "site_add_basic":
+      await new Promise((ok) => setTimeout(ok, 150));
+      if (args.password === "wrong") throw "WordPress didn't accept this user name and application password. Check them. If they are right, the host may be removing the Authorization header, which Basic mode needs: ask the host to pass it through, or install Classic Monks.";
+      return fixture.startsWith("ob-") ? r(addFirst(true)) : new Promise<T>(() => {});
     case "site_add_oauth":
+      if (fixture.startsWith("ob-") && fixture !== "ob-browser") return r(addFirst());
+      if (fixture === "ob-browser") return new Promise<T>((_, no) => (refuse = () => no("The sign-in was cancelled.")));
       if (fixture.startsWith("check-")) throw "This site has no WP Sites HQ connection. Install the WP Sites HQ plugin, Classic Monks or Classic Monks Pro on it and switch its connection on, or add the site in Basic mode with an application password.";
       return new Promise<T>(() => {});
     case "check_start":
@@ -1524,6 +1597,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return r(MONITORS);
     case "monitors_check":
       await new Promise((ok) => setTimeout(ok, 300));
+      if (fixture.startsWith("ob-") && !MONITORS.length) (MONITORS = [monitor(1, first.monitor)]), changed();
       return r(null);
     case "pagespeed_run": {
       await new Promise((ok) => setTimeout(ok, 300));
