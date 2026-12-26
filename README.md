@@ -113,8 +113,11 @@ Linux notes: `docs/dev-linux.md`.
 - **Monitoring.** Every 5 minutes each home page is loaded (up or down, how fast,
   certificate expiry); domains are looked up over RDAP once a day; Google
   PageSpeed runs on request for public sites (no key, so Google's shared daily
-  limit applies). Closing the window keeps WP Sites HQ in the tray, still
-  checking, with a desktop notice when a site goes down or comes back.
+  limit applies). A site is down only after three failed tries in about a minute;
+  401, 403 and 429 are up with a note, and nothing counts while this computer is
+  offline. Closing the window keeps WP Sites HQ in the tray, still checking, with a
+  desktop notice when a site goes down or comes back. Settings can start it with
+  this computer (off by default).
 
 ## Content and business
 
