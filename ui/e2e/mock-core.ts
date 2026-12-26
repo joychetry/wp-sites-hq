@@ -2,6 +2,7 @@
 // A stand-in for the Tauri core so Playwright can drive the UI in a plain
 // browser (vite --mode mock). Pick the data with ?fixture=fleet|fleet300|offline|again|refused|autostart|first|empty|loading|error|crash
 // (first: one site, as just after adding it).
+import { version } from "../package.json";
 import { ACF_FIELDS } from "./acf-fixture";
 import type { Action, ActivityRow, AppSettings, ReportAsk, Bundle, Change, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
 
@@ -807,7 +808,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
   switch (cmd) {
     case "core_status":
       if (fixture === "error") throw "The core didn't start: another copy is still closing.";
-      return r({ version: "0.5.0", pid: 1, role: "operator", headless: false, home: "" });
+      return r({ version, pid: 1, role: "operator", headless: false, home: "" });
     case "sites_list":
       if (fixture === "loading") return new Promise<T>(() => {});
       return r(sites);

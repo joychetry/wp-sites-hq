@@ -15,6 +15,8 @@
 .mon .renew { display: block; }
 .mon .wrap-s .dim { white-space: nowrap; }
 .mon .sub.cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Why a site is down is the point of its row: two lines before it is cut. */
+.mon .sub.reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; }
 .mon .sub.danger { color: var(--danger); }
 .mon .renew .st { white-space: nowrap; }
 .mon .tag { white-space: nowrap; }

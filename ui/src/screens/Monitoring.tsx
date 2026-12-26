@@ -172,7 +172,7 @@ export function Monitoring({ sites, monitors }: Props) {
         <table className="t" aria-label="Monitoring" aria-describedby="monitoring-legend">
           <colgroup>
             <col className="c-fill" />
-            <col className="c-text" />
+            <col className="c-wide" />
             <col className="c-text" />
             <col className="c-wide" />
             <col className="c-text" />
@@ -254,7 +254,7 @@ export function Monitoring({ sites, monitors }: Props) {
                           </span>
                           {m.down_since && <span className="dim">since {ago(m.down_since)}</span>}
                         </span>
-                        <span className="sub cut danger" data-tip={m.error}>
+                        <span className="sub reason danger" data-tip={m.error}>
                           {m.error}
                         </span>
                       </>
