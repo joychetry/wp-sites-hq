@@ -223,3 +223,19 @@ test("a plugin found in the palette opens Plugins filtered to it, a client opens
   fireEvent.click(await screen.findByRole("option", { name: /^Rosa/ }));
   expect(await screen.findByRole("dialog", { name: /Rosa/ })).toBeInTheDocument();
 });
+
+test("a job the app closed in the middle of is said at the next start, until someone looks", async () => {
+  serve();
+  const base = mockInvoke.getMockImplementation()!;
+  const item = { id: 1, site_id: 1, site_name: "MC A", action: { do: "update_core" }, label: "Update WordPress", from_version: "7.1", to_version: "7.2", state: "failed", message: "WP Sites HQ closed during this change. 7.2 is installed now. The home page works." };
+  const job = { id: 4, title: "Update WordPress on MC A", created_at: 0, finished_at: 1, items: [item] };
+  mockInvoke.mockImplementation(async (cmd: string, args?: unknown) => (cmd === "jobs_list" ? [{ ...job, id: 5, items: [] }, job] : cmd === "job_get" ? job : base(cmd, args as never)));
+  const { unmount } = render(<App />);
+  expect((await screen.findAllByText("WP Sites HQ closed before “Update WordPress on MC A” finished.")).length).toBeGreaterThan(0);
+  fireEvent.click(screen.getAllByRole("button", { name: "See what happened" })[0]);
+  expect(await screen.findByText(/7\.2 is installed now\. The home page works\./)).toBeInTheDocument();
+  unmount();
+  render(<App />);
+  await screen.findByText("v0.0.1");
+  expect(screen.queryByText(/^WP Sites HQ closed before/)).toBeNull();
+});

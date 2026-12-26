@@ -94,6 +94,35 @@ pub struct State {
     pub update_breaks_home: bool,
     /// The next update writes this to the error log.
     pub log_on_update: Option<String>,
+    /// Pages besides the home page: status (0 drops the connection) and PHP error.
+    pub pages: HashMap<String, (u16, String)>,
+    /// The next update does this to a page: path, status, PHP error.
+    pub update_breaks: Option<(&'static str, u16, &'static str)>,
+    /// Putting the earlier version back leaves the page broken.
+    pub put_back_is_no_help: bool,
+    /// Only the WordPress update does it.
+    pub core_breaks_only: bool,
+    /// The site puts a plugin back itself (`update_fatals`), and this breaks all the same.
+    pub breaks_when_rolled_back: Option<(&'static str, u16, &'static str)>,
+    /// The tool that fails breaks this on its way.
+    pub fail_breaks: Option<(&'static str, u16, &'static str)>,
+    /// So many page loads after the next update are dropped.
+    pub hang_ups_after_update: u32,
+    hang_ups: u32,
+    /// How the broken page was before.
+    before_break: Option<(String, u16, String)>,
+    /// The host blocks the site's calls to itself.
+    pub loopback_blocked: bool,
+    /// Every page answers this to anyone but the site itself.
+    pub refuses_visitors: Option<u16>,
+    /// After this tool runs, the site stops answering MCP.
+    pub mcp_gone_after: Option<String>,
+    /// This tool does its work, and its answer never arrives.
+    pub lose_answer: Option<String>,
+    /// Tools this connector doesn't have.
+    pub no_tools: Vec<&'static str>,
+    pub themes: Vec<serde_json::Value>,
+    pub core_update: Option<String>,
     /// Core files that differ from WordPress.org's.
     pub modified_core: Vec<String>,
     /// The site's error log, a line each.
@@ -213,6 +242,25 @@ impl Default for State {
             update_fatals: false,
             update_breaks_home: false,
             log_on_update: None,
+            pages: HashMap::new(),
+            update_breaks: None,
+            put_back_is_no_help: false,
+            core_breaks_only: false,
+            breaks_when_rolled_back: None,
+            fail_breaks: None,
+            hang_ups_after_update: 0,
+            hang_ups: 0,
+            before_break: None,
+            loopback_blocked: false,
+            refuses_visitors: None,
+            mcp_gone_after: None,
+            lose_answer: None,
+            no_tools: Vec::new(),
+            themes: vec![json!({
+                "stylesheet": "twentytwentyfive", "name": "Twenty Twenty-Five", "version": "1.2",
+                "active": true, "auto_update": false, "update": null, "kept_version": null,
+            })],
+            core_update: None,
             modified_core: Vec::new(),
             error_log: Vec::new(),
             calls: Vec::new(),
@@ -368,6 +416,7 @@ impl TestSite {
                 "/page.html",
                 get(|| async { ([(header::CONTENT_TYPE, "text/html")], "<p>hi") }),
             )
+            .fallback(page)
             .with_state(state.clone());
         // Outside the router, so a rewritten `?rest_route=` is routed afresh.
         let app = Router::new()
@@ -443,6 +492,51 @@ impl State {
             .get(&family)
             .and_then(|c| self.client_names.get(c))
             .is_some_and(|n| n == crate::oauth::AGENT_CLIENT_NAME)
+    }
+
+    /// What a page answers, and the PHP error behind it.
+    fn page(&self, path: &str) -> (u16, String) {
+        if path != "/" {
+            return self
+                .pages
+                .get(path)
+                .cloned()
+                .unwrap_or((404, String::new()));
+        }
+        let fatal = if self.home_status >= 500 {
+            "PHP Fatal error: Uncaught Error in ABSPATH/wp-content/plugins/x/x.php on line 3"
+        } else {
+            ""
+        };
+        (self.home_status, fatal.into())
+    }
+
+    fn set_page(&mut self, path: &str, status: u16, fatal: &str) {
+        if path == "/" {
+            self.home_status = status;
+        } else {
+            self.pages.insert(path.into(), (status, fatal.into()));
+        }
+    }
+
+    fn break_page(&mut self) {
+        self.hang_ups = std::mem::take(&mut self.hang_ups_after_update);
+        if self.core_breaks_only {
+            return;
+        }
+        if let Some((path, status, fatal)) = self.update_breaks.take() {
+            let (was, why) = self.page(path);
+            self.before_break = Some((path.into(), was, why));
+            self.set_page(path, status, fatal);
+        }
+    }
+
+    fn mend_page(&mut self) {
+        if !self.put_back_is_no_help
+            && let Some((path, status, fatal)) = self.before_break.take()
+        {
+            self.set_page(&path, status, &fatal);
+        }
     }
 
     fn revoke_family(&mut self, family: u32) {
@@ -781,7 +875,7 @@ async fn revoke(Ax(s): Ax<Shared>, Form(f): Form<HashMap<String, String>>) -> Re
 }
 
 async fn home(Ax(s): Ax<Shared>, Query(q): Query<HashMap<String, String>>) -> Response {
-    let s = s.lock().unwrap();
+    let mut s = s.lock().unwrap();
     if q.contains_key("feed") {
         let generator = s
             .feed_version
@@ -793,6 +887,14 @@ async fn home(Ax(s): Ax<Shared>, Query(q): Query<HashMap<String, String>>) -> Re
     }
     if s.php_fatal {
         return PHP_FATAL.into_response();
+    }
+    if let Some(refused) = s.refuses_visitors {
+        return StatusCode::from_u16(refused).unwrap().into_response();
+    }
+    if s.home_status == 0 || s.hang_ups > 0 {
+        s.hang_ups = s.hang_ups.saturating_sub(1);
+        drop(s);
+        hang_up();
     }
     let link = format!("<{}/wp-json/>; rel=\"https://api.w.org/\"", s.base);
     let body = if s.home_status >= 500 {
@@ -806,6 +908,38 @@ async fn home(Ax(s): Ax<Shared>, Query(q): Query<HashMap<String, String>>) -> Re
         body,
     )
         .into_response()
+}
+
+/// Close the connection without an answer. Quiet: a panic hook would print.
+fn hang_up() -> ! {
+    std::panic::resume_unwind(Box::new("hang up"))
+}
+
+/// Any other page of the site.
+async fn page(Ax(s): Ax<Shared>, req: Request) -> Response {
+    let (status, body) = {
+        let mut s = s.lock().unwrap();
+        let (mut status, fatal) = s.page(req.uri().path());
+        if s.hang_ups > 0 {
+            s.hang_ups -= 1;
+            status = 0;
+        }
+        let status = match s.refuses_visitors {
+            Some(refused) if status != 404 => refused,
+            _ => status,
+        };
+        // A fatal that shows only halfway down the page, as display_errors prints it.
+        let body = if status == 200 && !fatal.is_empty() {
+            format!("<html>{}{PHP_FATAL}", "<p>shop</p>".repeat(9000))
+        } else {
+            "<html>page</html>".into()
+        };
+        (status, body)
+    };
+    if status == 0 {
+        hang_up();
+    }
+    (StatusCode::from_u16(status).unwrap(), body).into_response()
 }
 
 /// The grant family of a token the request carries, if one is live.
@@ -870,7 +1004,7 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, Json(req): Json<serde_json::Value>
             let safe = SAFE_TOOLS.iter().filter(|_| !s.no_safe_tools);
             let business = BUSINESS_TOOLS.iter().filter(|(n, _)| !s.no_woo || !WOO_TOOLS.contains(n));
             for (name, read_only) in PLUGIN_TOOLS.iter().chain(safe).chain(content).chain(people).chain(business) {
-                if s.no_zip_tool && *name == "install-zip" {
+                if (s.no_zip_tool && *name == "install-zip") || s.no_tools.contains(name) {
                     continue;
                 }
                 tools.push(json!({ "name": name, "annotations": { "readOnlyHint": read_only } }));
@@ -940,6 +1074,9 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, Json(req): Json<serde_json::Value>
             }
             s.calls.push((name.clone(), args.clone()));
             let out = if s.fail_tool.as_deref() == Some(name.as_str()) {
+                if let Some((path, status, fatal)) = s.fail_breaks.take() {
+                    s.set_page(path, status, fatal);
+                }
                 Err("The update could not be installed.".to_string())
             } else if SAFE_TOOLS.iter().any(|(n, _)| *n == name) {
                 Ok(safe_tool(&s, &name, &args))
@@ -961,6 +1098,15 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, Json(req): Json<serde_json::Value>
             } else {
                 content_tool(&mut s, &name, &args)
             };
+            if s.mcp_gone_after.as_deref() == Some(name.as_str()) {
+                s.mcp_gone_after = None;
+                s.mcp_off = true;
+            }
+            if s.lose_answer.as_deref() == Some(name.as_str()) {
+                s.lose_answer = None;
+                drop(s);
+                hang_up();
+            }
             match out {
                 Ok(v) => json!({ "content": [{ "type": "text", "text": v.to_string() }], "structuredContent": v }),
                 Err(e) => {
@@ -1052,6 +1198,10 @@ const PLUGIN_TOOLS: &[(&str, bool)] = &[
     ("set-plugin-auto-update", false),
     ("install-plugin", false),
     ("install-zip", false),
+    ("update-theme", false),
+    ("update-core", false),
+    ("update-translations", false),
+    ("restore-previous-version", false),
 ];
 
 /// Classic Monks' safe update helpers (M10), all read-only.
@@ -1071,10 +1221,14 @@ fn safe_tool(s: &State, name: &str, args: &serde_json::Value) -> serde_json::Val
         return json!({ "verifiable": args["plugin_file"] != "premium/premium.php", "modified": [], "missing": [], "added": [] });
     }
     if name == "get-http-status" {
-        let ok = s.home_status < 400;
-        return json!({ "url": s.base, "status": s.home_status, "ok": ok, "ms": 40,
-            "fatal": (!ok).then_some("PHP Fatal error: Uncaught Error in ABSPATH/wp-content/plugins/x/x.php on line 3"),
-            "error": null, "maintenance": false });
+        if s.loopback_blocked {
+            return json!({ "url": s.base, "status": 0, "ok": false, "ms": 40, "fatal": null,
+                "error": "cURL error 7: Failed to connect", "maintenance": false });
+        }
+        let (status, fatal) = s.page(args["path"].as_str().unwrap_or("/"));
+        return json!({ "url": s.base, "status": status, "ok": status < 400 && fatal.is_empty(), "ms": 40,
+            "fatal": (!fatal.is_empty()).then_some(fatal),
+            "error": (status == 0).then_some("cURL error 52: Empty reply"), "maintenance": false });
     }
     let from = args["offset"]
         .as_u64()
@@ -1096,9 +1250,9 @@ fn plugin_tool(
         .to_string();
     if name == "get-site-snapshot" {
         return Ok(json!({
-            "core": { "version": s.wp_version, "update": null },
+            "core": { "version": s.wp_version, "update": s.core_update },
             "plugins": s.plugins,
-            "themes": [{ "stylesheet": "twentytwentyfive", "name": "Twenty Twenty-Five", "version": "1.2", "active": true, "auto_update": false, "update": null }],
+            "themes": s.themes,
             "updates": { "translations": [] },
             "filesystem": { "needs_credentials": s.needs_credentials },
         }));
@@ -1136,6 +1290,9 @@ fn plugin_tool(
         if there && !s.zip_overwrite {
             return Err("A plugin with this folder is already installed. Send overwrite: true to replace it.".into());
         }
+        if there {
+            s.break_page();
+        }
         s.plugins.retain(|p| p["plugin"] != "mc-hello/mc-hello.php");
         s.plugins.push(json!({ "plugin": format!("{slug}/{slug}.php"), "name": "MC Hello", "version": "1.0", "active": true, "auto_update": false, "update": null }));
         return Ok(
@@ -1149,11 +1306,39 @@ fn plugin_tool(
         s.plugins.push(json!({ "plugin": format!("{slug}/{slug}.php"), "name": slug, "version": "1.0", "active": args["activate"] == true, "auto_update": false, "update": null }));
         return Ok(json!({ "installed": true, "message": "Installed." }));
     }
+    if name == "update-translations" {
+        return Ok(json!({ "updated": true, "message": "Translations updated." }));
+    }
+    if name == "update-core" {
+        let Some(offered) = s.core_update.take() else {
+            return Ok(json!({ "updated": false, "message": "WordPress is up to date." }));
+        };
+        if args["version"].as_str().is_some_and(|v| v != offered) {
+            let e = format!(
+                "WordPress.org does not offer {} for this site. Offered: {offered}",
+                args["version"].as_str().unwrap_or_default()
+            );
+            s.core_update = Some(offered);
+            return Err(e);
+        }
+        let from = std::mem::replace(&mut s.wp_version, offered.clone());
+        s.core_breaks_only = false;
+        s.break_page();
+        return Ok(json!({ "updated": true, "previous_version": from, "version": offered }));
+    }
+    if name == "update-theme" || name == "restore-previous-version" {
+        return versioned_tool(s, name, args);
+    }
     let i = s
         .plugins
         .iter()
         .position(|p| p["plugin"] == file.as_str())
         .ok_or("That plugin isn't installed.")?;
+    if name == "update-plugin"
+        && let Some(refused) = drifted(&s.plugins[i], args)
+    {
+        return Ok(refused);
+    }
     let p = &mut s.plugins[i];
     Ok(match name {
         "list-plugin-versions" => json!({
@@ -1167,12 +1352,17 @@ fn plugin_tool(
             let reason = format!(
                 "The home page answered 500 after the update: PHP Fatal error: Uncaught Error: Call to undefined function boom() in ABSPATH/wp-content/plugins/{folder}/{folder}.php on line 4"
             );
-            json!({ "updated": false, "rolled_back": true, "reason": reason, "previous_version": p["version"], "version": p["version"],
-                "message": format!("The update broke the site, so the previous version was put back. {reason}") })
+            let out = json!({ "updated": false, "rolled_back": true, "reason": reason, "previous_version": p["version"], "version": p["version"],
+                "message": format!("The update broke the site, so the previous version was put back. {reason}") });
+            if let Some((path, status, fatal)) = s.breaks_when_rolled_back.take() {
+                s.set_page(path, status, fatal);
+            }
+            out
         }
         "update-plugin" if p["update"].is_string() => {
             let previous = p["version"].clone();
             p["version"] = p["update"].take();
+            p["kept_version"] = previous.clone();
             let out = json!({ "updated": true, "previous_version": previous, "version": p["version"], "message": "Updated.",
                 "checked": args["safe"] == true, "rolled_back": false });
             if s.update_breaks_home {
@@ -1181,6 +1371,7 @@ fn plugin_tool(
             if let Some(line) = s.log_on_update.take() {
                 s.error_log.push(line);
             }
+            s.break_page();
             out
         }
         "update-plugin" => json!({ "updated": false, "message": "This plugin is up to date." }),
@@ -1192,6 +1383,7 @@ fn plugin_tool(
                 s.update_breaks_home = false;
                 s.home_status = 200;
             }
+            s.mend_page();
             json!({ "plugin": file, "from": from, "to": args["version"], "message": "Rolled back." })
         }
         "activate-plugin" | "deactivate-plugin" => {
@@ -1208,6 +1400,67 @@ fn plugin_tool(
         }
         _ => unreachable!("not a plugin tool: {name}"),
     })
+}
+
+/// `expect_version` that isn't what is offered: nothing changes.
+fn drifted(p: &serde_json::Value, args: &serde_json::Value) -> Option<serde_json::Value> {
+    let (want, offered) = (args["expect_version"].as_str()?, p["update"].as_str()?);
+    (want != offered).then(|| {
+        json!({ "updated": false, "offered": offered,
+            "message": format!("Version {offered} is offered now, not {want}, so nothing was changed.") })
+    })
+}
+
+/// update-theme, and restore-previous-version for both kinds (connector 1.1.0).
+fn versioned_tool(
+    s: &mut State,
+    name: &str,
+    args: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let theme = name == "update-theme" || args["type"] == "theme";
+    let id = args["id"].as_str().or(args["stylesheet"].as_str());
+    let (list, key) = if theme {
+        (&mut s.themes, "stylesheet")
+    } else {
+        (&mut s.plugins, "plugin")
+    };
+    let p = list
+        .iter_mut()
+        .find(|p| p[key].as_str() == id)
+        .ok_or("It isn't installed.")?;
+    let from = p["version"].clone();
+    if name == "update-theme" {
+        if !p["update"].is_string() {
+            return Ok(json!({ "updated": false, "message": "This theme is up to date." }));
+        }
+        if let Some(refused) = drifted(p, args) {
+            return Ok(refused);
+        }
+        p["version"] = p["update"].take();
+        p["kept_version"] = from.clone();
+        let out = json!({ "updated": true, "previous_version": from, "version": p["version"],
+            "checked": args["safe"] == true, "rolled_back": false });
+        s.break_page();
+        return Ok(out);
+    }
+    if !p["kept_version"].is_string() || p["kept_version"] != args["version"] {
+        return Err(format!(
+            "This site has no earlier copy of {}.",
+            p["name"].as_str().unwrap_or("it")
+        ));
+    }
+    p["version"] = p["kept_version"].take();
+    p["update"] = from.clone();
+    let off = p["auto_update"] == true;
+    p["auto_update"] = json!(false);
+    let out = json!({ "type": args["type"], "id": id, "from": from, "to": p["version"],
+        "auto_update_turned_off": off, "message": format!("Version {} is back.", p["version"].as_str().unwrap_or_default()) });
+    if s.update_breaks_home {
+        s.update_breaks_home = false;
+        s.home_status = 200;
+    }
+    s.mend_page();
+    Ok(out)
 }
 
 /// Core REST plugins: files without `.php`, status active or inactive.

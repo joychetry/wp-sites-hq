@@ -36,6 +36,42 @@ export const SCREENS: Screen[] = [
     },
   },
   {
+    name: "sites-check-pages",
+    open: async (page) => {
+      await nav("Sites")(page);
+      await page.getByRole("combobox", { name: "Pages to check after an update" }).scrollIntoViewIfNeeded();
+      await page.getByRole("button", { name: "Add a folder password" }).scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "sites-check-pages-refused",
+    open: async (page) => {
+      await nav("Sites")(page);
+      await page.getByRole("button", { name: "Add shop, cart and checkout" }).click();
+      await page.getByText("/checkout/ answered 404. It wasn't added.").waitFor();
+      await page.getByRole("button", { name: "Add a folder password" }).scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "sites-check-pages-basic",
+    open: async (page) => {
+      await nav("Sites")(page);
+      await page.getByRole("gridcell", { name: /^mc-c / }).click();
+      await page.getByText("Updates need the WP Sites HQ plugin").scrollIntoViewIfNeeded();
+      await page.getByRole("button", { name: "Add a folder password" }).scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "sites-older-plugin",
+    open: async (page) => {
+      await nav("Updates")(page);
+      await page.getByRole("button", { name: /^Update all/ }).click();
+      await page.getByRole("button", { name: /^Review/ }).click();
+      await page.getByRole("button", { name: "Show this site" }).click();
+      await page.getByRole("gridcell", { name: /^Portfolio / }).waitFor();
+    },
+  },
+  {
     name: "sites-sign-in-again",
     open: async (page) => {
       await nav("Sites")(page);
@@ -521,6 +557,42 @@ export const SCREENS: Screen[] = [
       await page.getByText(/^Finished\./).waitFor();
     },
   },
+  {
+    name: "updates-wordpress-broken",
+    fixture: "broken",
+    open: async (page) => {
+      await nav("Updates")(page);
+      await page.getByRole("button", { name: /^Update all/ }).click();
+      await page.getByRole("button", { name: /^Review/ }).click();
+      await page.getByRole("button", { name: /^Make these/ }).click();
+      await page.getByText(/^Finished\./).waitFor();
+      await page.getByRole("button", { name: "Turn off WooCommerce" }).scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "updates-not-run",
+    fixture: "broken",
+    open: async (page) => {
+      await nav("Updates")(page);
+      await page.getByRole("button", { name: /^Update all/ }).click();
+      await page.getByRole("button", { name: /^Review/ }).click();
+      await page.getByRole("button", { name: /^Make these/ }).click();
+      await page.getByText(/^Finished\./).waitFor();
+      await page.getByText("Not run", { exact: true }).last().scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "updates-review-checks",
+    open: async (page) => {
+      await nav("Updates")(page);
+      await page.getByRole("button", { name: /^Update all/ }).click();
+      await page.getByRole("button", { name: /^Review/ }).click();
+      await page.getByText(/WordPress can't be put back/).scrollIntoViewIfNeeded();
+      await page.getByRole("button", { name: "Show this site" }).scrollIntoViewIfNeeded();
+    },
+  },
+  { name: "closed-halfway", fixture: "closed", open: (page) => page.getByRole("button", { name: "See what happened" }).waitFor() },
+  { name: "closed-halfway-job", fixture: "closed", open: (page) => page.getByRole("button", { name: "See what happened" }).click() },
   { name: "plugins", open: nav("Plugins") },
   {
     name: "plugins-inspector",
@@ -539,6 +611,21 @@ export const SCREENS: Screen[] = [
     },
   },
   { name: "themes", open: nav("Themes") },
+  {
+    name: "themes-inspector",
+    open: async (page) => {
+      await nav("Themes")(page);
+      await page.getByRole("button", { name: /^Twenty Twenty-Five on MC A/ }).click();
+    },
+  },
+  {
+    name: "themes-put-back",
+    open: async (page) => {
+      await nav("Themes")(page);
+      await page.getByRole("button", { name: /^Twenty Twenty-Five on MC A/ }).click();
+      await page.getByRole("button", { name: "Put 1.1 back" }).click();
+    },
+  },
   {
     name: "install",
     open: async (page) => {

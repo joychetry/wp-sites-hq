@@ -5,7 +5,7 @@ import { dismiss, Empty, toast } from "../components/feedback";
 import { useConnectPlugin } from "../components/blocked";
 import { Combobox, SearchInput, Select, TagInput } from "../components/controls";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ago, api, basicPluginNote, connectionLabel, connectorInfo, connectorOf, hasTool, NO_TOOLS, noteOf, noTools, siteStatus, useInventory, type Folder, type Item, type PluginZip, type Site } from "../api";
+import { ago, api, basicPluginNote, connectionLabel, connectorInfo, connectorOf, hasTool, NO_TOOLS, oldPlugin, noteOf, noTools, siteStatus, useInventory, type Folder, type Item, type PluginZip, type Site } from "../api";
 import { AddSiteButton, Button, Glyph, HeadActions, Kbd, Logo, Status } from "../components/ui";
 import { SiteStatus, SiteTile } from "../components/SiteTile";
 import { Page, SidePanel, Toolbar } from "../components/page";
@@ -22,8 +22,8 @@ type Props = {
   onAdd: () => void;
   onSignInAgain: (site: Site) => void;
   onUpdates?: () => void;
-  /** The tab to open on: the top bar's attention chip opens Needs attention. */
-  show?: StatusFilter;
+  /** What to open on: the top bar's attention chip opens Needs attention, a review its sites with an older plugin. */
+  show?: StatusFilter | "old";
 };
 
 export type StatusFilter = "any" | "attention" | "danger" | "ok";
@@ -40,7 +40,7 @@ const matches = (s: Site, f: StatusFilter) => {
   // Needs attention is what the top bar's chip counts (an older Classic Monks too, though its tone is ok).
   return f === "any" || (f === "attention" ? !!attention(s) : tone === f);
 };
-type ModeFilter = "any" | Site["mode"];
+type ModeFilter = "any" | "old" | Site["mode"];
 
 /** Typing in a field, or a dialog is open: leave the keys alone. */
 function busyKeys(e: KeyboardEvent) {
@@ -59,8 +59,8 @@ function busyKeys(e: KeyboardEvent) {
 export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain, onUpdates, show = "any" }: Props) {
   const { inventory } = useInventory();
   const [query, setQuery] = useState("");
-  const [status, setStatus] = useState<StatusFilter>(show);
-  const [mode, setMode] = useState<ModeFilter>("any");
+  const [status, setStatus] = useState<StatusFilter>(show === "old" ? "any" : show);
+  const [mode, setMode] = useState<ModeFilter>(show === "old" ? "old" : "any");
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [groupFor, setGroupFor] = useState("");
   const [grouping, setGrouping] = useState(false);
@@ -72,7 +72,7 @@ export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain
     return sites.filter((s) => {
       return (
         matches(s, status) &&
-        (mode === "any" || s.mode === mode) &&
+        (mode === "any" || (mode === "old" ? oldPlugin(s) : s.mode === mode)) &&
         (!q || [s.name, s.url, s.group ?? "", ...s.tags].some((v) => v.toLowerCase().includes(q)))
       );
     });
@@ -159,6 +159,7 @@ export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain
           site={focus}
           groups={groups}
           allTags={[...new Set(sites.flatMap((x) => x.tags))].sort()}
+          woo={!!inventory?.get(focus.id)?.inventory.plugins.some((p) => p.active && p.id === "woocommerce/woocommerce.php")}
           updates={updatesOf(focus, inventory?.get(focus.id))}
           connector={connectorOf(inventory?.get(focus.id)?.inventory)}
           onCheck={() => check([focus.id])}
@@ -210,6 +211,7 @@ export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain
           <Select className="conn-filter" aria-label="Connection" value={mode} onChange={(e) => setMode(e.target.value as ModeFilter)}>
             <option value="any">Any connection</option>
             <option value="classic_monks">WP Sites HQ plugin</option>
+            <option value="old">An older plugin version</option>
             <option value="basic">Basic mode</option>
           </Select>
         </Toolbar>
@@ -441,6 +443,8 @@ export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain
 
 type InspectorProps = {
   site: Site;
+  /** It runs WooCommerce: the shop's pages can be added at once. */
+  woo: boolean;
   groups: string[];
   allTags: string[];
   updates: { kind: string }[];
@@ -524,7 +528,7 @@ function GetPlugin({ site: s, has }: { site: Site; has: boolean }) {
   );
 }
 
-function Inspector({ site: s, groups, allTags, updates, connector, onCheck, checking, onSignInAgain, onUpdates, onRemoved }: InspectorProps) {
+function Inspector({ site: s, woo, groups, allTags, updates, connector, onCheck, checking, onSignInAgain, onUpdates, onRemoved }: InspectorProps) {
   const [group, setGroup] = useState(s.group ?? "");
   const [note, setNote] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -737,6 +741,7 @@ function Inspector({ site: s, groups, allTags, updates, connector, onCheck, chec
           }}
         />
       </section>
+      <CheckPages site={s} woo={woo} onError={setError} />
       <FolderSection site={s} onError={setError} />
       <section>
         <h3>
@@ -825,6 +830,77 @@ function Inspector({ site: s, groups, allTags, updates, connector, onCheck, chec
         )}
       </section>
     </>
+  );
+}
+
+const SHOP = ["/shop/", "/cart/", "/checkout/"];
+
+/** The pages loaded around each update, besides the home page. The core loads each new one before it is kept. */
+function CheckPages({ site: s, woo, onError }: { site: Site; woo: boolean; onError: (text: string) => void }) {
+  // In its own reserved line, so nothing below moves.
+  const [said, setSaid] = useState<{ text: string; bad?: boolean } | null>(null);
+  // Loading a page takes seconds: edits queue up, each on what the one before saved.
+  const pages = useRef(s.check_pages);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const [busy, setBusy] = useState(0);
+  useEffect(() => {
+    if (!busy) pages.current = s.check_pages;
+  }, [s.check_pages, busy]);
+  const change = (add: string[], remove: string[] = []) => {
+    if (add.length) setSaid({ text: `Loading ${add.join(", ")}…` });
+    else setSaid(null);
+    setBusy((n) => n + 1);
+    queue.current = queue.current.then(async () => {
+      try {
+        const r = await api.setCheckPages(s.id, [...pages.current.filter((p) => !remove.includes(p)), ...add]);
+        pages.current = r.site.check_pages;
+        if (r.not_added.length) setSaid({ text: r.not_added.map((n) => n.why).join(" "), bad: true });
+        else if (add.length) setSaid({ text: `Added ${add.join(", ")}.` });
+      } catch (e) {
+        setSaid(null);
+        onError(String(e));
+      }
+      setBusy((n) => n - 1);
+    });
+  };
+  return (
+    <section>
+      <h3>Pages to check after an update</h3>
+      {s.mode === "basic" ? (
+        <p className="dim-2">Updates need the WP Sites HQ plugin, so there is nothing to check here.</p>
+      ) : (
+        <>
+          <p className="dim-2">WP Sites HQ loads the home page and these pages before and after each update. If one breaks, a plugin or theme is put back.</p>
+          <TagInput
+            label="Pages to check after an update"
+            noun="page"
+            placeholder={s.check_pages.length ? undefined : "/shop/"}
+            describedBy="insp-pages-said"
+            value={s.check_pages}
+            onChange={(next) =>
+              change(
+                next.filter((p) => !s.check_pages.includes(p)),
+                s.check_pages.filter((p) => !next.includes(p)),
+              )
+            }
+          />
+          <p id="insp-pages-said" className={said?.bad ? "err reserve pages-said" : "dim-2 pages-said"} role="status">
+            {said?.text ?? "Up to 5 pages."}
+          </p>
+          {woo && SHOP.some((p) => !s.check_pages.includes(p)) && (
+            <>
+              <div>
+                <Button small disabled={busy > 0} onClick={() => change(SHOP.filter((p) => !s.check_pages.includes(p)))}>
+                  Add shop, cart and checkout
+                  <Glyph name="plus" />
+                </Button>
+              </div>
+              <p className="dim-2">With an empty cart, checkout sends visitors to the cart, so it proves less than the shop page.</p>
+            </>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 

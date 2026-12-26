@@ -480,9 +480,9 @@ test("a rolled back update shows why, and only the failed change is offered agai
   await show(page, SCREENS.find((s) => s.name === "updates-progress")!, "light");
   const sheet = page.getByRole("dialog");
   await expect(sheet.getByText("Rolled back", { exact: true })).toBeVisible();
-  await expect(sheet.getByText("Rolled back to 5.3 because the update broke the site.")).toBeVisible();
+  await expect(sheet.getByText("Rolled back to 5.3. The home page answered 500 after the update. Automatic updates for it were turned off.")).toBeVisible();
   await sheet.getByText("Show the details").click();
-  await expect(sheet.getByText(/^Rolled back to 5\.3\. The home page answered 500/)).toBeVisible();
+  await expect(sheet.getByText(/Call to undefined function akismet_boot/)).toBeVisible();
   await expect(sheet.getByRole("button", { name: "Try the failed change again" })).toBeVisible();
 });
 

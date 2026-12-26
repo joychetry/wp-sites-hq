@@ -94,18 +94,18 @@ or in an MCP config file: `{"mcpServers": {"wp-sites-hq": {"command": "wpshq", "
 Five tools: `sites_list`, `site_describe`, `run_ability`, `plan_changes`,
 `plan_status`. Agents read every site. A change on one site needs AI agent
 access for that site (turned on in the app, under AI) and the site's own
-approval. Changes on many sites become a plan that runs only after you
+approval. Updates and rollbacks, on one site or many, and changes on many sites become a plan that runs only after you
 confirm it in the app; no tool can confirm it.
 
 Linux notes: `docs/dev-linux.md`.
 
 ## Safety and monitoring
 
-- **Safe plugin updates.** With Classic Monks 2.6 or newer on the site, each plugin
-  update is checked: the site must work before it, the site checks itself right
-  after it in the same request and puts the old version back if the new one fails
-  to load, and WP Sites HQ then loads the home page and reads the error log. A
-  rolled back update says why in the job.
+- **Safe updates.** Each site's home page, and up to five pages you pick, are loaded
+  before and after every plugin, theme and WordPress update, by the site itself and
+  from your computer. A plugin or theme that breaks one is put back and the page is
+  loaded again before the job says "Rolled back". WordPress itself can't be put back;
+  the job says what broke and stops the other WordPress updates.
 - **Security.** Once a day each site's WordPress, plugins and themes are looked up
   in [WPVulnerability](https://www.wpvulnerability.net) (free, no key). The same
   answers show plugins WordPress.org closed or nobody released for two years.

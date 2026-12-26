@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { fixes, planTitle, Updates, updatesOf } from "./Updates";
 import { Matrix, affected, cellOf, isConnector, olderStable, vulnOf } from "./Matrix";
 import { Install, shortName } from "./Install";
-import { JobSheet, outcome, type PlanRow } from "../components/JobSheet";
+import { checksLine, JobSheet, outcome, plainReason, type PlanRow } from "../components/JobSheet";
 import { HeadSlot } from "../components/ui";
 import { site } from "../test-fixtures";
 import type { Item, Job, SiteInventory } from "../api";
@@ -304,6 +304,99 @@ test("a safe update that broke a site says it was rolled back and why, and isn't
   expect(screen.queryByRole("button", { name: /Try the/ })).toBeNull();
 });
 
+test("the PHP error goes behind the details; what broke and what to do stay", () => {
+  const plain = (message: string, state: "failed" | "rolled_back" = "failed") => plainReason({ state, message });
+  const php = "PHP Fatal error: Uncaught Error: boom() in ABSPATH/wp-content/plugins/woocommerce/a.php on line 9";
+  expect(plain(`WordPress 7.2 is installed, but /shop/ now answers 500: ${php}. The error comes from WooCommerce. WP Sites HQ doesn't put WordPress back.`)).toBe(
+    "WordPress 7.2 is installed, but /shop/ now answers 500. The error comes from WooCommerce. WP Sites HQ doesn't put WordPress back.",
+  );
+  expect(plain(`Not updated: the site wasn't working before the update (${php}), so WP Sites HQ couldn't tell.`)).toBe("Not updated: the site wasn't working before the update, so WP Sites HQ couldn't tell.");
+  expect(plain("Rolled back to 2.3. The error log got a new fatal error after the update: [28-Oct-2026 10:00:00 UTC] PHP Fatal error:  Uncaught TypeError in ABSPATH/a.php:9. Automatic updates for it were turned off.", "rolled_back")).toBe(
+    "Rolled back to 2.3. The error log got a new fatal error after the update. Automatic updates for it were turned off.",
+  );
+});
+
+const V11 = { ...A.capabilities, connector: { version: "1.1.0" } };
+const V10 = { ...B.capabilities, connector: { version: "1.0.7" } };
+
+test("the review says what is checked, that WordPress can't go back, and which sites run an older plugin", () => {
+  const onShowOld = vi.fn();
+  const core: PlanRow = { site: "Alpha", label: "Update WordPress", change: { site_id: 1, action: { do: "update_core" } } };
+  render(
+    <JobSheet
+      state={{ title: "x", rows: [...ROWS, core], start: "confirm" }}
+      sites={[{ ...A, capabilities: V11, check_pages: ["/shop/", "/cart/"] }, { ...B, capabilities: V10 }]}
+      onShowOld={onShowOld}
+      onClose={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("Each site's home page is checked before and after, and the pages you added on 1 of 2 sites.")).toBeInTheDocument();
+  expect(screen.getByText("WordPress can't be put back by this app. Have a backup before you update it.")).toBeInTheDocument();
+  expect(screen.getByText(/^Beta runs an older plugin version/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Show this site" }));
+  expect(onShowOld).toHaveBeenCalled();
+});
+
+test("the line about checks counts pages, and is only there for updates", () => {
+  const two = { ...A, check_pages: ["/shop/", "/cart/"] };
+  expect(checksLine([two, { ...B, check_pages: ["/a/", "/b/"] }])).toBe("Each site's home page and 2 more pages are checked before and after.");
+  expect(checksLine([two])).toBe("The home page and 2 more pages are checked before and after.");
+  expect(checksLine([A, B])).toBe("Only home pages are checked. Add a shop or checkout page under Sites.");
+  render(<JobSheet state={{ title: "x", rows: [{ site: "Alpha", label: "Activate", change: { site_id: 1, action: { do: "activate_plugin", plugin: WOO } } }], start: "confirm" }} sites={[A]} onClose={vi.fn()} />);
+  expect(screen.queryByText(/checked/)).toBeNull();
+});
+
+test("a broken WordPress update names the plugin to turn off; what wasn't run is neutral and not retried", async () => {
+  const [one, two] = job().items;
+  const items: Job["items"] = [
+    one,
+    { ...two, id: 2, action: { do: "update_core" }, message: "WordPress 7.2 is installed, but /shop/ now answers 500.", blamed: { plugin: WOO, name: "WooCommerce" }, landed: true },
+    { ...two, id: 3, state: "skipped", message: "Not run: the WordPress update broke Beta." },
+    { ...two, id: 4, state: "rolled_back", message: "Rolled back to 10.2.0." },
+  ];
+  mockInvoke.mockImplementation(async () => job({ items }));
+  render(<JobSheet state={{ title: "Updates", jobId: 9 }} onClose={vi.fn()} />);
+  expect(await screen.findByText("Finished. 1 change done, 1 failed, 1 rolled back, 1 not run.")).toBeInTheDocument();
+  expect(screen.getByText("Not run", { exact: true })).not.toHaveClass("danger");
+  expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuetext", "4 of 4 finished: 1 done, 1 failed, 1 rolled back, 1 not run");
+  fireEvent.click(screen.getByRole("button", { name: "Open the site" }));
+  expect(mockInvoke).toHaveBeenCalledWith("site_open", { id: 2 });
+  // 7.2 is installed, so trying again would do nothing.
+  expect(screen.queryByRole("button", { name: /^Try / })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Turn off WooCommerce" }));
+  await waitFor(() =>
+    expect(mockInvoke).toHaveBeenCalledWith("job_start", { title: "Turn off WooCommerce on Beta", changes: [{ site_id: 2, action: { do: "deactivate_plugin", plugin: WOO } }] }),
+  );
+});
+
+test("only the failed changes that didn't land are tried again", async () => {
+  const [, two] = job().items;
+  const theme = { do: "update_theme", theme: "storefront" } as const;
+  mockInvoke.mockImplementation(async () => job({ items: [{ ...two, id: 1, landed: true }, { ...two, id: 2, action: theme }] }));
+  render(<JobSheet state={{ title: "Updates", jobId: 9 }} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Try 1 of the 2 failed changes again" }));
+  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("job_start", { title: "Try again: Updates", changes: [{ site_id: 2, action: theme }] }));
+});
+
+test("a theme with a kept version can be put back, and one without can't", () => {
+  const onPlan = vi.fn();
+  const theme = (kept_version: string | null) => item({ id: "storefront", name: "Storefront", version: "2.4", update: null, kept_version });
+  const s = { ...A, capabilities: { ...V11, abilities: [...TOOLS, "restore-previous-version"] } };
+  const show = (kept: string | null) =>
+    render(<HeadSlot.Provider value={document.body}><Matrix kind="themes" sites={[s]} inventory={new Map([[1, inv(1, { themes: [theme(kept)] })]])} onPlan={onPlan} onRun={vi.fn()} onInstall={vi.fn()} /></HeadSlot.Provider>);
+  show("2.3");
+  fireEvent.click(screen.getByRole("button", { name: /^Storefront on Alpha/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Put 2.3 back" }));
+  const [title, rows, start, danger, , , intro] = onPlan.mock.lastCall!;
+  expect([title, start, danger]).toEqual(["Roll back Storefront on Alpha", "confirm", true]);
+  expect(rows[0].change).toEqual({ site_id: 1, action: { do: "rollback_theme", theme: "storefront", version: "2.3" } });
+  expect(intro).toBe("Put Storefront 2.3 back on Alpha? Settings saved since the update stay as they are.");
+  cleanup();
+  show(null);
+  fireEvent.click(screen.getByRole("button", { name: /^Storefront on Alpha/ }));
+  expect(screen.queryByRole("button", { name: /^Put / })).toBeNull();
+});
+
 test("the job sheet goes plan, confirm, progress and only sends what stayed ticked", async () => {
   mockInvoke.mockImplementation(async (cmd: string) => (cmd === "job_start" ? job({ finished_at: null }) : job()));
   render(<JobSheet state={{ title: "Update WooCommerce on 2 sites", rows: ROWS, start: "plan" }} onClose={vi.fn()} />);
@@ -415,6 +508,8 @@ test("a finished job's outcome never leads with a zero", () => {
   expect(outcome(1, 1, 0)).toBe("1 change done, 1 failed");
   expect(outcome(0, 0, 1)).toBe("1 change was rolled back");
   expect(outcome(0, 2, 1)).toBe("2 changes failed, 1 rolled back");
+  expect(outcome(4, 0, 1, 2)).toBe("4 changes done, 1 rolled back, 2 not run");
+  expect(outcome(0, 0, 0, 2)).toBe("2 changes were not run");
 });
 
 describe("the matrix grouped views", () => {

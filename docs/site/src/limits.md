@@ -18,6 +18,18 @@ Honest limits of a desktop app, and of this first beta:
   list (Settings) to move it; sign in to each site again on the new computer.
 - **No phone or network access.** WP Sites HQ listens only on your own
   computer. Read-only access from other devices may come later.
+- **WordPress updates are checked but not undone.** A plugin or theme that breaks
+  a page is put back. WordPress itself isn't: its update can change the
+  database. The app says what broke and stops the other WordPress updates in that
+  job. Have a backup before you update WordPress.
+- **Only the pages it loads are checked:** the home page, and up to five more you
+  add for each site under Sites. They are loaded as a visitor who isn't signed
+  in, so a broken form or a broken wp-admin can go unseen.
+- **Sites with an older plugin get fewer checks.** Before connector 1.1.0 the site
+  keeps no earlier copy, so a theme that breaks a page can't be put back, and a
+  plugin only with Classic Monks Pro. The review step names those sites.
+- **An AI app connected straight to a site**, without WP Sites HQ, is outside these
+  checks. The site's own approvals are what holds it.
 - **Basic mode** sites can't update, roll back or log in with one click; install
   Classic Monks for that.
 - **Windows** builds are made by the release workflow and not yet tested on

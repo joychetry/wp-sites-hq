@@ -103,6 +103,8 @@ pub struct Site {
     pub icon: Option<String>,
     /// The username of the hosting's folder password, when the site has one.
     pub folder_user: Option<String>,
+    /// Paths loaded before and after an update, besides the home page.
+    pub check_pages: Vec<String>,
 }
 
 /// What a connect step learned about a site.
@@ -176,7 +178,7 @@ pub fn url_string(url: &Url) -> String {
 
 const COLUMNS: &str = "s.id, s.url, s.name, s.mode, s.api_url, s.oauth, s.username, s.wp_version,
     s.php_version, s.cm_version, s.capabilities, s.sign_in_again, s.health, s.health_detail,
-    s.checked_at, g.name, s.added_at, s.agent_oauth, s.client_id, c.name, s.icon";
+    s.checked_at, g.name, s.added_at, s.agent_oauth, s.client_id, c.name, s.icon, s.check_pages";
 const JOINS: &str = "sites s LEFT JOIN site_groups g ON g.id = s.group_id LEFT JOIN clients c ON c.id = s.client_id";
 
 fn from_row(r: &Row) -> rusqlite::Result<Site> {
@@ -217,6 +219,7 @@ fn from_row(r: &Row) -> rusqlite::Result<Site> {
         client: r.get(19)?,
         icon: r.get(20)?,
         folder_user: None,
+        check_pages: serde_json::from_str(&r.get::<_, String>(21)?).unwrap_or_default(),
     })
 }
 
@@ -331,6 +334,14 @@ pub fn set_details(conn: &Connection, id: i64, d: &Details) -> rusqlite::Result<
             d.cm_version,
             d.capabilities.to_string()
         ],
+    )?;
+    Ok(())
+}
+
+pub fn set_check_pages(conn: &Connection, id: i64, pages: &[String]) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE sites SET check_pages = ?2 WHERE id = ?1",
+        params![id, serde_json::to_string(pages).expect("plain list")],
     )?;
     Ok(())
 }

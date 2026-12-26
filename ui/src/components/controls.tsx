@@ -915,7 +915,24 @@ export function SearchInput({ value, onChange, className, ...rest }: InputProps)
  * Tags as chips with a box to add more: Enter or comma adds, Backspace in an empty box removes the
  * last one. Suggestions come from tags used elsewhere.
  */
-export function TagInput({ label, value, onChange, suggestions = [] }: { label: string; value: string[]; onChange: (tags: string[]) => void; suggestions?: string[] }) {
+export function TagInput({
+  label,
+  value,
+  onChange,
+  suggestions = [],
+  noun = "tag",
+  placeholder,
+  describedBy,
+}: {
+  label: string;
+  value: string[];
+  onChange: (tags: string[]) => void;
+  suggestions?: string[];
+  /** What one chip is, for its remove button. */
+  noun?: string;
+  placeholder?: string;
+  describedBy?: string;
+}) {
   const [draft, setDraft] = useState("");
   const add = (t: string) => {
     const tag = t.trim().replace(/,$/, "").trim();
@@ -929,7 +946,7 @@ export function TagInput({ label, value, onChange, suggestions = [] }: { label: 
           {t}
           <button
             type="button"
-            aria-label={`Remove tag ${t}`}
+            aria-label={`Remove ${noun} ${t}`}
             onClick={(e) => {
               // The button goes with the chip; focus stays in the tag box instead of falling to the page.
               (e.currentTarget.closest(".tagin")?.querySelector("input") as HTMLInputElement | null)?.focus();
@@ -942,7 +959,8 @@ export function TagInput({ label, value, onChange, suggestions = [] }: { label: 
       ))}
       <Combobox
         aria-label={label}
-        placeholder={value.length ? "Add another" : "Add a tag"}
+        aria-describedby={describedBy}
+        placeholder={placeholder ?? (value.length ? "Add another" : "Add a tag")}
         suggestions={suggestions.filter((s) => !value.includes(s))}
         value={draft}
         onPick={add}

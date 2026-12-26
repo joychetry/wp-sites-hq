@@ -118,7 +118,7 @@ export default function App() {
   const setJobError = (text: string) => toast(text, { tone: "danger" });
   const [scopeChoice, setScope] = useState("");
   // The top bar's attention chip opens Sites on its Needs attention tab; any other way in opens All.
-  const [sitesShow, setSitesShow] = useState<"any" | "attention">("any");
+  const [sitesShow, setSitesShow] = useState<"any" | "attention" | "old">("any");
   // Overview's See all activity opens AI on its Activity tab.
   const [aiTab, setAiTab] = useState<"plans" | "activity">("plans");
   useEffect(() => {
@@ -159,6 +159,28 @@ export default function App() {
       },
     });
   }, [update?.found?.version]);
+  // A job the app closed in the middle of: said until someone looks, as nobody watched how it ended.
+  useEffect(() => {
+    const SEEN = "mc-closed-job";
+    api.jobs().then(
+      (jobs) => {
+        const job = (jobs ?? []).find((j) => j.id > Number(localStorage.getItem(SEEN) ?? 0) && j.items.some((i) => i.message.includes("WP Sites HQ closed")));
+        if (!job) return;
+        toast(`WP Sites HQ closed before “${job.title}” finished.`, {
+          tone: "warning",
+          stay: true,
+          action: {
+            label: "See what happened",
+            run: () => {
+              localStorage.setItem(SEEN, String(job.id));
+              setSheet({ title: job.title, jobId: job.id });
+            },
+          },
+        });
+      },
+      () => {},
+    );
+  }, []);
   // Installing by itself: once downloaded, try now and each minute after. Never over unsaved edits; the core
   // also says no while the setting is off or a job or site change runs.
   useEffect(() => {
@@ -247,8 +269,8 @@ export default function App() {
       .map(([s, n, say, alert]) => [s, { n, say, alert }]),
   );
 
-  const plan = (title: string, rows: PlanRow[], start: "plan" | "confirm" | "run" = "plan", danger?: boolean, onBack?: () => void, backLabel?: string) =>
-    setSheet({ title, rows, start, danger, onBack, backLabel });
+  const plan = (title: string, rows: PlanRow[], start: "plan" | "confirm" | "run" = "plan", danger?: boolean, onBack?: () => void, backLabel?: string, intro?: string) =>
+    setSheet({ title, rows, start, danger, onBack, backLabel, intro });
   const runNow = async (title: string, changes: Change[]) => {
     try {
       const job = await api.startJob(title, changes);
@@ -668,7 +690,18 @@ export default function App() {
           onPost={openPost}
         />
       )}
-      {sheet && <JobSheet key={"jobId" in sheet ? sheet.jobId : sheet.title} state={sheet} onClose={() => setSheet(null)} />}
+      {sheet && (
+        <JobSheet
+          key={"jobId" in sheet ? sheet.jobId : sheet.title} state={sheet}
+          sites={all}
+          onShowOld={() => {
+            setSheet(null);
+            setSitesShow("old");
+            setSection("Sites");
+          }}
+          onClose={() => setSheet(null)}
+        />
+      )}
       {installing && (
         <Install
           sites={scoped}

@@ -21,6 +21,7 @@ const TOOLS = [
   "install-plugin",
   "install-zip",
   "update-theme",
+  "restore-previous-version",
   "activate-theme",
   "delete-theme",
   "update-core",
@@ -101,6 +102,7 @@ function site(over: Partial<Site>): Site {
     client: null,
     icon: "v1",
     folder_user: null,
+    check_pages: [],
     ...over,
   };
 }
@@ -134,6 +136,7 @@ const FLEET: Site[] = [
   site({
     group: "Clients",
     tags: ["shop", "woocommerce"],
+    check_pages: ["/shop/"],
     capabilities: {
       operator: true,
       abilities: ABILITIES,
@@ -161,7 +164,7 @@ const FLEET: Site[] = [
   // 4 and 5 have no icon, so their tiles show the monogram.
   site({ id: 4, icon: null, name: "WP Sites HQ Test", url: "https://wpshq-test.local", cm_version: null, php_version: null, sign_in_again: true, capabilities: { abilities: [], hq_status: false, degraded: true }, checked_at: now - 10 }),
   site({ id: 5, icon: null, name: "Studio Blog", url: "https://studio-blog.local", wp_version: "7.1.2", php_version: "8.3.14", cm_version: null, capabilities: { abilities: [], hq_status: false, degraded: true }, health_detail: "Answered in 0.5 s." }),
-  site({ id: 6, client_id: 2, client: "Studio North", name: "Portfolio", url: "https://portfolio.local", group: "Personal", tags: ["static"], php_version: "8.3.14", health: "ok", health_detail: "Slow: the home page took 4.2 s.", checked_at: now - 3600 * 2 }),
+  site({ id: 6, client_id: 2, client: "Studio North", name: "Portfolio", capabilities: { ...site({}).capabilities, plugin: { name: "WP Sites HQ", version: "0.4.0" }, connector: { version: "1.0.7", hosts: [{ name: "WP Sites HQ", version: "0.4.0", connector: "1.0.7" }] } }, url: "https://portfolio.local", group: "Personal", tags: ["static"], php_version: "8.3.14", health: "ok", health_detail: "Slow: the home page took 4.2 s.", checked_at: now - 3600 * 2 }),
 ];
 
 let sites: Site[] = fixture === "empty" ? [] : fixture === "first" ? [{ ...FLEET[0] }] : FLEET.map((s) => ({ ...s }));
@@ -226,7 +229,7 @@ let inventory: SiteInventory[] =
             item("elementor/elementor.php", "Elementor", "3.30.2", { active: false }),
             item("akismet/akismet.php", "Akismet Anti-spam: Spam Protection", "5.3", { update: "5.5", auto_update: true }),
           ],
-          themes: [TT5, item("bricks", "Bricks", "2.4.3", { active: false, auto_update: null })],
+          themes: [{ ...TT5, kept_version: "1.1" }, item("bricks", "Bricks", "2.4.3", { active: false, auto_update: null })],
         }),
         inv(2, {
           plugins: [item(WOO, "WooCommerce", "10.1.0", { update: "10.3.0" }), item("wordpress-seo/wp-seo.php", "Yoast SEO", "26.1", { update: "26.2" })],
@@ -266,6 +269,8 @@ function describe(c: Change): { label: string; from: string | null; to: string |
       return { label: `Install ${a.source}`, ...none };
     case "update_theme":
       return { label: `Update the ${theme(a.theme)?.name ?? a.theme} theme`, from: theme(a.theme)?.version ?? null, to: theme(a.theme)?.update ?? null };
+    case "rollback_theme":
+      return { label: `Roll back the ${theme(a.theme)?.name ?? a.theme} theme`, from: theme(a.theme)?.version ?? null, to: a.version };
     case "activate_theme":
       return { label: `Use the ${theme(a.theme)?.name ?? a.theme} theme`, ...none };
     case "delete_theme":
@@ -288,6 +293,33 @@ function describe(c: Change): { label: string; from: string | null; to: string |
       return { label: `Change ${a.name}`, ...none };
   }
 }
+const WOO_FATAL = "PHP Fatal error: Uncaught TypeError: wc_get_page_id(): Argument #1 must be of type string in ABSPATH/wp-content/plugins/woocommerce/includes/wc-page-functions.php on line 63";
+/** `?fixture=broken`: the WordPress update breaks MC A, so what comes after it is not run. */
+const BROKEN = (it: Job["items"][0]): Partial<Job["items"][0]> => {
+  if (it.action.do === "update_core")
+    return {
+      state: "failed",
+      message: `WordPress 7.1.4 is installed, but /shop/ now answers 500: ${WOO_FATAL}. The error comes from WooCommerce. WP Sites HQ doesn't put WordPress back. Open the site, or ask your host to restore a backup.`,
+      blamed: { plugin: WOO, name: "WooCommerce" },
+      landed: true,
+    };
+  if (it.action.do === "update_translations") return { state: "skipped", message: "Not run: an earlier change broke this site." };
+  if (it.action.do === "deactivate_plugin") return { state: "done", message: "Done." };
+  if (it.site_id === 2) return { state: "failed", message: "Updated, but the site no longer answers WP Sites HQ, so 10.1.0 couldn't be put back. The old copy is in wp-content on the server. Ask your host, or rename the plugin's folder to turn it off. The site stopped answering WP Sites HQ after the update." };
+  return it.state === "failed" ? { state: "done", message: "Updated. The home page and 1 more page work." } : {};
+};
+/** `?fixture=closed`: the app closed halfway through a job, and looked at the site on the next start. */
+if (fixture === "closed")
+  jobs.push({
+    id: 1, title: "Update 3 plugins on MC A", created_at: now - 900, finished_at: now - 60, proposed_by: "human", agent_app: null, confirmed_at: now - 900, declined_at: null, expired: false,
+    items: (
+      [
+        ["Update Yoast SEO", "26.1", "26.2", "done", "Updated. The home page and 1 more page work."],
+        ["Update WooCommerce", "10.2.0", "10.3.0", "failed", `WP Sites HQ closed during this change. 10.3.0 is installed now. /shop/ now answers 500: ${WOO_FATAL}. Put 10.2.0 back under Plugins.`],
+        ["Update Akismet Anti-spam: Spam Protection", "5.3", "5.5", "skipped", "Not run: WP Sites HQ closed before it changed anything."],
+      ] as const
+    ).map(([label, from_version, to_version, state, message], i) => ({ id: i + 1, site_id: 1, site_name: "MC A", action: { do: "update_plugin", plugin: i === 1 ? WOO : "x/x.php" }, label, from_version, to_version, state, message, landed: state === "failed" })),
+  });
 /** Runs the job a step at a time; the second change fails, so the screens show both. */
 function startJob(title: string, changes: Change[], labels: string[] = []): Job {
   const job: Job = {
@@ -310,7 +342,7 @@ function startJob(title: string, changes: Change[], labels: string[] = []): Job 
         label: labels[i] ?? d.label,
         from_version: d.from,
         to_version: d.to,
-        state: "waiting",
+        state: "waiting" as Job["items"][0]["state"],
         message: "",
       };
     }),
@@ -329,12 +361,15 @@ function startJob(title: string, changes: Change[], labels: string[] = []): Job 
       it.message = fail
         ? "The site took too long to answer. Nothing was changed."
         : back
-          ? "Rolled back to 5.3. The home page answered 500 after the update: PHP Fatal error: Uncaught Error: Call to undefined function akismet_boot() in ABSPATH/wp-content/plugins/akismet/akismet.php on line 41"
+          ? "Rolled back to 5.3. The home page answered 500 after the update: PHP Fatal error: Uncaught Error: Call to undefined function akismet_boot() in ABSPATH/wp-content/plugins/akismet/akismet.php on line 41. Automatic updates for it were turned off."
           : /^update_(plugin|theme|core)$/.test(it.action.do)
-            ? "Updated. The site works after the update."
+            ? it.site_id === 1
+              ? "Updated. The home page and 1 more page work."
+              : "Updated. The home page works."
             : it.action.do === "update_product"
               ? "Product changed."
               : "Done.";
+      if (fixture === "broken") Object.assign(it, BROKEN(it));
       if (i === job.items.length - 1) job.finished_at = now;
       changed();
     }, 250 + i * 200);
@@ -829,6 +864,14 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       const folder = args.folder as { username: string } | null;
       return r(edit(id, { folder_user: folder ? folder.username : null }));
     }
+    case "site_set_check_pages": {
+      await new Promise((ok) => setTimeout(ok, 150));
+      const had = sites.find((s) => s.id === id)!.check_pages;
+      const why = (p: string) =>
+        had.includes(p) ? null : !/^\/[^/\s][^\s]*$/.test(p) ? "Write the part after the address, like /shop/." : /nope|checkout/.test(p) ? `${p} answered 404. It wasn't added.` : null;
+      const pages = args.pages as string[];
+      return r({ site: edit(id, { check_pages: pages.filter((p) => !why(p)) }), not_added: pages.filter(why).map((path) => ({ path, why: why(path) })) });
+    }
     case "site_set_tags":
       return r(edit(id, { tags: args.tags as string[] }));
     case "site_add_note":
@@ -1116,6 +1159,8 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       ]);
     case "job_start":
       return r(startJob(args.title as string, args.changes as Change[]));
+    case "jobs_list":
+      return r(structuredClone([...jobs].reverse()));
     case "job_get":
       return r(structuredClone(jobs[(args.id as number) - 1]));
     case "plans_waiting":

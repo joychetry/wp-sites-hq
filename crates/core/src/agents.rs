@@ -139,6 +139,10 @@ impl Core {
                 "Files are only uploaded or replaced in the WP Sites HQ app.",
             ));
         }
+        // Checked before anything the site says: marking one read-only doesn't open it.
+        if is_update_tool(tool) || runs_update_tool(&args) {
+            return Err(plain(PLANS_ONLY));
+        }
         if site.mode != Mode::ClassicMonks || !has_tool(&site, tool) {
             return Err(plain(format!("{} has no {tool} tool.", site.name)));
         }
@@ -171,6 +175,49 @@ impl Core {
     }
 }
 
+/// Updates and rollbacks have one gate, the job engine: it checks the pages around them.
+pub const PLANS_ONLY: &str = "Updates and rollbacks run as a plan. Use plan_changes; a person confirms it in the WP Sites HQ app.";
+
+/// A tool that replaces code, under any spelling a site might accept
+/// (`classic-monks/update-core`, `classic-monks-update-core`).
+fn is_update_tool(name: &str) -> bool {
+    let name = name.trim().to_ascii_lowercase().replace('_', "-");
+    [
+        "update-plugin",
+        "update-theme",
+        "update-core",
+        "update-core-db",
+        "rollback-plugin",
+        "install-zip",
+        "restore-previous-version",
+    ]
+    .iter()
+    .any(|t| {
+        name.strip_suffix(t)
+            .is_some_and(|before| before.is_empty() || before.ends_with(['/', '-', ':', '.']))
+    })
+}
+
+/// A tool that runs another one by name (the MCP adapter's `execute-ability`), told to
+/// run an update.
+fn runs_update_tool(args: &Value) -> bool {
+    match args {
+        Value::Object(o) => o.iter().any(|(k, v)| {
+            (matches!(
+                k.as_str(),
+                "ability" | "ability_name" | "tool" | "tool_name" | "name"
+            ) && v.as_str().is_some_and(is_update_tool))
+                || runs_update_tool(v)
+        }),
+        Value::Array(a) => a.iter().any(runs_update_tool),
+        // Arguments handed on as JSON text.
+        Value::String(s) if s.trim_start().starts_with(['{', '[']) => {
+            serde_json::from_str(s).is_ok_and(|v| runs_update_tool(&v))
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,6 +244,79 @@ mod tests {
 
     fn called(site: &TestSite, tool: &str) -> usize {
         site.state().calls.iter().filter(|(t, _)| t == tool).count()
+    }
+
+    /// Every spelling, with agent access, approved on the site, and with the site calling
+    /// the tool read-only (reads go out with the app's own grant).
+    #[tokio::test]
+    async fn no_update_tool_runs_outside_a_plan() {
+        let (_h, core) = core().await;
+        let site = TestSite::start().await;
+        let s = core.add_site_oauth(&site.url, browser).await.unwrap();
+        let s = core.add_agent_access(s.id, browser).await.unwrap();
+        let mut names: Vec<String> = Vec::new();
+        for t in [
+            "update-plugin",
+            "update-theme",
+            "update-core",
+            "update-core-db",
+            "rollback-plugin",
+            "install-zip",
+            "restore-previous-version",
+        ] {
+            names.extend([
+                t.into(),
+                format!(" {t}\n"),
+                t.to_uppercase(),
+                t.replace('-', "_"),
+                format!("classic-monks/{t}"),
+                format!("wp-sites-hq-{t}"),
+                format!("classic_monks_{}", t.replace('-', "_")),
+            ]);
+        }
+        let mut caps = s.capabilities.clone();
+        for list in ["abilities", "read_only"] {
+            let had = caps[list].as_array_mut().unwrap();
+            had.extend(names.iter().map(|n| json!(n)));
+            had.push(json!("mcp-adapter-execute-ability"));
+        }
+        core.db(|c| {
+            c.execute(
+                "UPDATE sites SET capabilities = ?2 WHERE id = ?1",
+                rusqlite::params![s.id, caps.to_string()],
+            )
+        })
+        .unwrap();
+        let calls = site.state().calls.len();
+        let mcp = site.state().mcp_calls;
+        let woo = json!({ "plugin_file": "woocommerce/woocommerce.php" });
+        for n in &names {
+            let e = core.agent_call(&s.url, n, woo.clone()).await.unwrap_err();
+            assert_eq!(e.to_string(), PLANS_ONLY, "{n:?}");
+            for key in ["ability_name", "ability", "tool", "tool_name", "name"] {
+                for args in [
+                    json!({ key: n, "parameters": woo }),
+                    json!({ "calls": [{ "input": { key: n } }] }),
+                    json!({ "input": json!({ key: n }).to_string() }),
+                ] {
+                    let e = core
+                        .agent_call(&s.url, "mcp-adapter-execute-ability", args)
+                        .await
+                        .unwrap_err();
+                    assert_eq!(e.to_string(), PLANS_ONLY, "{key} {n:?}");
+                }
+            }
+        }
+        assert_eq!(site.state().calls.len(), calls);
+        assert_eq!(site.state().mcp_calls, mcp, "nothing reached the site");
+        assert_eq!(site.state().plugins[0]["version"], "10.2.0");
+        for fine in [
+            "update-plugins-list",
+            "update-post",
+            "set-plugin-auto-update",
+        ] {
+            assert!(!is_update_tool(fine), "{fine}");
+        }
     }
 
     #[tokio::test]

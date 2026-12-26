@@ -2,7 +2,8 @@
 // Every change goes the same way (plan 5.7): choose what changes on which site,
 // review it, then watch it run, site by site.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, useJob, type Change, type JobItem } from "../api";
+import { api, oldPlugin, useJob, type Change, type JobItem, type Site } from "../api";
+import { toast } from "./feedback";
 import { Button, Details, Glyph, type GlyphName } from "./ui";
 import { Sheet } from "./Sheet";
 import { SiteTile } from "./SiteTile";
@@ -24,7 +25,7 @@ export type PlanRow = {
 /** `onBack` reopens the form the rows came from (Install, a rollback's version list), from the Review step.
  *  `start: "run"`: the form before it was the review (a product change), so it runs at once and shows the result. */
 export type SheetState =
-  | { title: string; rows: PlanRow[]; start: "plan" | "confirm" | "run"; danger?: boolean; onBack?: () => void; backLabel?: string }
+  | { title: string; rows: PlanRow[]; start: "plan" | "confirm" | "run"; danger?: boolean; onBack?: () => void; backLabel?: string; intro?: string }
   | { title: string; jobId: number };
 
 type Step = "plan" | "confirm" | "progress";
@@ -34,15 +35,20 @@ const STEPS: [Step, string][] = [
   ["progress", "Run"],
 ];
 
-const STATE_ICON: Record<JobItem["state"], GlyphName> = { waiting: "clock", running: "loader", done: "check-circle", failed: "x-circle", rolled_back: "undo" };
-const STATE_WORD: Record<JobItem["state"], string> = { waiting: "Waiting", running: "Running", done: "Done", failed: "Failed", rolled_back: "Rolled back" };
-const STATE_TONE: Record<JobItem["state"], string> = { waiting: "", running: "", done: "ok", failed: "danger", rolled_back: "warning" };
+const STATE_ICON: Record<JobItem["state"], GlyphName> = { waiting: "clock", running: "loader", done: "check-circle", failed: "x-circle", rolled_back: "undo", skipped: "minus-circle" };
+const STATE_WORD: Record<JobItem["state"], string> = { waiting: "Waiting", running: "Running", done: "Done", failed: "Failed", rolled_back: "Rolled back", skipped: "Not run" };
+const STATE_TONE: Record<JobItem["state"], string> = { waiting: "", running: "", done: "ok", failed: "danger", rolled_back: "warning", skipped: "" };
 
 /** Machine text from the site (a PHP error) that a person shouldn't have to read first. */
 const RAW = /PHP (Fatal|Parse) error|Uncaught |Stack trace| on line \d+/;
 
-/** A plain line for a failed or rolled back change whose reason is raw machine text. */
-function plainReason(i: JobItem): string {
+/** The error itself, up to its line number, with the colon or bracket that brings it in. */
+const PHP_ERROR = /(:| \()\s*(\[[^\]]*\] )?PHP (Fatal|Parse) error.*?( on line \d+|\.php:\d+)\)?(?=[.,; ]|$)/g;
+
+/** The message without its raw machine text: what broke, what is installed and what to do stay in view. */
+export function plainReason(i: Pick<JobItem, "state" | "message">): string {
+  const plain = i.message.replace(PHP_ERROR, "").trim();
+  if (!RAW.test(plain)) return /[.!?]$/.test(plain) ? plain : `${plain}.`;
   if (i.state !== "rolled_back") return "The change failed on the site with an error.";
   const v = /^Rolled back to (\S+)\.(\s|$)/.exec(i.message)?.[1];
   return v ? `Rolled back to ${v} because the update broke the site.` : "Rolled back because the update broke the site.";
@@ -51,9 +57,12 @@ function plainReason(i: JobItem): string {
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** "1 change done, 1 failed", and never a leading zero: "1 change was rolled back". */
-export function outcome(done: number, failed: number, back: number): string {
-  const parts = [done > 0 && `${plural(done, "change")} done`, failed > 0 && `${failed} failed`, back > 0 && `${back} rolled back`].filter(Boolean) as string[];
-  if (done === 0) parts[0] = failed > 0 ? `${plural(failed, "change")} failed` : `${plural(back, "change")} ${back === 1 ? "was" : "were"} rolled back`;
+export function outcome(done: number, failed: number, back: number, skipped = 0): string {
+  const parts = [done > 0 && `${plural(done, "change")} done`, failed > 0 && `${failed} failed`, back > 0 && `${back} rolled back`, skipped > 0 && `${skipped} not run`].filter(Boolean) as string[];
+  if (done === 0) {
+    const were = (n: number) => `${plural(n, "change")} ${n === 1 ? "was" : "were"}`;
+    parts[0] = failed > 0 ? `${plural(failed, "change")} failed` : back > 0 ? `${were(back)} rolled back` : `${were(skipped)} not run`;
+  }
   return parts.join(", ");
 }
 
@@ -80,8 +89,60 @@ export function Versions({ from, to }: { from?: string | null; to?: string | nul
   );
 }
 
+const UPDATES = ["update_plugin", "update_theme", "update_core"];
+const PUTS_BACK = [...UPDATES, "rollback_plugin", "rollback_theme"];
+
+/** What is checked around these updates: "Each site's home page and 2 more pages are checked before and after." */
+export function checksLine(sites: Site[]): string {
+  const with_ = sites.filter((s) => s.check_pages.length > 0);
+  if (with_.length === 0) return `Only ${sites.length === 1 ? "the home page is" : "home pages are"} checked. Add a shop or checkout page under Sites.`;
+  const n = with_[0].check_pages.length;
+  if (with_.length === sites.length && with_.every((s) => s.check_pages.length === n))
+    return `${sites.length === 1 ? "The" : "Each site's"} home page and ${plural(n, "more page")} are checked before and after.`;
+  return `Each site's home page is checked before and after, and the pages you added on ${with_.length} of ${sites.length} sites.`;
+}
+
+/** Under the review's list: what is checked, and what can't be put back. */
+function Checks({ rows, sites, onShowOld }: { rows: PlanRow[]; sites: Site[]; onShowOld?: () => void }) {
+  const updates = rows.filter(({ change: { action: a } }) => UPDATES.includes(a.do) || (a.do === "install_zip" && a.overwrite));
+  const on = sites.filter((s) => updates.some((r) => r.change.site_id === s.id));
+  if (on.length === 0) return null;
+  const old = on.filter((s) => oldPlugin(s) && updates.some((r) => r.change.site_id === s.id && r.change.action.do !== "update_core"));
+  return (
+    <div className="jobchecks">
+      <p>
+        <Glyph name="shield" />
+        <span>{checksLine(on)}</span>
+      </p>
+      {rows.some((r) => r.change.action.do === "update_core") && (
+        <p>
+          <Glyph name="info" />
+          <span>WordPress can't be put back by this app. Have a backup before you update it.</span>
+        </p>
+      )}
+      {old.length > 0 && (
+        <p className="warning">
+          <Glyph name="alert" />
+          <span>
+            {old.length === 1 ? `${old[0].name} runs` : `${old.length} sites run`} an older plugin version, so an update that breaks a page there may not be put back. Update the plugin on {old.length === 1 ? "it" : "them"} first.{" "}
+            {onShowOld && (
+              <button type="button" className="link" onClick={onShowOld}>
+                Show {old.length === 1 ? "this site" : "these sites"}
+              </button>
+            )}
+          </span>
+        </p>
+      )}
+    </div>
+  );
+}
+
 type Props = {
   state: SheetState;
+  /** For what the review says is checked on each site. */
+  sites?: Site[];
+  /** Opens Sites on the ones that run an older plugin. */
+  onShowOld?: () => void;
   onClose: () => void;
   /** Back from Review to the form the rows came from; the sheet closes first. Wins over `state.onBack`. */
   onBack?: () => void;
@@ -106,7 +167,7 @@ function Steps({ step, pick, over }: { step: Step; pick: boolean; over?: boolean
   );
 }
 
-export function JobSheet({ state, onClose, onBack: backProp, backLabel: labelProp }: Props) {
+export function JobSheet({ state, sites = [], onShowOld, onClose, onBack: backProp, backLabel: labelProp }: Props) {
   const fromPlan = "rows" in state;
   const onBack = backProp ?? (fromPlan ? state.onBack : undefined);
   const backLabel = labelProp ?? (fromPlan ? state.backLabel : undefined) ?? "Back";
@@ -175,7 +236,9 @@ export function JobSheet({ state, onClose, onBack: backProp, backLabel: labelPro
       intro={
         step === "plan"
           ? "Clear anything that should stay as it is. Nothing changes until you confirm."
-          : chosen.length === 1
+          : fromPlan && state.intro
+            ? state.intro
+            : chosen.length === 1
             ? "This runs on the site as soon as you confirm."
             : siteCount === 1
               ? `${plural(chosen.length, "change")} on ${chosen[0].site}. They run one after another.`
@@ -289,6 +352,7 @@ export function JobSheet({ state, onClose, onBack: backProp, backLabel: labelPro
               </ul>
             </section>
           ))}
+          <Checks rows={chosen} sites={sites} onShowOld={onShowOld} />
         </div>
       )}
     </Sheet>
@@ -310,14 +374,17 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
   const failed = items.filter((i) => i.state === "failed");
   // Not offered again: trying would break the site again.
   const back = items.filter((i) => i.state === "rolled_back").length;
-  const notDone = [failed.length && `${failed.length} failed`, back && `${back} rolled back`].filter(Boolean).join(", ");
+  const skipped = items.filter((i) => i.state === "skipped").length;
+  const notDone = [failed.length && `${failed.length} failed`, back && `${back} rolled back`, skipped && `${skipped} not run`].filter(Boolean).join(", ");
   const over = job?.finished_at != null;
-  const retry = over && failed.length > 0;
+  // An update that is installed but broke a page can't be tried again; its row has the way out.
+  const again = failed.filter((i) => i.site_id != null && !i.landed);
+  const retry = over && again.length > 0;
   const summary = !job
     ? "Starting…"
     : over
       ? notDone
-        ? `Finished. ${outcome(items.length - failed.length - back, failed.length, back)}.`
+        ? `Finished. ${outcome(items.length - failed.length - back - skipped, failed.length, back, skipped)}.`
         : items.length === 1
           ? "Finished. The change is done."
           : `Finished. All ${items.length} changes done.`
@@ -329,6 +396,7 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
       ["done", count("done"), "done"],
       ["failed", failed.length, "failed"],
       ["rolled_back", back, "rolled back"],
+      ["skipped", skipped, "not run"],
       ["waiting", count("running"), "running"],
       ["waiting", count("waiting"), "waiting"],
     ] as const
@@ -351,12 +419,16 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
               kind="primary"
               onClick={() =>
                 onRetry(
-                  failed.filter((i) => i.site_id != null).map((i) => ({ site_id: i.site_id!, action: i.action })),
+                  again.map((i) => ({ site_id: i.site_id!, action: i.action })),
                   `Try again: ${title}`,
                 )
               }
             >
-              {failed.length === 1 ? "Try the failed change again" : `Try the ${failed.length} failed changes again`}
+              {again.length < failed.length
+                ? `Try ${again.length} of the ${failed.length} failed changes again`
+                : failed.length === 1
+                  ? "Try the failed change again"
+                  : `Try the ${failed.length} failed changes again`}
               <Glyph name="refresh" />
             </Button>
           )}
@@ -396,9 +468,9 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
           const say =
             i.state === "done"
               ? [i.to_version && `now ${i.to_version}`, i.message !== "Done." && i.message]
-              : i.state === "failed" || i.state === "rolled_back"
+              : i.state === "failed" || i.state === "rolled_back" || i.state === "skipped"
                 ? [raw ? plainReason(i) : i.message]
-                : [i.from_version && i.to_version && `${i.from_version} → ${i.to_version}`];
+                : [i.state === "running" && i.message, i.from_version && i.to_version && `${i.from_version} → ${i.to_version}`];
           return (
             <li key={i.id} className={i.state}>
               <Glyph name={STATE_ICON[i.state]} />
@@ -415,6 +487,25 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
                     <Details>
                       <p className="jobraw">{i.message}</p>
                     </Details>
+                  )}
+                  {i.state === "failed" && i.site_id != null && PUTS_BACK.includes(i.action.do) && (
+                    <span className="jobacts">
+                      {i.blamed && over && (
+                        <Button
+                          small
+                          onClick={() =>
+                            onRetry([{ site_id: i.site_id!, action: { do: "deactivate_plugin", plugin: i.blamed!.plugin } }], `Turn off ${i.blamed!.name} on ${i.site_name}`)
+                          }
+                        >
+                          Turn off {i.blamed.name}
+                          <Glyph name="power" />
+                        </Button>
+                      )}
+                      <Button small onClick={() => api.open(i.site_id!).catch((e) => toast(String(e), { tone: "danger" }))}>
+                        Open the site
+                        <Glyph name="external" />
+                      </Button>
+                    </span>
                   )}
                 </span>
               </span>

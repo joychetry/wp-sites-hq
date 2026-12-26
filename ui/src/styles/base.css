@@ -459,6 +459,10 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; table-layou
 .jobreview ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .jobreview li { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); }
 .jobnote { display: block; font-size: var(--fs-sm); color: var(--text-3); }
+.jobchecks { display: grid; gap: var(--sp-2); border-top: 1px solid var(--line); padding-top: var(--sp-3); color: var(--text-2); font-size: var(--fs-sm); }
+.jobchecks p { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--sp-2); margin: 0; }
+.jobchecks .glyph { width: 16px; height: 16px; margin-top: 1px; color: var(--text-3); }
+.jobchecks .warning .glyph { color: var(--warn); }
 .jobreview .vers { color: var(--text); }
 /* Run: a 6px meter, then a row per change with a state icon, what it did, and the state word */
 .jobmeter-head { display: flex; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-2); }
@@ -469,6 +473,7 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; table-layou
 .jobmeter .done, .jobmeter-key .done { background: var(--green); }
 .jobmeter .failed, .jobmeter-key .failed { background: var(--danger); }
 .jobmeter .rolled_back, .jobmeter-key .rolled_back { background: var(--warn); }
+.jobmeter .skipped, .jobmeter-key .skipped { background: var(--line-ui); }
 .jobmeter-key { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); margin: 0 0 var(--sp-4); font-size: var(--fs-sm); color: var(--text-2); }
 .jobmeter-key span { display: inline-flex; align-items: center; gap: 6px; }
 .jobmeter-key i { width: 8px; height: 8px; border-radius: 50%; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-ui); }
@@ -488,6 +493,7 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; table-layou
 .jobprog .failed small { color: var(--danger); }
 /* Raw machine text sits behind the shared "Show the details" disclosure (ui.tsx Details). */
 p.jobraw { margin: var(--sp-1) 0 0; font: 400 var(--fs-xs)/1.5 var(--mono); color: var(--text-2); overflow-wrap: anywhere; }
+.jobprog .jobacts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-2) 0 var(--sp-1); }
 .jobprog .meta { font-size: var(--fs-sm); color: var(--text-3); }
 .plan-list { list-style: none; margin: 0; padding: 0; }
 .plan-list li { display: flex; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-1) 0; }

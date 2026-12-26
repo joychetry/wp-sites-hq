@@ -14,7 +14,7 @@ pages, media, users, comments, uptime, security, client reports and AI agents.
 - **Content first.** Every post type, taxonomy and custom field, and one post
   published on several sites at once.
 - **Safe by default.** Changes on many sites are a plan you review and confirm.
-  Plugin updates are checked, and rolled back on their own if they break a site.
+  Updates are checked, and a plugin or theme that breaks a site is put back.
 - **AI that asks first.** One MCP server for every site. Agents read; they
   change a site only where you allow it, and never many sites without you.
 
