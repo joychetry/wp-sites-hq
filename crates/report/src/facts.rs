@@ -158,7 +158,8 @@ pub struct Security {
     pub last: Option<Stamp>,
     /// Scans in which part of what the site runs got no answer.
     pub partial: i64,
-    /// Things whose files differ from WordPress.org's copy, when that was compared.
+    /// Things whose files differ from WordPress.org's copy, the last time that was
+    /// compared. Never in the report: see `words::differs`.
     pub changed: Vec<String>,
     /// Problems the site had at some point in the month.
     pub problems: Vec<Problem>,
@@ -292,6 +293,10 @@ impl Facts {
         } else {
             self.month.days()
         }
+    }
+    /// How often a site is checked in a whole day.
+    pub fn day_of_checks(&self) -> i64 {
+        1440 / self.every.max(1)
     }
     pub fn so_far(&self) -> bool {
         self.month.has(&self.made)

@@ -264,7 +264,7 @@
     grid(columns: (52mm, 1fr), column-gutter: 6mm, align: bottom, inset: (top: 2.1mm, bottom: 2.4mm),
       p(19pt, 1.15, face: display, weight: 600, tracking: -0.02em, f.value.map(v => if v.big { v.t } else {
         text(font: sans, size: 10pt, weight: 500, tracking: 0pt, v.t)
-      }).join()),
+      }).join() + box(width: 0pt, height: 1.15 * 19pt, baseline: 0.205 * 19pt)), // As high as a big figure, so words alone line up too.
       p(10pt, 1.5, fill: soft, f.before))))
 
 // The largest of the sizes at which the longest word of a name still fits.

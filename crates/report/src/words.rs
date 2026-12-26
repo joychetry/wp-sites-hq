@@ -51,6 +51,20 @@ fn many(n: usize, one: &str) -> String {
     format!("{} {one}{}", int(n as i64), if n == 1 { "" } else { "s" })
 }
 
+/// "once", "twice", "3 times".
+fn times(n: i64) -> String {
+    match n {
+        1 => "once".into(),
+        2 => "twice".into(),
+        n => format!("{} times", int(n)),
+    }
+}
+
+/// "both" or "all", for more than one.
+fn every(n: usize) -> &'static str {
+    if n == 2 { "both" } else { "all" }
+}
+
 fn list(a: &[String]) -> String {
     match a {
         [] => String::new(),
@@ -322,7 +336,76 @@ impl Writer<'_> {
         cover(&s.days, self.f.last_day(), self.f.so_far())
     }
     fn cover_before(&self, s: &Site) -> Cover {
-        cover(&s.days_before, self.f.month.before().days(), false)
+        let days = self.enough(&s.days_before);
+        cover(days, self.f.month.before().days(), false)
+    }
+    /// A percentage or an average of less than a day of checks says nothing.
+    fn few(&self, days: &[Checked]) -> bool {
+        totals(days).0 < self.f.day_of_checks()
+    }
+    /// The days to make a percentage or an average of: none when they are too few.
+    fn enough<'a>(&self, days: &'a [Checked]) -> &'a [Checked] {
+        if self.few(days) { &[] } else { days }
+    }
+    /// The day checks of a site began, when that is why there are few of them.
+    fn began(&self, s: &Site) -> Option<String> {
+        let end = self.f.made.at.min(self.f.end);
+        let first = s.days.first().filter(|_| self.f.month.has(&s.added));
+        let on = Stamp {
+            d: first.map_or(s.added.d, |f| f.day),
+            ..s.added
+        };
+        (end - s.added.at < 2 * 86_400).then(|| self.on(&on))
+    }
+    /// Why there is no `figure` ("an uptime figure") of sites that were checked.
+    fn too_few(&self, sites: &[&Site], who: &str, figure: &str) -> String {
+        let began: Vec<_> = sites.iter().map(|s| self.began(s)).collect();
+        match &began[0] {
+            Some(d) if began.iter().all(|b| *b == began[0]) => {
+                format!("We started checking {who} on {d}, too recently for {figure}.")
+            }
+            _ => format!(
+                "We made too few checks of {who} {} for {figure}.",
+                self.when()
+            ),
+        }
+    }
+    /// What the few checks of these sites did show. Outages are told on their own.
+    fn seen(&self, sites: &[&Site]) -> String {
+        let (checks, up) = sites.iter().fold((0, 0), |(c, u), s| {
+            let t = totals(&s.days);
+            (c + t.0, u + t.1)
+        });
+        let was = if sites.len() == 1 {
+            "It was"
+        } else {
+            "They were"
+        };
+        let far = if self.f.so_far() { " so far" } else { "" };
+        if up == 0 {
+            format!(" {was} down at every check{far}.")
+        } else if sites.iter().any(|s| !s.outages.is_empty()) {
+            String::new()
+        } else if up == checks {
+            format!(" {was} up at every check{far}.")
+        } else {
+            format!(
+                " {was} down at {} of the {} checks{far}.",
+                int(checks - up),
+                int(checks)
+            )
+        }
+    }
+    /// In place of a figure these sites have too few checks for, or none.
+    fn no_figure(&self, sites: &[Site]) -> &'static str {
+        let mut seen = sites.iter().filter(|s| !s.days.is_empty()).peekable();
+        if seen.peek().is_none() {
+            "Not measured"
+        } else if seen.all(|s| self.began(s).is_some()) {
+            "Too early to say"
+        } else {
+            "Too few checks to say"
+        }
     }
     /// "in October", or how much of October a figure is about.
     fn before_span(&self, c: Cover) -> String {
@@ -426,11 +509,7 @@ impl Writer<'_> {
         let sites = &self.f.sites;
         let two = sites.len() > 1;
         let seen: Vec<&Site> = sites.iter().filter(|s| !s.days.is_empty()).collect();
-        let (checks, up) = seen.iter().fold((0, 0), |(c, u), s| {
-            let t = totals(&s.days);
-            (c + t.0, u + t.1)
-        });
-        if checks == 0 {
+        if seen.is_empty() {
             return format!(
                 "We have no checks of {} {}, so this report can't say how long {} up.",
                 if two { "these sites" } else { "the site" },
@@ -438,32 +517,55 @@ impl Writer<'_> {
                 if two { "they were" } else { "it was" }
             );
         }
-        let who = match (seen.len(), sites.len()) {
-            (_, 1) => "The site was".into(),
-            (2, 2) => "Both sites were".into(),
-            (a, b) if a == b => format!("All {b} sites were"),
-            (1, _) => format!("{} was", seen[0].name),
-            (a, b) => format!("{} of the {b} sites were", cap(&word(a))),
-        };
-        let covers: Vec<Cover> = seen.iter().map(|s| self.cover(s)).collect();
-        let since = match covers[0] {
-            Cover::Since(d) if covers.iter().all(|c| *c == covers[0]) => {
-                format!("since {}", self.day(d))
+        let (early, full): (Vec<&Site>, Vec<&Site>) = seen.iter().partition(|s| self.few(&s.days));
+        let covers: Vec<Cover> = full.iter().map(|s| self.cover(s)).collect();
+        let mut line = String::new();
+        if !full.is_empty() {
+            let (checks, up) = full.iter().fold((0, 0), |(c, u), s| {
+                let t = totals(&s.days);
+                (c + t.0, u + t.1)
+            });
+            let who = match (full.len(), sites.len()) {
+                (_, 1) => "The site was".into(),
+                (2, 2) => "Both sites were".into(),
+                (a, b) if a == b => format!("All {b} sites were"),
+                (1, _) => format!("{} was", full[0].name),
+                (a, b) => format!("{} of the {b} sites were", cap(&word(a))),
+            };
+            let since = match covers[0] {
+                Cover::Since(d) if covers.iter().all(|c| *c == covers[0]) => {
+                    format!("since {}", self.day(d))
+                }
+                _ => self.when(),
+            };
+            line = if up == 0 {
+                format!(
+                    "{who} down at every one of the {} checks we made {since}.",
+                    int(checks)
+                )
+            } else {
+                format!(
+                    "{who} up for {} of the {} checks we made {since}.",
+                    percent(up, checks),
+                    int(checks)
+                )
+            };
+        }
+        if !early.is_empty() {
+            let names = || early.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+            let who = match (early.len(), sites.len()) {
+                (_, 1) => "the site".into(),
+                (2, 2) => "both sites".into(),
+                (a, b) if a == b => format!("all {b} sites"),
+                (a, _) if a <= 3 => list(&names()),
+                (a, b) => format!("{} of the {b} sites", word(a)),
+            };
+            if !line.is_empty() {
+                line.push(' ');
             }
-            _ => self.when(),
-        };
-        let mut line = if up == 0 {
-            format!(
-                "{who} down at every one of the {} checks we made {since}.",
-                int(checks)
-            )
-        } else {
-            format!(
-                "{who} up for {} of the {} checks we made {since}.",
-                percent(up, checks),
-                int(checks)
-            )
-        };
+            line += &self.too_few(&early, &who, "an uptime figure");
+            line += &self.seen(&early);
+        }
         if seen.len() < sites.len() {
             line += &format!(
                 " We have no checks of {}.",
@@ -475,27 +577,28 @@ impl Writer<'_> {
             );
         }
         let out: Vec<&Outage> = sites.iter().flat_map(|s| &s.outages).collect();
-        if up > 0 && !out.is_empty() {
+        if seen.iter().any(|s| totals(&s.days).1 > 0) && !out.is_empty() {
             let total: i64 = out.iter().map(|o| self.inside(o)).sum();
             let unsure = out.iter().any(|o| o.cut || o.to.is_none());
             let hit: Vec<&Site> = sites.iter().filter(|s| !s.outages.is_empty()).collect();
             let short = out.iter().all(|o| self.inside(o) < 3570) && !unsure;
             line +=
                 &if two && sites.len() < 4 && short && sites.iter().all(|s| s.outages.len() == 1) {
-                    let mins: Vec<String> = out
-                        .iter()
-                        .map(|o| ((self.inside(o) + 30) / 60).max(1).to_string())
-                        .collect();
-                    format!(" Each was down once, for {} minutes.", list(&mins))
+                    let long: Vec<String> = out.iter().map(|o| long(self.inside(o))).collect();
+                    if long.iter().all(|l| *l == long[0]) {
+                        format!(" Each was down once, for {}.", long[0])
+                    } else {
+                        // "25 and 40 minutes".
+                        let mins: Vec<String> = long
+                            .iter()
+                            .map(|l| l.split(' ').next().unwrap_or(l).into())
+                            .collect();
+                        format!(" Each was down once, for {} minutes.", list(&mins))
+                    }
                 } else {
                     let who = if hit.len() > 1 && sites.len() > MANY {
                         format!("{} of them went down", cap(&word(hit.len())))
                     } else {
-                        let times = match out.len() {
-                            1 => "once".into(),
-                            2 => "twice".into(),
-                            n => format!("{n} times"),
-                        };
                         let who = if !two {
                             "It was".into()
                         } else if hit.len() == 1 {
@@ -503,7 +606,7 @@ impl Writer<'_> {
                         } else {
                             "They were".to_string()
                         };
-                        format!("{who} down {times}")
+                        format!("{who} down {}", times(out.len() as i64))
                     };
                     format!(
                         " {who}, for {}{}{}.",
@@ -554,13 +657,19 @@ impl Writer<'_> {
                     + &if back == bad {
                         format!(
                             "{} failed, and we put the old version{} back.",
-                            if bad == 1 { "It" } else { "All of them" },
+                            match bad {
+                                1 => "It",
+                                2 => "Both",
+                                _ => "All of them",
+                            },
                             s(bad)
                         )
                     } else if unsure > 0 {
                         "Not all of it went well.".into()
                     } else if bad == 1 {
                         "It isn't in place now.".to_string()
+                    } else if bad == 2 {
+                        "Neither is in place now.".into()
                     } else {
                         "None of them is in place now.".into()
                     }
@@ -568,10 +677,10 @@ impl Writer<'_> {
         }
         let mut line = format!("We made {}", many(good, "update"));
         if bad == 0 {
-            line += if good == 1 {
-                ", and it worked."
-            } else {
-                ", and every one of them worked."
+            line += match good {
+                1 => ", and it worked.",
+                2 => ", and both worked.",
+                _ => ", and every one of them worked.",
             };
             return Some(line);
         }
@@ -616,10 +725,8 @@ impl Writer<'_> {
         let sites = &self.f.sites;
         if all.is_empty() {
             let clear = sites.iter().filter(|s| Self::scanned(&s.security)).count();
-            let changed = sites.iter().any(|s| !s.security.changed.is_empty());
             return match clear {
                 0 => None,
-                _ if changed => None, // The site's own part says what differs.
                 n if n == sites.len() => Some("We found no known security problems.".into()),
                 1 => Some("We found no known security problems on the one site we checked.".into()),
                 n => Some(format!(
@@ -726,13 +833,15 @@ impl Writer<'_> {
         let unmeasured = || {
             if some {
                 format!("Not every site was measured in {}", self.prev)
+            } else if sites.iter().any(|s| !s.days_before.is_empty()) {
+                not("Too few checks")
             } else {
                 not("Not measured")
             }
         };
         let add = |f: fn(&Site) -> &Vec<Checked>| {
             sites.iter().fold((0, 0), |(c, u), s| {
-                let t = totals(f(s));
+                let t = totals(self.enough(f(s)));
                 (c + t.0, u + t.1)
             })
         };
@@ -741,7 +850,7 @@ impl Writer<'_> {
         let mut out = vec![row(
             "Uptime",
             if checks == 0 {
-                vec![little("Not measured")]
+                vec![little(self.no_figure(sites))]
             } else {
                 big(percent(up, checks))
             },
@@ -813,19 +922,30 @@ impl Writer<'_> {
             match old.len() {
                 0 if scans(|s| &s.security_before) => not("None"),
                 0 => not("Not checked"),
+                1 if old_open == 1 => format!("1 in {}, still open", self.prev),
+                n if old_open == n => format!("{n} in {}, {} still open", self.prev, every(n)),
                 n if old_open > 0 => format!("{n} in {}, {old_open} still open", self.prev),
                 1 => format!("1 in {}, fixed", self.prev),
-                2 => format!("2 in {}, both fixed", self.prev),
-                n => format!("{n} in {}, all fixed", self.prev),
+                n => format!("{n} in {}, {} fixed", self.prev, every(n)),
             },
         ));
 
-        let took = mean(sites.iter().filter_map(|s| speed(&s.days)));
-        let old = mean(sites.iter().filter_map(|s| speed(&s.days_before)));
+        let took = mean(sites.iter().filter_map(|s| speed(self.enough(&s.days))));
+        let old = mean(
+            sites
+                .iter()
+                .filter_map(|s| speed(self.enough(&s.days_before))),
+        );
         out.push(row(
             "Home page speed",
             took.map_or_else(
-                || vec![little("Not measured")],
+                || {
+                    vec![little(if checks == 0 {
+                        self.no_figure(sites)
+                    } else {
+                        "Not measured"
+                    })]
+                },
                 |t| {
                     vec![
                         Value {
@@ -883,28 +1003,28 @@ impl Writer<'_> {
         let mut rows: Vec<Vec<Cell>> = sites
             .iter()
             .map(|s| {
-                let (checks, up) = totals(&s.days);
+                let (checks, up) = totals(self.enough(&s.days));
                 let down: i64 = s.outages.iter().map(|o| self.inside(o)).sum();
                 vec![
                     small(bold(&s.name), bare(&s.url)),
-                    if checks == 0 {
-                        Cell::of(soft("Not measured"))
-                    } else {
-                        small(
-                            text(percent(up, checks)),
-                            if s.outages.is_empty() {
-                                String::new()
-                            } else {
-                                format!("down {}", long(down))
-                            },
-                        )
-                    },
+                    small(
+                        if checks == 0 {
+                            soft(self.no_figure(std::slice::from_ref(s)))
+                        } else {
+                            text(percent(up, checks))
+                        },
+                        if s.outages.is_empty() {
+                            String::new()
+                        } else {
+                            format!("down {}", long(down))
+                        },
+                    ),
                     cell(int(work(&s.updates).good.len() as i64)),
                     state(
                         &s.security.problems.iter().collect::<Vec<_>>(),
                         Self::scanned(&s.security),
                     ),
-                    cell(speed(&s.days).map_or_else(|| "–".into(), seconds)),
+                    cell(speed(self.enough(&s.days)).map_or_else(|| "–".into(), seconds)),
                 ]
             })
             .collect();
@@ -927,7 +1047,7 @@ impl Writer<'_> {
                 list(&counts)
             })),
             Cell::of(bold(
-                mean(sites.iter().filter_map(|s| speed(&s.days)))
+                mean(sites.iter().filter_map(|s| speed(self.enough(&s.days))))
                     .map_or_else(|| "–".into(), seconds),
             )),
         ]);
@@ -968,7 +1088,7 @@ impl Writer<'_> {
         let before = match self.cover_before(s) {
             Cover::None => format!(" There is no {} figure to compare with.", self.prev),
             c => {
-                let (n, u) = totals(&s.days_before);
+                let (n, u) = totals(self.enough(&s.days_before));
                 let p = percent(u, n);
                 match c {
                     Cover::Full => format!(" In {} it was {p}.", self.prev),
@@ -976,7 +1096,14 @@ impl Writer<'_> {
                 }
             }
         };
-        let first = if up == 0 {
+        let few = self.few(&s.days);
+        let first = if few {
+            let mut t = self.too_few(&[s], "the site", "an uptime figure") + &self.seen(&[s]);
+            if self.cover_before(s) != Cover::None {
+                t += &before;
+            }
+            vec![text(t)]
+        } else if up == 0 {
             vec![
                 bold(format!("Down at every one of {} checks", int(checks))),
                 text(format!("{since}.{before}")),
@@ -1030,7 +1157,7 @@ impl Writer<'_> {
         let mut out = section("Uptime", vec![]);
         out.groups.push(vec![say(first), strip]);
         if s.outages.is_empty() {
-            if down.is_empty() {
+            if down.is_empty() && !few {
                 out.groups[0].push(words(match c {
                     Cover::Full if !self.f.so_far() => "The site didn't go down this month.",
                     Cover::Full => "The site hasn't gone down this month.",
@@ -1136,6 +1263,15 @@ impl Writer<'_> {
                 self.on(on)
             )
         });
+        if self.few(&s.days) {
+            let mut parts = vec![say(vec![text(self.too_few(
+                &[s],
+                "the site",
+                "an average speed",
+            ))])];
+            parts.extend(phone.map(words));
+            return Some(section("Speed", parts));
+        }
         let pts = daily(&s.days);
         let mut runs = vec![
             text("The home page answered in "),
@@ -1158,7 +1294,7 @@ impl Writer<'_> {
             return Some(section("Speed", parts));
         }
         let c = self.cover_before(s);
-        let before = speed(&s.days_before);
+        let before = speed(self.enough(&s.days_before));
         match (before, c) {
             (Some(b), Cover::Full) => {
                 let d = ((b / 10.0).round() - (avg / 10.0).round()) / 100.0;
@@ -1236,7 +1372,7 @@ impl Writer<'_> {
         match of(Kind::WordPress) {
             0 => {}
             1 => kinds.push("WordPress itself".to_string()),
-            n => kinds.push(format!("WordPress itself ({n} times)")),
+            n => kinds.push(format!("WordPress itself ({})", times(n as i64))),
         }
         for (k, name) in [
             (Kind::Plugin, "plugin update"),
@@ -1248,6 +1384,9 @@ impl Writer<'_> {
         }
         let mut parts = vec![say(if w.good.is_empty() {
             vec![bold(format!("No update from {} is in place.", self.month))]
+        } else if kinds.len() == 1 && of(Kind::WordPress) == 0 {
+            // Not "1 update: 1 plugin update."
+            vec![bold(format!("{}.", kinds[0]))]
         } else {
             vec![
                 bold(many(w.good.len(), "update")),
@@ -1260,7 +1399,7 @@ impl Writer<'_> {
             let tried = if *tries == 1 {
                 format!("We tried it on {on}.")
             } else {
-                format!("We tried it {tries} times, last on {on}.")
+                format!("We tried it {}, last on {on}.", times(*tries as i64))
             };
             let (title, mut plain) = match how {
                 Bad::PutBack => (
@@ -1350,32 +1489,17 @@ impl Writer<'_> {
     /// "each day in November", "12 times in November".
     fn how_often(&self, scans: i64) -> String {
         let days = i64::from(self.f.last_day());
-        if scans * 10 >= days * 9 {
+        if days > 1 && scans > 1 && scans * 10 >= days * 9 {
             "each day".into()
         } else {
-            match scans {
-                1 => format!("once {}", self.when()),
-                n => format!("{} times {}", int(n), self.when()),
-            }
+            format!("{} {}", times(scans), self.when())
         }
     }
 
     fn security(&self, s: &Site) -> Section {
         let x = &s.security;
-        let changed = (!x.changed.is_empty()).then(|| {
-            let n = x.changed.len();
-            let names = if n > 5 {
-                format!("{n} plugins or WordPress files")
-            } else {
-                list(&x.changed)
-            };
-            words(format!(
-                "Files of {names} differ from the copies on WordPress.org. That can be a change somebody made on purpose, so it is worth a look."
-            ))
-        });
-        let mut parts = vec![];
         if x.problems.is_empty() {
-            parts.push(say(vec![text(if x.scans == 0 {
+            let line = if x.scans == 0 {
                 format!("We have no record of a security check {}.", self.when())
             } else if !Self::scanned(x) {
                 format!(
@@ -1387,9 +1511,8 @@ impl Writer<'_> {
                     "No known problems. We compared every plugin, the theme and WordPress with public lists of known problems {}.",
                     self.how_often(x.scans)
                 )
-            })]));
-            parts.extend(changed);
-            return section("Security", parts);
+            };
+            return section("Security", vec![say(vec![text(line)])]);
         }
         let n = x.problems.len();
         let o = x.problems.iter().filter(|p| open(p)).count();
@@ -1402,12 +1525,12 @@ impl Writer<'_> {
         } else {
             "found".into()
         };
-        parts.push(say(vec![bold(if o > 0 {
+        let mut parts = vec![say(vec![bold(if o > 0 {
             format!(
                 "{} problem{s_} {was}, {} still open.",
                 cap(&word(n)),
                 if o == n && n > 1 {
-                    "all".into()
+                    every(n).into()
                 } else if o == n {
                     "and".into()
                 } else {
@@ -1419,11 +1542,10 @@ impl Writer<'_> {
             format!(
                 "{} problem{s_} {was}, {} fixed.",
                 cap(&word(n)),
-                if n == 1 { "now" } else { "all" }
+                if n == 1 { "now" } else { every(n) }
             )
-        })]));
+        })])];
         parts.extend(x.problems.iter().map(|p| self.problem(s, p)));
-        parts.extend(changed);
         section("Security", parts)
     }
 
@@ -1616,7 +1738,12 @@ impl Writer<'_> {
             r
         };
         let signed = |d: i64, f: &dyn Fn(i64) -> String| {
-            format!("{}{}", if d < 0 { "−" } else { "+" }, f(d.abs()))
+            let sign = match d {
+                0 => "",
+                1.. => "+",
+                _ => "−",
+            };
+            format!("{sign}{}", f(d.abs()))
         };
         let cash = |v: i64| money::show(v, c);
         let (b, bn) = (before.unwrap_or(0), then.map_or(0, |t| t.orders));
@@ -1653,7 +1780,10 @@ impl Writer<'_> {
         let seo = s.seo_clicks.map(|n| {
             words(format!(
                 "AgentedSEO counted {} from Google in the 30 days before this report was made on {}, which is not the same as {}.",
-                many(n.max(0) as usize, "click"),
+                match n {
+                    ..=0 => "no clicks".into(),
+                    n => many(n as usize, "click"),
+                },
                 self.on(&self.f.made),
                 self.month
             ))
@@ -1681,7 +1811,7 @@ impl Writer<'_> {
         } else if x.clicks == 0 {
             vec![
                 text("Google showed the site "),
-                bold(many(x.shown as usize, "time")),
+                bold(times(x.shown)),
                 text(format!(" {}, and nobody clicked through.", self.when())),
             ]
         } else {
@@ -1697,11 +1827,16 @@ impl Writer<'_> {
             };
             vec![
                 text("People clicked through from Google "),
-                bold(many(x.clicks as usize, "time")),
+                bold(times(x.clicks)),
                 text(format!(
-                    "{change} Google showed the site {}, and {:.1}% of those led to a click.",
-                    many(x.shown as usize, "time"),
-                    x.clicks as f64 / x.shown as f64 * 100.0
+                    "{change} Google showed the site {}{}.",
+                    times(x.shown),
+                    if x.shown == 1 {
+                        String::new()
+                    } else {
+                        let share = x.clicks as f64 / x.shown as f64 * 100.0;
+                        format!(", and {share:.1}% of those led to a click")
+                    }
                 )),
             ]
         };
@@ -1744,9 +1879,12 @@ impl Writer<'_> {
         let total: i64 = checks.iter().sum();
         if self.c.on("uptime") {
             let mut t = format!(
-                "We load {} home page every {} minutes while our monitoring computer is on.",
+                "We load {} home page every {} while our monitoring computer is on.",
                 if two { "each" } else { "the" },
-                self.f.every
+                match self.f.every {
+                    1 => "minute".into(),
+                    n => many(n.max(0) as usize, "minute"),
+                }
             );
             let first = sites
                 .iter()
@@ -1757,9 +1895,14 @@ impl Writer<'_> {
             if total > 0 {
                 let each = two && checks.iter().all(|c| *c == checks[0]);
                 t += &format!(
-                    " That made {} checks{} from {first} to {last} {}.",
-                    int(if each { checks[0] } else { total }),
+                    " That made {}{} {} {}.",
+                    many(if each { checks[0] } else { total } as usize, "check"),
                     if each { " per site" } else { "" },
+                    if first == last {
+                        format!("on {last}")
+                    } else {
+                        format!("from {first} to {last}")
+                    },
                     self.month
                 );
                 t += &self.quiet(first, last);
@@ -1792,26 +1935,38 @@ impl Writer<'_> {
             }
             rows.push(("Updates", t));
         }
-        let scans: Vec<&Security> = sites.iter().map(|s| &s.security).collect();
-        if self.c.on("security") && scans.iter().any(|s| s.scans > 0) {
+        let scans: Vec<&Security> = sites
+            .iter()
+            .map(|s| &s.security)
+            .filter(|s| s.scans > 0)
+            .collect();
+        if self.c.on("security") && !scans.is_empty() {
             let (least, most) = (
                 scans.iter().map(|s| s.scans).min().unwrap_or(0),
                 scans.iter().map(|s| s.scans).max().unwrap_or(0),
             );
             let often = if self.how_often(least) == self.how_often(most) {
                 self.how_often(least)
+            } else if (least, most) == (1, 2) {
+                format!("once or twice {}", self.when())
             } else {
                 format!("{least} to {most} times {}", self.when())
             };
             let mut t = format!(
-                "Versions on {} site compared {often} with public lists of known problems.",
-                if two { "each" } else { "the" }
+                "Versions on {} compared {often} with public lists of known problems.",
+                match (scans.len(), sites.len()) {
+                    (_, 1) => "the site".into(),
+                    (a, b) if a == b => "each site".into(),
+                    (a, b) => format!("{} of the {} sites", word(a), word(b)),
+                }
             );
             if let Some(l) = scans.iter().filter_map(|s| s.last).max_by_key(|l| l.at) {
                 t += &format!(" The last check was on {}.", self.on(&l));
             }
             let partial: i64 = scans.iter().map(|s| s.partial).sum();
-            if partial > 0 {
+            if partial == scans.iter().map(|s| s.scans).sum::<i64>() {
+                t += " The lists didn't answer for everything.";
+            } else if partial > 0 {
                 t += &format!(
                     " In {} of them the lists didn't answer for everything.",
                     word(partial as usize)
@@ -1876,7 +2031,7 @@ impl Writer<'_> {
             .filter(|d| on(*d) == 0)
             .map(|d| d.to_string())
             .collect();
-        let full = 1440 / self.f.every.max(1);
+        let full = self.f.day_of_checks();
         let few: Vec<String> = days()
             .filter(|d| (1..full * 3 / 4).contains(&on(*d)))
             .map(|d| d.to_string())
@@ -2150,6 +2305,22 @@ pub fn misses(f: &Facts) -> Vec<Miss> {
                     why: why?.into(),
                 })
             })
+        })
+        .collect()
+}
+
+/// What differs from WordPress.org's copy on each site: (site, what). For the person
+/// making the report; a client can do nothing with it.
+pub fn differs(f: &Facts) -> Vec<(String, String)> {
+    let changed = f.sites.iter().filter(|s| !s.security.changed.is_empty());
+    changed
+        .map(|s| {
+            let mut what = s.security.changed.clone();
+            if what.len() > 5 {
+                let more = what.split_off(4).len();
+                what.push(format!("{more} more"));
+            }
+            (s.name.clone(), list(&what))
         })
         .collect()
 }
