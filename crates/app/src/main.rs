@@ -1601,10 +1601,11 @@ fn alert_hide(state: State<'_, AppCore>, id: i64, on: bool) -> Res<()> {
     core(&state)?.hide_alert(id, on).map_err(|e| e.to_string())
 }
 
+const TITLE_BAR: f64 = 40.0;
+
 /// The window's size on a screen with this much room, all in logical pixels: what the first
 /// steps are drawn for, or as much of it as fits under the title bar.
 fn window_size(width: f64, height: f64) -> (f64, f64) {
-    const TITLE_BAR: f64 = 40.0;
     (width.min(1280.0), (height - TITLE_BAR).min(800.0))
 }
 
@@ -1612,13 +1613,16 @@ fn fit_window(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main")
         && let Ok(Some(screen)) = w.primary_monitor()
     {
-        let room = screen
-            .work_area()
-            .size
-            .to_logical::<f64>(screen.scale_factor());
+        let scale = screen.scale_factor();
+        let room = screen.work_area().size.to_logical::<f64>(scale);
+        let corner = screen.work_area().position.to_logical::<f64>(scale);
         let (width, height) = window_size(room.width, room.height);
         let _ = w.set_size(tauri::LogicalSize::new(width, height));
-        let _ = w.center();
+        // Not `center()`: on Linux a window that was never shown has no size yet to centre by.
+        let _ = w.set_position(tauri::LogicalPosition::new(
+            corner.x + (room.width - width) / 2.0,
+            corner.y + ((room.height - height) / 2.0 - TITLE_BAR / 2.0).max(0.0),
+        ));
     }
 }
 
