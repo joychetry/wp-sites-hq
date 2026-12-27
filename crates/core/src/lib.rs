@@ -83,6 +83,8 @@ pub enum Changed {
     Alerts,
     /// A place alerts are sent to was changed, or something was sent there.
     Channels,
+    /// A backup began, moved on or ended.
+    Backups,
     /// The app was started again: bring its window forward.
     Show,
 }
@@ -99,6 +101,7 @@ impl Changed {
             Changed::Monitors => "monitors-changed",
             Changed::Alerts => "alerts-changed",
             Changed::Channels => "channels-changed",
+            Changed::Backups => "backups-changed",
             Changed::Show => "app-show",
         }
     }
@@ -190,6 +193,7 @@ pub struct Core {
     sending: tokio::sync::Mutex<()>,
     /// A message couldn't leave because nothing on the internet answered.
     cut_off: AtomicBool,
+    backups: backup::Backups,
     shutdown: Notify,
     /// Site work holds a read guard; `finish` takes the write guard.
     work: RwLock<()>,
@@ -240,6 +244,7 @@ impl Core {
             outbox: Default::default(),
             sending: tokio::sync::Mutex::new(()),
             cut_off: AtomicBool::new(false),
+            backups: Default::default(),
             shutdown: Notify::new(),
             work: RwLock::new(()),
             socket: Mutex::new(None),
