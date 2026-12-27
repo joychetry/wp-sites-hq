@@ -30,6 +30,10 @@ U=$CONTENT/uploads/proof
 
 # app HOME args...: the app's own code with its data in a folder of its own.
 app() { local h=$PROOF_DIR/$1; shift; mkdir -p "$h"; MONKS_HOME=$h MONKS_KEY_FILE=$h.key "$ACCEPTANCE" "$@"; }
+# gate RUN MOST: how many answers with content the site gives in all. given: how many it gave.
+gate() { echo "$1 $2" >"$PROOF_DIR/gate.new"; mv "$PROOF_DIR/gate.new" "$PROOF_DIR/gate"; [[ $1 == 1 || $1 == start ]] && echo 0 >"$PROOF_DIR/given"; return 0; }
+given() { cat "$PROOF_DIR/given" 2>/dev/null || echo 0; }
+gate start 999999999
 add() { app "$1" connect-oauth "$SITE" "$SITE_ROOT" 2>&1 | grep -q '^added' || { echo "FAIL $1 could not connect"; exit 1; }; }
 last() { tail -1 | jq -c "$1"; }
 short='{state, files, tables, rows, mb: (.bytes/1048576|floor), new_mb: (.new_bytes/1048576*10|floor/10), disk_mb: ((.on_disk // 0)/1048576|floor), seconds, peak_mb, message}'
@@ -45,6 +49,27 @@ for i in $(seq "$((MB / 2))"); do head -c 1048576 /dev/urandom >"$U/deep/$i.jpg"
 head -c 12000000 /dev/zero >"$U/zeros.bin"; : >"$U/empty"
 printf x >"$U/"$'bad\xff.txt'; printf x >"$U/deep/er/ünï \"'&.txt"; mkdir -m 710 "$U/deep/nothing"; printf x >"$CONTENT/cache/left-out"; ln -s big.bin "$U/link"
 chmod 600 "$U/empty"; touch -d '2001-02-03 04:05:06' "$U/empty"
+# Counts the answers with files or rows in them, and holds the ones after the gate back. In the backup like any other file.
+mkdir -p "$CONTENT/mu-plugins"
+cat >"$CONTENT/mu-plugins/proof-gate.php" <<PHP
+<?php
+\$proof = '$PROOF_DIR/';
+if ( preg_match( '/"name":"backup-read-(files|rows)"/', (string) file_get_contents( 'php://input' ) ) ) {
+	\$run = strtok( file_get_contents( \$proof . 'gate' ), ' ' );
+	for ( ;; ) {
+		list( \$now, \$most ) = explode( ' ', file_get_contents( \$proof . 'gate' ) );
+		if ( \$now !== \$run ) {
+			exit; // The app that asked was killed.
+		}
+		\$given = (int) file_get_contents( \$proof . 'given' );
+		if ( \$given < (int) \$most ) {
+			break;
+		}
+		usleep( 10000 );
+	}
+	file_put_contents( \$proof . 'given', \$given + 1 );
+}
+PHP
 curl -s "$SITE/" >/dev/null
 
 # --- The rebuilt site against the original
@@ -100,31 +125,39 @@ R=$(app a back-up "$SITE" "$PROOF_DIR/A"); echo "unbroken: $(last "$short" <<<"$
 check 'the backup is complete' "$(last .state <<<"$R")" '"complete"'
 check 'and says what is not in it' "$(last '[.notes[].title]' <<<"$R")" '~Links to other places'
 echo "  notes: $(last '[.notes[] | "\(.level): \(.title) (\(.names|length))"]' <<<"$R")"
-SECONDS_WHOLE=$(last .seconds <<<"$R")
+WHOLE=$(given)
 same unbroken "$PROOF_DIR/A" a
 printf more >>"$U/deep/1.jpg"; rm "$U/deep/2.jpg"; sql "UPDATE wp_posts SET post_content = CONCAT(post_content, '!') WHERE post_title LIKE 'Proof%7'; DELETE FROM wp_proof_log WHERE id % 1000 = 0"
 R=$(app a back-up "$SITE"); echo "second: $(last "$short" <<<"$R")"
 same second "$PROOF_DIR/A" a
 echo "checked: $(app a check-backup "$SITE" | last '{state, damaged, message, seconds, peak_mb}')"
 
-# --- Killed again and again
+# --- Killed again and again, each time a random way into its own tenth of the backup. The site counts what it handed out and
+# hands out no more than the next kill needs, so a fast computer can't be done before the last one.
 add b
-KILLED=0
-for i in $(seq "${KILLS:-10}"); do
-    # Spread over the time an unbroken one takes, and never the same twice.
-    wait=$(awk -v whole="$SECONDS_WHOLE" -v n="${KILLS:-10}" -v r="$RANDOM" 'BEGIN { printf "%.2f", 0.15 + 1.4 * whole / n * r / 32768 }')
+KILLED=0 N=${KILLS:-10}
+echo "  the unbroken one took $WHOLE answers with content"
+for i in $(seq "$N"); do
+    # Up to 95 %: what comes after the last answer is short.
+    at=$(awk -v whole="$WHOLE" -v n="$N" -v i="$i" -v r="$RANDOM" 'BEGIN { print 1 + int(0.95 * whole * (i - 1 + r / 32768) / n) }')
+    gate "$i" "$at"
     app b back-up "$SITE" "$PROOF_DIR/B" >"$PROOF_DIR/run" 2>&1 & job=$!
-    for _ in $(seq 100); do grep -q began "$PROOF_DIR/run" && break; sleep 0.05; done
-    grep -q began "$PROOF_DIR/run" || { cat "$PROOF_DIR/run"; check 'it starts again after a kill' no yes; break; }
-    sleep "$wait"
+    for _ in $(seq 6000); do
+        [[ $(given) -ge $at ]] && break
+        kill -0 "$job" 2>/dev/null || break
+        sleep 0.01
+    done
+    # Now it works on that answer, or waits for the next.
+    sleep "$(awk -v r="$RANDOM" 'BEGIN { printf "%.3f", 0.15 * r / 32768 }')"
     pid=$(pgrep -P "$job" -f "$ACCEPTANCE" || echo "$job")
     kill -KILL $pid 2>/dev/null && KILLED=$((KILLED + 1))
     wait "$job" 2>/dev/null
-    grep -q '"state"' "$PROOF_DIR/run" && { echo "  it was done before kill $i"; break; }
-    echo "  killed $i after ${wait}s: $(du -sm "$PROOF_DIR/B" | cut -f1) MB in the folder"
+    grep -q '"state"' "$PROOF_DIR/run" && { cat "$PROOF_DIR/run"; check "it still ran at kill $i" no yes; break; }
+    echo "  killed $i at answer $at of $WHOLE: $(du -sm "$PROOF_DIR/B" | cut -f1) MB in the folder"
 done
+gate open 999999999
 R=$(app b back-up "$SITE"); echo "after $KILLED kills: $(last "$short" <<<"$R")"
-check 'it was killed that often' "$KILLED" "${KILLS:-10}"
+check 'it was killed that often' "$KILLED" "$N"
 check 'killed at random points it still ends complete' "$(last .state <<<"$R")" '"complete"'
 check 'nothing half-done stays in the folder' "$(find "$PROOF_DIR/B" -name '*.progress' -o -name '*.part' -o -name '*.tmp')" ''
 same "after $KILLED kills" "$PROOF_DIR/B" b
