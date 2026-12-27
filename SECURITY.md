@@ -32,7 +32,8 @@ Updates for WP Sites HQ), so staying current is one click.
   and are always agents: they can read, change one site only where you turned on
   agent access and the site approves the change, and propose plans for many
   sites that run only after you confirm them in the window. An agent's plan
-  expires after 7 days.
+  expires after 7 days. Tools that other plugins add run with the agents' own
+  sign-in, never the app's, also when they only read.
 - **TLS.** Certificates are checked against your operating system's trust store.
 - **On each site.** Classic Monks uses OAuth 2.1 with PKCE, short-lived tokens
   and refresh-token rotation, logs every change, and can require approval for

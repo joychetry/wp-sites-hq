@@ -13,7 +13,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 const PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS: &str = "WP Sites HQ manages the person's WordPress sites. Start with sites_list. \
-Reading is always allowed. A change on one site runs only where the person gave AI agents access in the \
+Reading is always allowed, except with tools of other plugins (their names have an underscore): those \
+need AI agent access for the site, also to read. A change on one site runs only where the person gave AI agents access in the \
 WP Sites HQ app, and the site asks them to approve it first: give them the approval link, and after they \
 approve, call run_ability again with exactly the same arguments. For changes on many sites, use plan_changes: \
 the plan waits until the person confirms it in the WP Sites HQ app. You cannot confirm a plan yourself.";
@@ -38,7 +39,7 @@ fn tools() -> Value {
         {
             "name": "run_ability",
             "title": "Run a Classic Monks tool on one site",
-            "description": "Run one Classic Monks tool (from site_describe) on one site. Tools that only read run at once. A change runs only where the person gave AI agents access in the WP Sites HQ app, and the site asks them to approve it first: you get a link to give them; after they approve, call again with exactly the same arguments.",
+            "description": "Run one Classic Monks tool (from site_describe) on one site. Tools that only read run at once. A tool of another plugin (its name has an underscore) runs only where the person gave AI agents access, also to read, and only if the site allows that plugin for AI agents. A change runs only where the person gave AI agents access in the WP Sites HQ app, and the site asks them to approve it first: you get a link to give them; after they approve, call again with exactly the same arguments.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

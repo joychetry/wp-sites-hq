@@ -165,6 +165,10 @@ pub struct State {
     client_names: HashMap<String, String>,
     /// The human ticks "operator" on the consent page for AI agents' grant too.
     pub agent_operator: bool,
+    /// Tools the site knows but doesn't offer to the agents' grant.
+    pub no_agent_tools: Vec<&'static str>,
+    /// Tools that ran with the agents' grant.
+    pub agent_calls: Vec<String>,
     /// Changes by AI agents' grant waiting for approval: (op id, tool, arguments).
     pub pending: Vec<(i64, String, serde_json::Value)>,
     /// Approved on the site, not run yet.
@@ -283,6 +287,8 @@ impl Default for State {
             access_tokens: HashMap::new(),
             client_names: HashMap::new(),
             agent_operator: false,
+            no_agent_tools: Vec::new(),
+            agent_calls: Vec::new(),
             pending: Vec::new(),
             approved: Vec::new(),
         }
@@ -899,6 +905,12 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, Json(req): Json<serde_json::Value>
             json!({ "content": [{ "type": "text", "text": status.to_string() }], "structuredContent": status })
         }
         Some("tools/call")
+            if agent && s.no_agent_tools.iter().any(|n| req["params"]["name"] == *n) =>
+        {
+            let err = format!("Unknown tool: {}", req["params"]["name"].as_str().unwrap_or_default());
+            return Json(json!({ "jsonrpc": "2.0", "id": req["id"], "error": { "code": -32602, "message": err } })).into_response();
+        }
+        Some("tools/call")
             if PLUGIN_TOOLS
                 .iter()
                 .chain(SAFE_TOOLS)
@@ -939,6 +951,9 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, Json(req): Json<serde_json::Value>
                 }
             }
             s.calls.push((name.clone(), args.clone()));
+            if agent {
+                s.agent_calls.push(name.clone());
+            }
             let out = if s.fail_tool.as_deref() == Some(name.as_str()) {
                 Err("The update could not be installed.".to_string())
             } else if SAFE_TOOLS.iter().any(|(n, _)| *n == name) {

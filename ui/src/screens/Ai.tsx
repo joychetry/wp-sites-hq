@@ -308,7 +308,7 @@ function Access({ sites, full }: { sites: Site[]; full?: boolean }) {
       )}
       {full && (
         <p className="note" id="access-legend">
-          AI agents read every Classic Monks site. Where you turn on access, they may also change it, and the site asks you to approve each change first. Changes on many sites always wait for you under Plans to confirm.
+          AI agents read every Classic Monks site. Where you turn on access, they may also change it, and the site asks you to approve each change first. Tools that other plugins add need this access too, even to read. Changes on many sites always wait for you under Plans to confirm.
         </p>
       )}
       {sites.length === 0 ? (
