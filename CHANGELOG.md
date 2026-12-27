@@ -22,6 +22,11 @@ All notable changes to WP Sites HQ. The format follows
 - The app says when WordPress itself automatically updates a plugin or theme you hold back, and can turn that off for a plugin.
 - AI apps keep to the same rules and can't change them. `held` in their answers says which rule stops a change.
 - **AI apps can never back up or restore a site.** WP Sites HQ refuses every site tool called backup or restore when an AI app asks, and doesn't show them to it, whatever the site says about them. Bringing back an earlier version of a post still works as before.
+- **Backups.** Copy a site's files and database to this computer, encrypted. Start one under **Backups**; the next one copies only what changed. It goes on after a stop, a lost connection or a crash. Needs the WP Sites HQ plugin on the site.
+- Every backup is read back from the disk before it is called complete, and names what isn't in it and why. A backup something is missing from says **Not complete**.
+- **Recovery key.** The first backup makes one. Save it outside this computer: if the computer is lost, only that key opens your backups.
+- Choose the backup folder, also on another disk, before the first backup. The app leaves 100 MB free and deletes nothing by itself. Removing a site asks whether its backups go too.
+- Restoring a backup comes with the next update.
 - **Alerts.** The bell at the top lists what needs you until it is fixed: a site that is down, a known vulnerability, a certificate or domain close to its end, a site that needs a new sign-in. Each has one button to the place that fixes it.
 - Each problem is told once with a desktop notice, and new ones found together share one. A site that keeps going down and up is told as that, not each time. A certificate is told at 14 days, 3 days and when it has ended; a domain at 30 days, 7 days and when it has ended. The first start after this update tells everything already open in one notice.
 - Settings has a **Notices** card: a switch for each kind, and a test notice that says when your system blocks them. "Don't remind me" hides one problem until it is fixed.

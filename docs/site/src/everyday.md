@@ -82,6 +82,10 @@
   update deals with all of them. Open the row for the full list; those that need
   no account come first. It says which version your site is offered and how many
   known vulnerabilities that one still has.
+- **Backups** copies a site's files and database to this computer, encrypted, when you
+  ask for it. It says what isn't in a backup, and reads each one back from the disk. Save
+  the recovery key somewhere else: without this computer, only that key opens them. See
+  [Backups](backups.md).
 - **Reports** makes a monthly report for each client. Pick the month, choose
   **Make the report**, and see the pages as they will be saved. Beside them, choose
   what is in the report, write your note and what you suggest next, and set your

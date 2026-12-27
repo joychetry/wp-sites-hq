@@ -17,6 +17,12 @@ your content or your passwords.
   same file. The mail password, or the whole Slack or Discord address, is encrypted like
   a site's sign-in. It is never shown again, and it is not in exports, the activity log
   or the connection check's report. AI apps can't see where alerts go or send any.
+- Backups, if you make any: a site's files and its whole database, so also the names,
+  email addresses and orders of its users. They are encrypted (XChaCha20-Poly1305) in the
+  folder you choose, or in the app's data folder. The key is stored like a site's sign-in;
+  the recovery key you save is the same key in letters. Nothing goes to us. Readable
+  without the key are only the site's name and address, sizes and dates. Backups stay when you
+  remove a site, unless you choose to delete them too. AI apps can't see or open them.
 - The connection check's report. **Copy the report** puts it on your clipboard and
   nowhere else: you decide who gets it. It has the site's address, versions and
   what each step found, and no passwords, user names or sign-ins.

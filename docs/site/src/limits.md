@@ -49,10 +49,22 @@ Honest limits of a desktop app, and of this first beta:
   list (Settings) to move it; sign in to each site again on the new computer.
 - **No phone or network access.** WP Sites HQ listens only on your own
   computer. Read-only access from other devices may come later.
+- **Backups can't be put back yet.** The app makes, checks and deletes them;
+  restoring comes with the next update. Until then, keep your host's backups too.
+- **Backups start when you start them,** on this computer, with the app running. There is
+  no schedule yet, and nothing is deleted by itself.
+- **A backup is not of one moment.** A busy site changes while it is copied. Each table
+  is read in parts, so rows of two tables can be minutes apart. The app says how long
+  the database took and which tables have no key. For a shop, choose a quiet hour.
+- **Not everything on a site is in a backup:** links, folders outside WordPress, database
+  views and triggers, for example. [Backups](backups.md) has the list, and each backup
+  names what it left out.
+- **The backup folder can't be moved from the app yet.** Choose it before the first
+  backup.
 - **WordPress updates are checked but not undone.** A plugin or theme that breaks
   a page is put back. WordPress itself isn't: its update can change the
   database. The app says what broke and stops the other WordPress updates in that
-  job. Have a backup before you update WordPress.
+  job. Have a backup at your host before you update WordPress.
 - **An update window needs this computer on,** awake and online, with WP Sites HQ running.
   If it isn't, the updates wait for the next window and Alerts says so. Update windows
   use this computer's time zone, not the site's.
