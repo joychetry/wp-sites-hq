@@ -52,6 +52,157 @@ const seeReport = async (page: Page) => {
   await page.getByRole("region", { name: "Report text" }).waitFor();
 };
 
+/** The first steps up to the address, and what the app finds there. */
+const firstSite = (address = "cornerbakery.example", then?: (page: Page) => Promise<unknown>) => async (page: Page) => {
+  await page.getByRole("button", { name: "Add your first site" }).click();
+  await page.getByRole("textbox", { name: "Site address" }).fill(address);
+  await page.getByRole("button", { name: "Look at the site" }).click();
+  await page.locator(".way:not(.quiet), .busy").first().waitFor();
+  await then?.(page);
+};
+const press = (name: string | RegExp) => (page: Page) => page.getByRole("button", { name, exact: typeof name === "string" }).click();
+const basicMode = (password?: string) =>
+  firstSite(undefined, async (page) => {
+    await press("Use Basic mode instead")(page);
+    if (!password) return;
+    await page.getByRole("textbox", { name: "WordPress user name" }).fill("rosa");
+    await page.getByLabel("Application password", { exact: true }).fill(password);
+    await press("Connect in Basic mode")(page);
+    if (password === "wrong") await page.locator(".way .callout.danger").waitFor();
+  });
+const unlock = (password: string) =>
+  firstSite(undefined, async (page) => {
+    await page.getByRole("textbox", { name: "Folder username" }).fill("studio");
+    await page.getByLabel("Folder password", { exact: true }).fill(password);
+    await press("Unlock and look again")(page);
+    await page.locator(password === "wrong" ? ".way .callout.danger" : ".way .how").waitFor();
+  });
+const connect = firstSite(undefined, press("Open the sign-in page"));
+const readAll = async (page: Page) => {
+  await connect(page);
+  await page.getByRole("button", { name: "See what we found" }).and(page.locator(":enabled")).waitFor();
+};
+const found = async (page: Page) => {
+  await readAll(page);
+  await press("See what we found")(page);
+};
+const basicRead = async (page: Page) => {
+  await basicMode("abcd efgh")(page);
+  await page.getByRole("button", { name: "See what we found" }).and(page.locator(":enabled")).waitFor();
+};
+const importFile = (name: string, text: string) => async (page: Page) => {
+  await press("Import them from a file")(page);
+  await page.locator('input[type="file"]').setInputFiles({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
+  await page.locator(".import table, .import .alert").first().waitFor();
+};
+const testNotice = (saw: string) => async (page: Page) => {
+  await page.getByRole("switch", { name: "Start with this computer" }).click();
+  await press("Send a test notice")(page);
+  await page.getByText("Sent. Did you see it?").waitFor();
+  if (saw) await press(saw)(page);
+};
+const demo = (page: Page) => press("Look around with demo sites")(page).then(() => page.getByRole("region", { name: "Demo sites" }).waitFor());
+const demoAt = (name: string) => async (page: Page) => {
+  await demo(page);
+  await nav(name)(page);
+};
+
+/** The first steps, by the prototype's names (design/v1/onboarding.html#state=). */
+const FIRST: Screen[] = [
+  { name: "ob-welcome", fixture: "ob-welcome" },
+  { name: "ob-resume-site", fixture: "ob-at-site", open: (page) => page.getByText("Connect through the plugin").waitFor() },
+  { name: "ob-resume-read", fixture: "ob-at-read" },
+  { name: "ob-resume-found", fixture: "ob-at-found", open: (page) => page.locator(".fd").waitFor() },
+  { name: "ob-resume", fixture: "ob-at-watch" },
+  { name: "ob-resume-brand", fixture: "ob-at-brand" },
+  { name: "ob-addr", fixture: "ob-addr", open: press("Add your first site") },
+  {
+    name: "ob-addr-bad",
+    fixture: "ob-addr",
+    open: async (page) => {
+      await press("Add your first site")(page);
+      await page.getByRole("textbox", { name: "Site address" }).fill("corner bakery");
+      await press("Look at the site")(page);
+    },
+  },
+  { name: "ob-looking", fixture: "ob-looking", open: firstSite(undefined, (page) => page.getByText("Looking for the plugin").waitFor()) },
+  { name: "ob-plugin", fixture: "ob-plugin", open: firstSite(undefined, (page) => page.getByText("Connect through the plugin").waitFor()) },
+  { name: "ob-browser", fixture: "ob-browser", open: connect },
+  { name: "ob-cancelled", fixture: "ob-browser", open: async (page) => (await connect(page), press("Cancel the sign-in")(page)) },
+  { name: "ob-stillno", fixture: "ob-noplugin", open: firstSite(undefined, async (page) => (await press("Check again")(page), page.getByText("Still no answer from the plugin.").waitFor())) },
+  ...["noplugin", "off", "firewall", "moved", "notfound", "notwp", "oldwp", "cert", "down", "folder"].map((n) => ({
+    name: `ob-${n}`,
+    fixture: `ob-${n}`,
+    open: firstSite(undefined, (page) => page.locator(".way:not(.quiet)").waitFor()),
+  })),
+  { name: "ob-offline", fixture: "ob-offline-now", open: firstSite(undefined, (page) => page.getByText("This computer is offline").waitFor()) },
+  { name: "ob-basic", fixture: "ob-basic", open: basicMode() },
+  { name: "ob-basic-wrong", fixture: "ob-basic", open: basicMode("wrong") },
+  { name: "ob-connected", fixture: "ob-connected", open: async (page) => (await readAll(page), await press("Back")(page), page.getByText("What the app found").waitFor()) },
+  { name: "ob-folder-wrong", fixture: "ob-folder", open: unlock("wrong") },
+  { name: "ob-foldernoplugin", fixture: "ob-foldernoplugin", open: unlock("right") },
+  { name: "ob-read", fixture: "ob-read", open: async (page) => (await connect(page), page.getByText("Asking the site which versions it runs").waitFor()) },
+  { name: "ob-read-done", fixture: "ob-done-reading", open: readAll },
+  { name: "ob-read-partial", fixture: "ob-partial", open: readAll },
+  { name: "ob-read-basic", fixture: "ob-basic", open: basicRead },
+  { name: "ob-found", fixture: "ob-found", open: found },
+  { name: "ob-found-good", fixture: "ob-good", open: found },
+  { name: "ob-found-basic", fixture: "ob-basic", open: async (page) => (await basicRead(page), press("See what we found")(page)) },
+  { name: "ob-long", fixture: "ob-long", open: readAll },
+  { name: "ob-arabic", fixture: "ob-arabic", open: readAll },
+  { name: "ob-import", fixture: "ob-found", open: async (page) => (await found(page), press("Import them from a file")(page)) },
+  { name: "ob-import-review", fixture: "ob-found", open: async (page) => (await found(page), importFile("studio-sites.csv", "https://x.example")(page)) },
+  { name: "ob-import-bad", fixture: "ob-found", open: async (page) => (await found(page), importFile("contacts.csv", "name,phone")(page)) },
+  { name: "ob-watch", fixture: "ob-at-watch-now", open: async (page) => page.getByRole("button", { name: "Start again" }).waitFor() },
+  { name: "ob-watch-sent", fixture: "ob-at-watch", open: testNotice("") },
+  { name: "ob-watch-blocked", fixture: "ob-at-watch", open: testNotice("No") },
+  { name: "ob-watch-saw", fixture: "ob-at-watch", open: testNotice("Yes") },
+  {
+    name: "ob-watch-fail",
+    fixture: "ob-refused",
+    open: async (page) => {
+      await found(page);
+      await press("Continue")(page);
+      await page.getByRole("switch", { name: "Start with this computer" }).click();
+      await page.getByText("Your computer didn’t allow this.").waitFor();
+    },
+  },
+  {
+    name: "ob-brand",
+    fixture: "ob-found",
+    open: async (page) => {
+      await found(page);
+      await press("Continue")(page);
+      await press("Continue")(page);
+      await page.locator(".my-p img").waitFor();
+    },
+  },
+  {
+    name: "ob-brand-full",
+    fixture: "ob-at-brand",
+    open: async (page) => {
+      await page.getByRole("textbox", { name: "Business name" }).fill("Studio North");
+      await page.locator('input[type="file"]').setInputFiles({ name: "logo.svg", mimeType: "image/svg+xml", buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 172 32"><path fill="#2743b8" d="M0 2h28v28H0z"/><text x="38" y="23" font-family="sans-serif" font-size="19" font-weight="600">Studio North</text></svg>') });
+      await page.locator(".rp-logo").waitFor();
+      await page.locator(".my-p img").waitFor();
+    },
+  },
+  { name: "ob-done", fixture: "ob-done" },
+  { name: "ob-skipped", fixture: "ob-skipped" },
+  { name: "ob-hidden", fixture: "ob-done", open: press("Hide this list") },
+  { name: "ob-settings", fixture: "ob-done", open: async (page) => (await nav("Settings")(page), page.getByRole("switch", { name: "Show the setup list on Overview" }).scrollIntoViewIfNeeded()) },
+  { name: "ob-palette", fixture: "ob-done", open: async (page) => (await page.keyboard.press("Control+k"), page.keyboard.type("setup")) },
+  { name: "ob-first-updates", fixture: "ob-done", open: nav("Updates") },
+  { name: "ob-first-reports", fixture: "ob-done", open: nav("Reports") },
+  { name: "ob-first-ai", fixture: "ob-done", open: nav("AI") },
+  { name: "ob-demo", fixture: "ob-welcome", open: demo },
+  { name: "ob-demo-updates", fixture: "ob-welcome", open: demoAt("Updates") },
+  { name: "ob-demo-monitoring", fixture: "ob-welcome", open: demoAt("Monitoring") },
+  { name: "ob-demo-security", fixture: "ob-welcome", open: demoAt("Security") },
+  { name: "ob-demo-media", fixture: "ob-welcome", open: demoAt("Media") },
+  { name: "news", fixture: "news" },
+];
+
 export const SCREENS: Screen[] = [
   { name: "overview" },
   { name: "overview-empty", fixture: "empty" },
@@ -852,6 +1003,7 @@ export const SCREENS: Screen[] = [
   },
   { name: "loading", fixture: "loading" },
   { name: "error", fixture: "error" },
+  ...FIRST,
 ];
 
 /** Load the app with a theme and density already chosen, then open the screen. */
@@ -864,11 +1016,11 @@ export async function show(page: Page, s: Screen, theme: string, density = "comf
     [theme, density],
   );
   await page.goto(`/?fixture=${s.fixture ?? "fleet"}`);
-  await page.locator(".app").waitFor();
-  if (s.fixture !== "loading" && s.fixture !== "error") await page.locator(".body > *").first().waitFor();
+  await page.locator(".app, .ob").first().waitFor();
+  if (s.fixture !== "loading" && s.fixture !== "error") await page.locator(".body > *, .ob-main > *").first().waitFor();
   await s.open?.(page);
   // A page's code loads as its own chunk; its stand-in goes once the page is drawn.
-  if (s.fixture !== "loading" && s.fixture !== "error") await page.locator(".body > :not(.phead):not(.page-loading)").first().waitFor();
+  if (s.fixture !== "loading" && s.fixture !== "error") await page.locator(".body > :not(.phead):not(.page-loading), .ob-main > *").first().waitFor();
   await page.locator(".page-loading").waitFor({ state: "detached" });
   await page.evaluate(() => document.fonts.ready);
 }

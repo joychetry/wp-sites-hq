@@ -4,6 +4,7 @@ import { Component, useEffect, useRef, useState, useSyncExternalStore, type Reac
 import { createPortal } from "react-dom";
 import { Button, Details, Glyph, Icon, type GlyphName } from "./ui";
 import type { Site, Tone } from "../api";
+import { DEMO_SAYS } from "../start";
 
 type Action = { label: string; icon?: GlyphName; run: () => unknown };
 type Toast = { id: number; text: string; tone: Tone | "info"; undo?: () => unknown; action?: Action; stay?: boolean };
@@ -27,6 +28,8 @@ export const dismissAll = () => {
  * button (like Show in folder); with `stay`, it waits to be closed.
  */
 export function toast(text: string, opts: { tone?: Tone | "info"; undo?: () => unknown; action?: Action; stay?: boolean } = {}) {
+  // Nothing failed in the demo: whatever was tried, the answer is the same one.
+  if (text.endsWith(DEMO_SAYS)) [text, opts] = [DEMO_SAYS, { tone: "info" }];
   const t = { id: nextId++, text, tone: opts.tone ?? "ok", undo: opts.undo, action: opts.action, stay: opts.stay };
   toasts = [...toasts.slice(-2), t];
   emit();
@@ -125,11 +128,13 @@ export function Tooltips() {
       setTip(null);
     };
     const show = (el: HTMLElement) => {
+      // Gone, or without its tip, since the pointer came to rest on it.
+      if (!el.isConnected || !el.dataset.tip) return;
       const r = el.getBoundingClientRect();
       const up = r.bottom + 40 > innerHeight;
       owner.current = el;
       if (!el.hasAttribute("aria-describedby")) el.setAttribute("aria-describedby", "mc-tip");
-      setTip({ text: el.dataset.tip!, x: Math.min(Math.max(r.left + r.width / 2, 120), innerWidth - 120), y: up ? r.top - 6 : r.bottom + 6, up });
+      setTip({ text: el.dataset.tip, x: Math.min(Math.max(r.left + r.width / 2, 120), innerWidth - 120), y: up ? r.top - 6 : r.bottom + 6, up });
     };
     const over = (e: Event) => {
       const el = (e.target as Element).closest?.<HTMLElement>("[data-tip]");

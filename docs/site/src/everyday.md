@@ -4,6 +4,9 @@
   plugin, post and client is a few letters away.
 - **Overview** says what needs you today: sites down, updates, security
   problems, changes waiting for approval.
+- **Set up the rest when you like**, at the top of Overview, lists what is left:
+  your other sites, a client, a first report, an AI app. Each line is ticked when it is
+  really done. Hide it there; the switch in Settings brings it back.
 - **Updates** lists every update on every site. Tick what you want, review the
   plan (what changes on which site, from which version to which), then confirm
   and watch each change finish. Anything that fails says why, and only the

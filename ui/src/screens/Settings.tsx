@@ -9,6 +9,7 @@ import { Button, Glyph, type GlyphName } from "../components/ui";
 import { Sheet } from "../components/Sheet";
 import { toast } from "../components/feedback";
 import { Page } from "../components/page";
+import { useStart } from "../start";
 import { setTextSize, textSize, type Density, type ThemeChoice } from "../theme";
 import { day, dayTime } from "../format";
 
@@ -57,6 +58,26 @@ function ThisComputer() {
             Try again
           </Button>
         )}
+      </div>
+    </Card>
+  );
+}
+
+/** The first steps again, and their list on Overview. */
+function Setup() {
+  const { at, save } = useStart();
+  return (
+    <Card icon="check-circle" title="Setup list" id="set-setup">
+      <div className="dsrc">
+        <input type="checkbox" role="switch" id="su-show" checked={!at.hidden} onChange={(e) => save({ hidden: !e.target.checked })} />
+        <div>
+          <label htmlFor="su-show">Show the setup list on Overview</label>
+        </div>
+      </div>
+      <div className="row acts-row">
+        <Button small onClick={() => save({ step: "welcome", url: "", site_id: null, hidden: false })}>
+          Go through the first steps again
+        </Button>
       </div>
     </Card>
   );
@@ -487,6 +508,7 @@ export function Settings({ theme, setTheme, density, setDensity, onReports, onCh
             </div>
           </Card>
           <ThisComputer />
+          <Setup />
           <YourData />
           <AppUpdate s={rs.s} save={rs.save} saving={rs.busy} />
         </div>

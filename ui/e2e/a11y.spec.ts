@@ -640,3 +640,94 @@ test("hiding an alert keeps the rows above it still and moves focus to the next 
     expect(await page.evaluate(() => !!document.activeElement?.closest(".sheet"))).toBe(true);
   }
 });
+
+test.describe("first steps", () => {
+  const FIRST = SCREENS.filter((s) => s.name === "news" || (s.name.startsWith("ob-") && !s.name.startsWith("ob-demo-")));
+  // 1280 by 800 at 200%, the smallest window the app opens on.
+  test.describe("at 200% zoom", () => {
+    test.use({ viewport: { width: 640, height: 400 }, deviceScaleFactor: 2 });
+    test("nothing is lost sideways, and every step's buttons can be reached", async ({ page }) => {
+      test.setTimeout(180_000);
+      for (const s of FIRST) {
+        await show(page, s, "light");
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), s.name).toBeLessThanOrEqual(640);
+        const buttons = page.locator(".ob-main button:visible, .ob-foot button:visible, .wel button:visible");
+        for (const b of await buttons.all()) {
+          await b.scrollIntoViewIfNeeded();
+          await expect(b, `${s.name}: ${await b.textContent()}`).toBeInViewport({ ratio: 0.9 });
+        }
+      }
+    });
+  });
+
+  test("the whole way works from the keyboard, and every stop shows its ring", async ({ page }) => {
+    await show(page, SCREENS.find((s) => s.name === "ob-welcome")!, "light");
+    const tabTo = async (name: string | RegExp) => {
+      const is = (t: string) => (typeof name === "string" ? t === name : name.test(t));
+      for (let i = 0; i < 30; i++) {
+        await page.keyboard.press("Tab");
+        const at = await page.evaluate(() => {
+          const el = document.activeElement as HTMLElement;
+          el.getAnimations().forEach((a) => a.finish());
+          const own = getComputedStyle(el);
+          const label = el.getAttribute("aria-label") ?? (el as HTMLInputElement).labels?.[0]?.textContent ?? el.textContent ?? "";
+          return { label: label.trim(), ring: el === document.body || (el.matches(".input") && own.boxShadow.includes("3px")) || (own.outlineStyle !== "none" && parseFloat(own.outlineWidth) >= 2), hidden: !!el.closest("[inert]") };
+        });
+        expect(at.ring, `focus ring on ${at.label}`).toBe(true);
+        expect(at.hidden, at.label).toBe(false);
+        if (is(at.label)) return;
+      }
+      throw new Error(`Tab never reached ${name}`);
+    };
+    const go = async (name: string | RegExp, next: string | RegExp) => {
+      await tabTo(name);
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("heading", { name: next, level: 1 })).toBeFocused();
+    };
+    await go("Add your first site", "Add your site");
+    await tabTo("Site address");
+    await page.keyboard.type("cornerbakery.example");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: "Connect through the plugin" })).toBeFocused();
+    await go("Open the sign-in page", "Corner Bakery is read");
+    await go("See what we found", /known vulnerability/);
+    await go("Continue", "Keep watch while you work");
+    await go("Continue", "Put your name on client reports");
+    await tabTo("Save and finish");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("region", { name: /Set up the rest/ })).toBeVisible();
+  });
+
+  test("a screen reader reads each step from its place in the steps to its way on", async ({ page }) => {
+    await show(page, SCREENS.find((s) => s.name === "ob-welcome")!, "light");
+    const names = async () => (await page.locator("body").ariaSnapshot()).split("\n").map((l) => l.trim().replace(/^- /, ""));
+    const inOrder = (all: string[], want: RegExp[]) => {
+      let i = -1;
+      for (const w of want) {
+        const at = all.findIndex((l, n) => n > i && w.test(l));
+        expect(at, `${w} after line ${i} of\n${all.join("\n")}`).toBeGreaterThan(i);
+        i = at;
+      }
+    };
+    // The picture of the app is not read out: no second Overview, no demo site.
+    const welcome = await names();
+    inOrder(welcome, [/^main/, /heading "Every WordPress site you run, in one app"/, /button "Add your first site"/, /button "Look around with demo sites"/, /group "Theme"/, /No account needed/]);
+    expect(welcome.join("\n")).not.toMatch(/Overview|Harbour Dental/);
+    await show(page, SCREENS.find((s) => s.name === "ob-plugin")!, "light");
+    inOrder(await names(), [/list "Setup steps"/, /listitem.*Your site/, /^main/, /heading "Add your site"/, /textbox "Site address"/, /region "What the app found"/, /Home page/, /region "Connect through the plugin"/, /button "Open the sign-in page"/, /^contentinfo/, /button "Back"/, /button "Skip for now"/]);
+    await show(page, SCREENS.find((s) => s.name === "ob-found")!, "light");
+    inOrder(await names(), [/heading "Table Booker 2.3.1 has a known vulnerability"/, /button "Open Security"/, /updates waiting/, /The certificate is good/, /button "Import them from a file"/, /button "Skip the rest"/, /button "Continue"/]);
+  });
+
+  test("offline is noticed coming back, without a press", async ({ page, context }) => {
+    await context.addInitScript(() => localStorage.clear());
+    await page.goto("/?fixture=ob-offline");
+    await page.getByRole("button", { name: "Add your first site" }).click();
+    await context.setOffline(true);
+    await page.getByLabel("Site address").fill("cornerbakery.example");
+    await page.keyboard.press("Enter");
+    await page.getByRole("heading", { name: "This computer is offline" }).waitFor();
+    await context.setOffline(false);
+    await expect(page.getByRole("heading", { name: "Connect through the plugin" })).toBeVisible({ timeout: 10_000 });
+  });
+});

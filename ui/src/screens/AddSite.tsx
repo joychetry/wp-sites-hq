@@ -60,14 +60,16 @@ export function FolderFields({ value, onChange, autoFocus }: { value: Folder; on
 type Props = {
   /** Sign this site in again instead of adding a new one. */
   again?: Site;
+  /** A site from a list, signed in to for the first time: its address is known. */
+  first?: Site;
   /** What the form opens with: a fix from a connection check (components/ConnectionCheck.tsx). */
   use?: CheckUse;
   onClose: () => void;
   onDone: (site: Site) => void;
 };
 
-export function AddSite({ again, use, onClose, onDone }: Props) {
-  const [url, setUrl] = useState(again?.url ?? use?.url ?? "");
+export function AddSite({ again, first, use, onClose, onDone }: Props) {
+  const [url, setUrl] = useState(again?.url ?? first?.url ?? use?.url ?? "");
   const [mode, setMode] = useState<Mode>(again?.mode ?? use?.mode ?? "classic_monks");
   // Basic mode asks for the address first, then the sign-in (the design's two steps).
   const [step, setStep] = useState<1 | 2>(1);
@@ -259,6 +261,7 @@ export function AddSite({ again, use, onClose, onDone }: Props) {
   }
 
   const on = basic && step === 2 ? 2 : busy === "browser" ? 2 : 1;
+  const title = first ? `Sign in to ${first.name}` : "Add a site";
   const steps = (
     <ol className="jobsteps" aria-label="Steps">
       {["Address", "Sign in"].map((label, i) => (
@@ -277,7 +280,7 @@ export function AddSite({ again, use, onClose, onDone }: Props) {
       <>
         <Sheet
           dialog
-          title="Add a site"
+          title={title}
           steps={steps}
           onClose={close}
           footer={
@@ -316,7 +319,7 @@ export function AddSite({ again, use, onClose, onDone }: Props) {
     <>
       <Sheet
         dialog
-        title="Add a site"
+        title={title}
         steps={steps}
         onClose={close}
         footer={

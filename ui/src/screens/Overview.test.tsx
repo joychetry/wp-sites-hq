@@ -60,27 +60,15 @@ test("a connection with no tools says so and offers to sign in again; slow is on
   expect(panel).toHaveTextContent("Slow site is slow: the home page took 4.2 s. It still works.");
 });
 
-test("a new user gets three steps, then next steps that can be hidden for good", () => {
+test("without sites it says what to do first, and offers the demo", () => {
   const onAdd = vi.fn();
-  const onGo = vi.fn();
-  const { rerender } = render(<Overview sites={[]} onOpen={vi.fn()} onCheck={vi.fn()} onSignInAgain={vi.fn()} onAdd={onAdd} onGo={onGo} />);
-  const start = screen.getByRole("region", { name: "Getting started" });
-  fireEvent.click(within(start).getByRole("button", { name: /^Add a site/ }));
-  expect(start).toHaveTextContent("Press Ctrl K to search or run a command from any page.");
+  const onDemo = vi.fn();
+  render(<Overview sites={[]} onOpen={vi.fn()} onCheck={vi.fn()} onSignInAgain={vi.fn()} onAdd={onAdd} onGo={vi.fn()} onDemo={onDemo} />);
+  expect(screen.getByRole("heading", { name: "No sites yet" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Add your first site" }));
   expect(onAdd).toHaveBeenCalled();
-
-  localStorage.removeItem("mc-tips-hidden");
-  rerender(<Overview sites={[site()]} onOpen={vi.fn()} onCheck={vi.fn()} onSignInAgain={vi.fn()} onAdd={onAdd} onGo={onGo} />);
-  const next = screen.getByRole("region", { name: "Next steps" });
-  expect(next).toHaveTextContent("Add more sites: not done yet");
-  fireEvent.click(within(next).getByRole("button", { name: "Connect an AI app" }));
-  expect(onGo).toHaveBeenCalledWith("AI");
-  fireEvent.click(within(next).getByRole("button", { name: "Hide these steps" }));
-  expect(screen.queryByRole("region", { name: "Next steps" })).toBeNull();
-  expect(localStorage.getItem("mc-tips-hidden")).toBe("1");
-  localStorage.removeItem("mc-tips-hidden");
-  rerender(<Overview sites={[site(), site({ id: 2 }), site({ id: 3 })]} onOpen={vi.fn()} onCheck={vi.fn()} onSignInAgain={vi.fn()} onAdd={onAdd} onGo={onGo} />);
-  expect(screen.queryByRole("region", { name: "Next steps" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /demo sites/ }));
+  expect(onDemo).toHaveBeenCalled();
 });
 
 test("updates, plans and vulnerabilities each get one fix, and the latest changes split by who", async () => {

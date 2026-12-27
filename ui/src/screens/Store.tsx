@@ -5,7 +5,7 @@ import { Empty, Skeleton, toast } from "../components/feedback";
 import { Page, Toolbar } from "../components/page";
 import { SearchInput, Select } from "../components/controls";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../core";
 import "../styles/screens/store.css";
 import { api, hasTool, type Action, type Product, type ProductQuery, type Products, type Site, type StoreOverview } from "../api";
 import { Button, Glyph, Status } from "../components/ui";

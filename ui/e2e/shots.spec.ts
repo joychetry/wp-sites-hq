@@ -6,7 +6,7 @@ import { SCREENS, show } from "./screens";
 const dir = process.env.SHOTS ?? "";
 test.skip(!dir, "set SHOTS=<folder under ui/screenshots> to take screenshots");
 
-for (const s of SCREENS) {
+for (const s of SCREENS.filter((x) => !x.name.startsWith("ob-"))) {
   for (const theme of ["dark", "light"]) {
     for (const density of ["comfortable", "compact"]) {
       if (density === "compact" && (dir.endsWith("before") || !s.name.startsWith("sites"))) continue;
@@ -46,3 +46,20 @@ test.describe("960px wide", () => {
     }
   }
 });
+
+// The first steps, at the sizes the prototype was drawn at (design/v1/shots/onboarding).
+for (const [width, height] of [[960, 700], [1280, 800], [1440, 900]]) {
+  test.describe(`first steps ${width}px wide`, () => {
+    test.use({ viewport: { width, height } });
+    for (const s of SCREENS.filter((x) => x.name.startsWith("ob-") || x.name === "news")) {
+      for (const theme of ["light", "dark"]) {
+        const file = `${s.name.replace(/^ob-/, "")}-${width}-${theme}.png`;
+        test(file, async ({ page }) => {
+          test.skip(dir.endsWith("before"));
+          await show(page, s, theme);
+          await page.screenshot({ path: `screenshots/${dir}/${file}`, animations: "disabled" });
+        });
+      }
+    }
+  });
+}

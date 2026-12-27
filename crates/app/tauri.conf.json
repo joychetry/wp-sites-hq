@@ -13,7 +13,7 @@
     "windows": [
       {
         "title": "WP Sites HQ",
-        "width": 1200,
+        "width": 1280,
         "height": 800,
         "visible": false
       }
@@ -46,22 +46,42 @@
     ],
     "linux": {
       "deb": {
-        "section": "web"
+        "section": "web",
+        "desktopTemplate": "installer/linux/app.desktop.hbs",
+        "files": {
+          "/usr/share/metainfo/com.goodmonks.wpsiteshq.metainfo.xml": "installer/linux/com.goodmonks.wpsiteshq.metainfo.xml"
+        }
       },
       "rpm": {
-        "release": "1"
+        "release": "1",
+        "desktopTemplate": "installer/linux/app.desktop.hbs",
+        "files": {
+          "/usr/share/metainfo/com.goodmonks.wpsiteshq.metainfo.xml": "installer/linux/com.goodmonks.wpsiteshq.metainfo.xml"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/share/metainfo/com.goodmonks.wpsiteshq.metainfo.xml": "installer/linux/com.goodmonks.wpsiteshq.metainfo.xml"
+        }
       }
     },
     "macOS": {
       "minimumSystemVersion": "11.0",
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "dmg": {
+        "background": "installer/dmg-background.png"
+      }
     },
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "headerImage": "installer/nsis-header.bmp",
+        "sidebarImage": "installer/nsis-sidebar.bmp"
       },
       "wix": {
-        "upgradeCode": "31846e9c-5346-52e3-bfc7-26e37f98e414"
+        "upgradeCode": "31846e9c-5346-52e3-bfc7-26e37f98e414",
+        "bannerPath": "installer/wix-banner.bmp",
+        "dialogImagePath": "installer/wix-dialog.bmp"
       }
     }
   },

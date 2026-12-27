@@ -58,6 +58,11 @@ Your sites need WordPress 7.1 or newer. With the
 any other site connects in Basic mode (an application password) with fewer
 tools.
 
+The first start takes you through one site: it finds out how to connect, reads it
+once and shows what needs you. No site to hand? Look around with demo sites, which
+are made up and send nothing. Coming from another tool? Import your list from a CSV
+file or a MainWP export.
+
 Documentation: [docs/site](docs/site) (build it with `mdbook serve docs/site`).
 
 ## Build from source

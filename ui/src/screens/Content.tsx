@@ -6,7 +6,7 @@ import { Blocked } from "../components/blocked";
 import { Page, Toolbar } from "../components/page";
 import { SearchInput, Segmented, Select } from "../components/controls";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../core";
 import { api, contentBlocked, hasTool, type Action, type Listing, type PostType, type Site, type Summary, type Tone } from "../api";
 import { JobSheet, type PlanRow } from "../components/JobSheet";
 import { SiteTile } from "../components/SiteTile";

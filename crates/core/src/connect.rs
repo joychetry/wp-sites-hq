@@ -367,7 +367,9 @@ impl Core {
         };
         let f = folder_input(&f)?;
         let url = sites::url_string(&sites::normalize_url(input).map_err(plain)?);
-        if self.db(|c| sites::find_by_url(c, &url))?.is_some() {
+        if let Some(id) = self.db(|c| sites::find_by_url(c, &url))?
+            && !self.site(id)?.never_signed_in()
+        {
             return Err(plain("This site is already in WP Sites HQ."));
         }
         self.limits.folders.set(&url, &f.username, &f.password);
@@ -418,21 +420,28 @@ impl Core {
         }
     }
 
-    async fn start_add(&self, input: &str, existing: Option<i64>) -> Result<Url, SiteError> {
+    /// The address to sign in to, and the site it is already: one signing in again, or one from
+    /// a list that was never signed in to.
+    async fn start_add(
+        &self,
+        input: &str,
+        mut existing: Option<i64>,
+    ) -> Result<(Url, Option<i64>), SiteError> {
         let url = sites::normalize_url(input).map_err(plain)?;
         if existing.is_none()
-            && self
-                .db(|c| sites::find_by_url(c, &sites::url_string(&url)))?
-                .is_some()
+            && let Some(id) = self.db(|c| sites::find_by_url(c, &sites::url_string(&url)))?
         {
-            return Err(plain("This site is already in WP Sites HQ."));
+            if !self.site(id)?.never_signed_in() {
+                return Err(plain("This site is already in WP Sites HQ."));
+            }
+            existing = Some(id);
         }
         if let Some(v) = feed_version(&self.http, &self.limits, &url).await
             && !at_least_7_1(&v)
         {
             return Err(SiteError::TooOld(v));
         }
-        Ok(url)
+        Ok((url, existing))
     }
 
     /// Add a site by Classic Monks OAuth. `open` shows the sign-in page in the
@@ -473,7 +482,7 @@ impl Core {
         open: impl FnOnce(&str) -> std::io::Result<()>,
     ) -> Result<Site, SiteError> {
         let _work = self.working().await;
-        let url = self.start_add(input, existing).await?;
+        let (url, existing) = self.start_add(input, existing).await?;
         let key = url.as_str();
         let (d, client, tokens) = self.oauth_sign_in(&url, oauth::CLIENT_NAME, open).await?;
 
@@ -1006,7 +1015,7 @@ impl Core {
                 "Enter the WordPress user name and an application password.",
             ));
         }
-        let url = self.start_add(input, existing).await?;
+        let (url, existing) = self.start_add(input, existing).await?;
         let key = url.as_str();
         let root = self.rest_root(&url).await?;
         // WordPress itself reads only Authorization, which the folder password takes.
@@ -1197,6 +1206,11 @@ impl Core {
 
     /// The connection works, and the versions are fresh.
     async fn check_connection(&self, site: &Site) -> Result<(), SiteError> {
+        if site.never_signed_in() {
+            return Err(plain(
+                "Not signed in yet. Sign in to see its updates and work on it here.",
+            ));
+        }
         if site.sign_in_again {
             return Err(SiteError::SignInAgain);
         }
@@ -1334,6 +1348,7 @@ impl Core {
         let _work = self.working().await;
         let site = self.site(id)?;
         let (signed_out, message) = match site.mode {
+            _ if site.never_signed_in() => (true, "Removed.".to_string()),
             Mode::ClassicMonks => match self.revoke_grant(&site, Grant::Operator).await {
                 Ok(()) => (true, "Removed. WP Sites HQ signed out of the site.".to_string()),
                 Err(e) => (
@@ -1638,6 +1653,24 @@ mod tests {
         assert_eq!(s.name, "Test Site");
         assert_eq!(s.capabilities["operator"], true);
         assert_eq!(s.health, Health::Ok, "{}", s.health_detail);
+    }
+
+    #[tokio::test]
+    async fn a_site_from_a_list_is_signed_in_to_with_add_a_site() {
+        let site = TestSite::start().await;
+        let (_home, core) = core().await;
+        let list = format!("url,name,tags\n{},Bakery,shops\n", site.url);
+        let list = core.read_site_list(&list).unwrap();
+        assert_eq!(core.add_site_list(&list).unwrap(), 1);
+        let listed = core.sites().unwrap().remove(0);
+        core.check_connected(listed.id, None).await;
+        let s = core.site(listed.id).unwrap();
+        assert!(s.health_detail.starts_with("Not signed in yet."), "{s:?}");
+        let s = core.add_site_oauth(&site.url, browser).await.unwrap();
+        assert_eq!((s.id, s.tags.len()), (listed.id, 1));
+        assert!(!s.never_signed_in() && !s.sign_in_again);
+        let e = core.add_site_oauth(&site.url, browser).await.unwrap_err();
+        assert!(e.to_string().contains("already"), "{e}");
     }
 
     #[tokio::test]

@@ -21,6 +21,7 @@ const LOAD = {
   Reports: () => import("./screens/Reports"),
   Ai: () => import("./screens/Ai"),
   Settings: () => import("./screens/Settings"),
+  News: () => import("./screens/News"),
 };
 type Chunk = keyof typeof LOAD;
 
@@ -45,6 +46,7 @@ export const SCREENS = {
   Reports: screen(LOAD.Reports, "Reports"),
   Ai: screen(LOAD.Ai, "Ai"),
   Settings: screen(LOAD.Settings, "Settings"),
+  News: screen(LOAD.News, "News"),
 };
 
 // Sidebar names to chunks.

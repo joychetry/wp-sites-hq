@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>com.goodmonks.wpsiteshq</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>WP Sites HQ</name>
+  <summary>Every WordPress site you run, in one app</summary>
+  <developer id="com.goodmonks">
+    <name>Good Monks</name>
+  </developer>
+  <description>
+    <p>Manage many WordPress sites from one app on your computer. See which sites are down, out of date or unsafe, and fix them from one place. Free, open source, nothing to host.</p>
+    <ul>
+      <li>Update WordPress, plugins and themes, with a check of the pages you choose before and after</li>
+      <li>Watch uptime, speed, certificates, domains and known vulnerabilities while the app runs</li>
+      <li>Edit content, media, users and comments</li>
+      <li>Make client reports with your own branding</li>
+      <li>Let AI agents plan work that you confirm</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">WP Sites HQ.desktop</launchable>
+  <icon type="stock">wp-sites-hq</icon>
+  <categories>
+    <category>Utility</category>
+  </categories>
+  <keywords>
+    <keyword>WordPress</keyword>
+    <keyword>monitoring</keyword>
+    <keyword>updates</keyword>
+  </keywords>
+  <url type="homepage">https://wpsiteshq.com</url>
+  <url type="bugtracker">https://github.com/joychetry/wp-sites-hq/issues</url>
+  <url type="vcs-browser">https://github.com/joychetry/wp-sites-hq</url>
+  <provides>
+    <binary>wp-sites-hq</binary>
+    <binary>wpshq</binary>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+</component>

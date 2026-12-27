@@ -5,7 +5,7 @@ import { dismiss, Empty, toast } from "../components/feedback";
 import { useConnectPlugin } from "../components/blocked";
 import { Combobox, SearchInput, Select, TagInput } from "../components/controls";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ago, api, basicPluginNote, connectionLabel, connectorInfo, connectorOf, hasTool, NO_TOOLS, oldPlugin, noteOf, noTools, siteStatus, useInventory, type Folder, type Item, type PluginZip, type Site } from "../api";
+import { ago, api, basicPluginNote, connectionLabel, connectorInfo, connectorOf, hasTool, NO_TOOLS, oldPlugin, noteOf, neverSignedIn, noTools, signInWord, siteStatus, useInventory, type Folder, type Item, type PluginZip, type Site } from "../api";
 import { AddSiteButton, Button, Glyph, HeadActions, Kbd, Logo, Status } from "../components/ui";
 import { SiteStatus, SiteTile } from "../components/SiteTile";
 import { Page, SidePanel, Toolbar } from "../components/page";
@@ -357,7 +357,7 @@ export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain
                             Each action keeps its own icon, and Open the site always sits in the right-hand slot. */}
                         <span className="rowacts">
                           {again ? (
-                            <button type="button" className="icon-btn" tabIndex={-1} aria-label={`Sign in to ${s.name} again`} data-tip="Sign in again" onClick={() => onSignInAgain(s)}>
+                            <button type="button" className="icon-btn" tabIndex={-1} aria-label={neverSignedIn(s) ? `Sign in to ${s.name}` : `Sign in to ${s.name} again`} data-tip={signInWord(s)} onClick={() => onSignInAgain(s)}>
                               <Glyph name="login" />
                             </button>
                           ) : s.health === "down" ? (
@@ -576,7 +576,7 @@ function Inspector({ site: s, woo, groups, allTags, updates, connector, onCheck,
       <section>
         {again ? (
           <Button kind="primary" arrow className="block" onClick={onSignInAgain}>
-            Sign in again
+            {signInWord(s)}
           </Button>
         ) : (
           canLogin && (
@@ -641,7 +641,7 @@ function Inspector({ site: s, woo, groups, allTags, updates, connector, onCheck,
               {s.health === "down" ? (
                 attention(s)
               ) : s.sign_in_again ? (
-                "Sign-in expired. Sign in again to work on this site."
+                neverSignedIn(s) ? attention(s) : "Sign-in expired. Sign in again to work on this site."
               ) : siteStatus(s).was ? (
                 "The home page didn't load. Trying again before calling it down."
               ) : noteOf(s) ? (

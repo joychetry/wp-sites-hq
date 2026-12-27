@@ -16,6 +16,13 @@ your content or your passwords.
 - The connection check's report. **Copy the report** puts it on your clipboard and
   nowhere else: you decide who gets it. It has the site's address, versions and
   what each step found, and no passwords, user names or sign-ins.
+- Where you are in the first steps: the step, the site's address, and which notes you
+  have read. It is in the same file, and never includes a password.
+- The demo sites are made up and exist only in the window while you look at them.
+  Nothing about them is saved, sent, or visible to AI apps.
+- A list of sites you import is read on this computer. Only addresses, names, tags
+  and clients are taken from it. Any other column, such as a password or key, is
+  never kept, shown or logged.
 - Reports and exports you save, in your Downloads folder (a report goes to
   Documents if you choose that when Downloads can't take it). Reports are made on
   this computer; nothing is sent or downloaded to make one. Exports never contain

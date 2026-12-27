@@ -365,3 +365,22 @@ test("a number box with one limit names it", () => {
   rerender(<NumberInput aria-label="Count" value="0" min={1} onChange={() => {}} />);
   expect(box).toHaveAccessibleDescription("Write a number of 1 or more.");
 });
+
+test("an element that loses its tip while the pointer rests on it shows no empty tooltip", async () => {
+  vi.useFakeTimers();
+  try {
+    render(
+      <>
+        <button data-tip="Copy">C</button>
+        <Tooltips />
+      </>,
+    );
+    const b = screen.getByRole("button");
+    fireEvent.pointerOver(b);
+    b.removeAttribute("data-tip");
+    act(() => void vi.advanceTimersByTime(500));
+    expect(screen.getByRole("tooltip", { hidden: true })).not.toHaveClass("on");
+  } finally {
+    vi.useRealTimers();
+  }
+});

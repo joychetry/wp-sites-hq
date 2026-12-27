@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Typed calls to the core through Tauri commands (the window is the operator).
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { invoke, listen } from "./core";
 import { ago } from "./format";
 
 export { ago };
@@ -90,6 +89,24 @@ export type CheckAsk = { url?: string; siteId?: number; folder?: Folder; basic?:
 export type Folder = { username: string; password: string };
 
 /** The WP Sites HQ plugin saved on this computer. */
+/** Where a person is in the first steps (crates/core/src/onboarding.rs). */
+export type Step = "welcome" | "site" | "read" | "found" | "watch" | "brand" | "done";
+export type Onboarding = {
+  step: Step;
+  url: string;
+  site_id: number | null;
+  /** An earlier version made this data folder, and "What's new" was not read yet. */
+  news: boolean;
+  /** The setup list on Overview is hidden. */
+  hidden: boolean;
+  /** Pages whose first-visit note was read. */
+  seen: string[];
+  /** An AI app has reached WP Sites HQ. The core's own answer. */
+  agent: boolean;
+};
+/** One line of a list of sites: never more than these columns of the file. */
+export type ListLine = { line: number; url: string; name: string; tags: string[]; client: string; fit: "ready" | "here" | "twice" | "not_address" };
+
 export type PluginZip = { version: string; path: string };
 
 export type Client = { id: number; name: string; email: string; notes: string };
@@ -695,9 +712,16 @@ export const api = {
   hideAlert: (id: number, on: boolean) => invoke<void>("alert_hide", { id, on }),
   /** Rejects with what to do when the system shows no notices. */
   testNotice: () => invoke<void>("notice_test"),
+  /** Whether the system's notification settings can be opened from here; `open` opens them. */
+  noticeSettings: (open: boolean) => invoke<boolean>("notice_settings_open", { open }),
   /** Saves into Downloads; returns the file's path. */
   exportSites: (csv: boolean) => invoke<string>("sites_export", { csv }),
   importSites: (text: string) => invoke<Imported>("sites_import", { text }),
+  /** What a CSV file or a MainWP export holds; nothing is added yet. */
+  readSiteList: (text: string) => invoke<ListLine[]>("site_list_read", { text }),
+  addSiteList: (list: ListLine[]) => invoke<number>("site_list_add", { list }),
+  onboarding: () => invoke<Onboarding | null>("onboarding_get"),
+  saveOnboarding: (at: Onboarding) => invoke<Onboarding | null>("onboarding_save", { at }),
   showFile: (path: string) => invoke<void>("file_show", { path }),
   bundles: () => invoke<Bundle[]>("bundles_list"),
   saveBundle: (bundle: Bundle) => invoke<Bundle>("bundle_save", { bundle }),
@@ -718,7 +742,10 @@ export const api = {
   pastReports: () => invoke<PastReport[]>("reports_list"),
   setReportBranding: (client: number, own: boolean) => invoke<ReportBranding>("report_own_branding", { client, own }),
   setReportLogo: (client: number | null, data: string | null) => invoke<ReportLogo | null>("report_logo", { client, data }),
-  reportExample: () => invoke<string>("report_example"),
+  /** The first page of a made-up report, with this branding when given. */
+  reportExample: (branding?: ReportBranding) => invoke<string>("report_example", branding && { branding }),
+  /** The branding every client's report starts from. */
+  reportBranding: () => invoke<ReportBranding>("report_branding"),
   openFile: (path: string) => invoke<void>("file_open", { path }),
   gscStatus: () => read<GscStatus>("gsc_status"),
   gscSetClient: (id: string, secret: string) => invoke<GscStatus>("gsc_set_client", { id, secret }),
@@ -750,7 +777,7 @@ export function hasTool(s: Site, tool: string): boolean {
 
 /** Why this site's users or comments can't be managed here now, or null. Basic mode uses core REST. */
 export function peopleBlocked(s: Site, tool: string): string | null {
-  if (s.sign_in_again) return "The sign-in for this site expired. Sign in again to work on it here.";
+  if (s.sign_in_again) return SIGN_IN(s);
   if (noTools(s)) return "WP Sites HQ was given no permissions on this site. Sign in again and allow what it may do.";
   if (s.mode === "classic_monks" && !hasTool(s, tool)) return "WP Sites HQ isn't allowed to change users and comments here. Sign in again and allow them.";
   return null;
@@ -776,7 +803,7 @@ export function basicPluginNote(p?: Item): string | null {
 /** Why Classic Monks itself can't be managed on this site, or null. `inv` is the site's inventory. */
 export function cmBlocked(s: Site, inv?: Inventory | null): string | null {
   if (s.mode === "basic") return basicPluginNote(connectorOf(inv)) ?? "This site doesn't have Classic Monks. It's connected in Basic mode.";
-  if (s.sign_in_again) return "The sign-in for this site expired. Sign in again to work on it here.";
+  if (s.sign_in_again) return SIGN_IN(s);
   if (noTools(s)) return "WP Sites HQ was given no permissions on this site. Sign in again and allow what it may do.";
   if (!hasTool(s, "get-features")) return "WP Sites HQ isn't allowed to change Classic Monks here. Sign in again and allow it.";
   return null;
@@ -784,7 +811,7 @@ export function cmBlocked(s: Site, inv?: Inventory | null): string | null {
 
 /** Why this site's content can't be managed here now, or null. */
 export function contentBlocked(s: Site): string | null {
-  if (s.sign_in_again) return "The sign-in for this site expired. Sign in again to work on it here.";
+  if (s.sign_in_again) return SIGN_IN(s);
   if (noTools(s)) return "WP Sites HQ was given no permissions on this site. Sign in again and allow what it may do.";
   const tools = s.capabilities.abilities;
   if (s.mode === "classic_monks" && !(Array.isArray(tools) && tools.includes("list-post-types")))
@@ -923,7 +950,7 @@ export function can(s: Site, what: Action["do"], tool = TOOL[what]): boolean {
 
 /** Sites that can't be changed now, and why, in a few words. */
 export function blocked(s: Site, inv: SiteInventory | undefined): string | null {
-  if (s.sign_in_again) return "The sign-in for this site expired. Sign in again to work on it here.";
+  if (s.sign_in_again) return SIGN_IN(s);
   if (s.health === "down") return "Down when last checked. Check the site first.";
   if (noTools(s)) return "WP Sites HQ was given no permissions on this site. Sign in again and allow what it may do.";
   if (!inv) return "Not read yet. Check the site.";
@@ -962,6 +989,15 @@ export function useSites() {
 
 export type Tone = "ok" | "warning" | "danger" | "unknown";
 
+/** Added from a list, and still to be signed in to for the first time. */
+export const neverSignedIn = (s: Site) => s.sign_in_again && s.api_url === "";
+
+/** The button that signs a site in. */
+export const signInWord = (s: Site) => (neverSignedIn(s) ? "Sign in" : "Sign in again");
+
+const SIGN_IN = (s: Site) =>
+  neverSignedIn(s) ? "You haven't signed in to this site yet. Sign in to work on it here." : "The sign-in for this site expired. Sign in again to work on it here.";
+
 /** Connected with Classic Monks, but the sign-in ticked no tool groups, so it can't do anything. */
 export function noTools(s: Site): boolean {
   const tools = s.capabilities.abilities;
@@ -988,6 +1024,7 @@ export const lastSettled = (m: Monitor) => (m.up == null ? "Not checked before" 
 /** What the status column says about a site; `was`: the last settled state, while it is checked again. */
 export function siteStatus(s: Site): { tone: Tone; label: string; was?: string } {
   if (s.health === "down") return { tone: "danger", label: "Down" };
+  if (neverSignedIn(s)) return { tone: "unknown", label: "Not signed in" };
   if (s.sign_in_again) return { tone: "warning", label: "Sign-in expired" };
   if (noTools(s)) return { tone: "warning", label: "No tools yet" };
   if (s.monitor && checkingAgain(s.monitor)) return { tone: "unknown", label: "Checking again", was: lastSettled(s.monitor) };

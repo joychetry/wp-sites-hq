@@ -1,7 +1,47 @@
 # Add your first site
 
-Open WP Sites HQ and choose **Add a site** (or press `a` on Sites). Write the
-site's address, like `https://example.com`.
+The first time you open WP Sites HQ it takes you through this. To add another
+site later, choose **Add a site** (or press `a` on Sites).
+
+## The first time
+
+1. **Add your first site.** Write its address and press **Look at the site**. The
+   app opens the home page as a visitor would and shows what it finds: whether the
+   site answers, its WordPress version, the plugin, and anything in the way. Beside
+   that is the one way in that fits: sign in through the plugin, install the plugin
+   first, use Basic mode, or fix what stops it. Nothing on the site is changed.
+2. **First check.** The home page, the updates and the known vulnerabilities are
+   read once. You can go on before it is over.
+3. **What we found.** The most important thing first, with a button to where you
+   deal with it.
+4. **Keep watch.** Whether the app starts with your computer, and whether it tells
+   you when a site goes down. **Send a test notice** shows if your computer lets
+   notices through.
+5. **Your reports.** Your name, logo and colour for client reports. Optional.
+
+Every step can be skipped, and you can close the window at any of them: the next
+start carries on there. **Go through the first steps again** is in Settings, under
+**Setup list**.
+
+### Look around with demo sites
+
+No site to hand? **Look around with demo sites** shows the app with five made-up
+sites. A bar says so on every page. They exist only while you look: nothing is saved
+or sent, AI apps can't see them, and your own sites are not on screen until you
+leave. Pages that need a site that answers, such as Content and Reports, say so
+instead.
+
+### Import a list of sites
+
+Choose **Import a list** in the setup list on Overview, or **Import a list of sites**
+in the search box. It reads a CSV file with one site on each line, or the file
+MainWP makes under Export Sites. You see each line before anything is added. Only
+addresses, names, tags and clients are read: passwords and keys in such a file are
+never kept or shown. Then sign in to each site from Sites.
+
+## Add a site
+
+Write the site's address, like `https://example.com`.
 
 ## With Classic Monks
 

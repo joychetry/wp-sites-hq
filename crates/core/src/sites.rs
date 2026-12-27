@@ -109,6 +109,13 @@ pub struct Site {
     pub check_pages: Vec<String>,
 }
 
+impl Site {
+    /// Added from a list and still to be signed in to for the first time.
+    pub fn never_signed_in(&self) -> bool {
+        self.api_url.is_empty()
+    }
+}
+
 /// What a connect step learned about a site.
 #[derive(Debug, Clone, Default)]
 pub struct Details {

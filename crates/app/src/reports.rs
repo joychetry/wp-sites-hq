@@ -237,7 +237,15 @@ pub async fn report_logo(
 }
 
 /// The first page of an example, to show what a report is before there is a client.
+/// `branding`: a person trying their own name, colour and logo on it.
 #[tauri::command]
-pub async fn report_example() -> Res<String> {
-    blocking(monks_report::example).await
+pub async fn report_example(branding: Option<Branding>) -> Res<String> {
+    blocking(move || monks_report::example(branding)).await
+}
+
+/// The branding every client's report starts from, with its logo.
+#[tauri::command]
+pub fn report_branding(state: State<'_, AppCore>) -> Res<Branding> {
+    let (branding, _) = core(&state)?.report_branding(None).map_err(said)?;
+    Ok(branding)
 }

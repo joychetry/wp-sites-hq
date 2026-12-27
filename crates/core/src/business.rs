@@ -130,7 +130,7 @@ pub struct Imported {
 }
 
 /// The largest file Import reads.
-const MAX_IMPORT: usize = 5 * 1024 * 1024;
+pub(crate) const MAX_IMPORT: usize = 5 * 1024 * 1024;
 const CSV_HEADER: [&str; 6] = ["url", "name", "mode", "group", "tags", "client"];
 
 fn is_day(s: &str) -> bool {
@@ -164,7 +164,7 @@ fn check_cost(c: &Cost) -> Result<(), SiteError> {
     Ok(())
 }
 
-fn clean_client(c: &Client) -> Result<Client, SiteError> {
+pub(crate) fn clean_client(c: &Client) -> Result<Client, SiteError> {
     let name = c.name.trim();
     if name.is_empty() || name.chars().count() > 120 {
         return Err(plain("Give the client a name of up to 120 characters."));
@@ -187,7 +187,7 @@ fn client_id(conn: &Connection, name: &str) -> rusqlite::Result<Option<i64>> {
 }
 
 /// The client's id, adding the client if it's new. Returns (id, added).
-fn ensure_client(conn: &Connection, name: &str) -> rusqlite::Result<(i64, bool)> {
+pub(crate) fn ensure_client(conn: &Connection, name: &str) -> rusqlite::Result<(i64, bool)> {
     if let Some(id) = client_id(conn, name)? {
         return Ok((id, false));
     }
@@ -289,7 +289,7 @@ fn csv_field(s: &str) -> String {
 }
 
 /// CSV rows (RFC 4180: quotes, doubled quotes, line breaks inside quotes).
-pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
+pub fn parse_csv(text: &str, comma: char) -> Vec<Vec<String>> {
     let (mut rows, mut row, mut field) = (Vec::new(), Vec::new(), String::new());
     let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
     let mut quoted = false;
@@ -302,7 +302,7 @@ pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
             (true, '"') => quoted = false,
             (true, c) => field.push(c),
             (false, '"') if field.is_empty() => quoted = true,
-            (false, ',') => row.push(std::mem::take(&mut field)),
+            (false, c) if c == comma => row.push(std::mem::take(&mut field)),
             (false, '\r') => {}
             (false, '\n') => {
                 row.push(std::mem::take(&mut field));
@@ -320,7 +320,7 @@ pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
 }
 
 fn from_csv(text: &str) -> Result<Export, SiteError> {
-    let rows = parse_csv(text);
+    let rows = parse_csv(text, ',');
     let Some((head, rest)) = rows.split_first() else {
         return Err(plain("The file is empty."));
     };
@@ -1084,7 +1084,7 @@ mod tests {
     #[test]
     fn csv_reads_quotes_and_line_breaks() {
         assert_eq!(
-            parse_csv("a,\"b,\"\"c\"\"\nd\",e\n\n1,2"),
+            parse_csv("a,\"b,\"\"c\"\"\nd\",e\n\n1,2", ','),
             vec![vec!["a", "b,\"c\"\nd", "e"], vec!["1", "2"]]
         );
         assert_eq!(csv_field("plain"), "plain");
