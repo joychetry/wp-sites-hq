@@ -61,16 +61,22 @@ All notable changes to WP Sites HQ. The format follows
 
 ### Fixes
 - A site with an older WP Sites HQ plugin (0.2.0 or before) whose connection is switched off was told it has no plugin. It now says where the switch is.
-- **Known vulnerabilities in WordPress itself are now found. Every earlier version, 0.7.0 included, missed all of them.** Plugins and themes were compared correctly, but a site on an old WordPress with nothing else wrong was shown as clear in Security, and its client reports said nothing about WordPress. If you relied on that, look at Security after this update: WordPress 7.1.3, for example, has 46 known vulnerabilities. The first check after the update compares every site and tells what it finds in one notice.
 - WordPress counts as one problem on each site, however many vulnerabilities its version has, because one update deals with them. Security opens the row to the full list, with a link for each, and says what to do: the version your site is offered, and how many known vulnerabilities that one still has.
 - Reports for months scanned by an earlier version don't say WordPress was compared. Reports you already saved are not changed; make them again if WordPress matters in them.
 - A site is no longer called clear when part of its scan had no usable answer: a version the list doesn't know, an entry that doesn't say which versions it affects, or a site that doesn't give its WordPress version. Security names what is missing.
-- On Windows, WP Sites HQ could say "Access is denied" when it started just as its background process was stopping. It now waits a moment for it.
 - A vulnerability list or domain registry that was busy, or answered with nothing, could make a known problem or date disappear. What was last known now stays until there is a real answer.
 - The bar at the top broke into two rows in a window under about 1200 pixels wide.
 - Overview, Sites, the sidebar and Monitoring could disagree about whether a site was down. They now show the same check.
 - The number beside Monitoring in the sidebar counted sites outside the group being shown.
 - A site that went down before the app was closed was announced again at the next start.
+
+## [0.7.1] - 2026-12-27
+
+An important security fix: the app now finds known vulnerabilities in WordPress itself.
+
+### Fixes
+- **Known vulnerabilities in WordPress itself are now found. Every earlier version missed all of them** and could call a site clear while its WordPress was not. Plugins and themes were not affected. Sites on an older WordPress will show a warning after this update: it was true before, the app just didn't say so. It counts as one problem on each site, with the update that settles it when the site offers one. Client reports you already saved are not changed.
+- On Windows, WP Sites HQ could say "Access is denied" when it started just as its background process was stopping. It now waits a moment for it.
 
 ## [0.7.0] - 2026-12-23
 
