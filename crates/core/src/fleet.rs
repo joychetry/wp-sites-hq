@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::activity::{Actor, Outcome};
 use crate::backup::First;
+use crate::backup::restore::IN_THE_WAY;
 use crate::connect::{AppPassword, SiteError, plain, rest_url};
 use crate::net::{self, Retry};
 use crate::packages::installed_message;
@@ -1684,6 +1685,10 @@ impl Core {
         {
             return;
         }
+        // `run_site` says what becomes of them.
+        if self.restore_open(site) {
+            return;
+        }
         let first = job.backup.or_else(|| self.backup_first().ok());
         if !self.backup_needed(site, first.unwrap_or_default()) {
             return;
@@ -1739,6 +1744,18 @@ impl Core {
         {
             for i in items.iter().filter(|i| i.message != WAITS_OFFLINE) {
                 self.mark(i.id, ItemState::Waiting, WAITS_OFFLINE);
+            }
+            return;
+        }
+        if self.restore_open(site) {
+            for i in &items {
+                // Started by itself: it waits for the restore. A person reads why it didn't run.
+                if i.queued_for.is_none() {
+                    self.mark(i.id, ItemState::Skipped, IN_THE_WAY);
+                    self.record(actor, i.site_id, &i.label, Outcome::Refused, IN_THE_WAY);
+                } else if i.message != IN_THE_WAY {
+                    self.mark(i.id, ItemState::Waiting, IN_THE_WAY);
+                }
             }
             return;
         }

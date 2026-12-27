@@ -1315,6 +1315,7 @@ impl Core {
         let weak: Weak<Self> = Arc::downgrade(self);
         let _ = self.close_unfinished_jobs();
         if !self.headless {
+            self.restores_at_start();
             self.after_a_move();
         }
         // The first home page round and the first check of every site.
@@ -1349,6 +1350,7 @@ impl Core {
             while let Some(core) = queue.upgrade() {
                 core.run_queue();
                 core.run_backup_schedule();
+                core.end_old_restores();
                 core.a_wait_ended();
                 drop(core);
                 tokio::time::sleep(crate::fleet::QUEUE_EVERY).await;
@@ -1384,6 +1386,7 @@ impl Core {
 
     /// Sign out on the site (`oauth/revoke`), then delete the secret and the site.
     pub async fn remove_site(&self, id: i64) -> Result<Removed, SiteError> {
+        self.restore_holds(id)?;
         self.end_backups_of(id).await;
         let _work = self.working().await;
         let site = self.site(id)?;
@@ -1408,6 +1411,7 @@ impl Core {
             self.delete_named(c, &secret_name(id))?;
             self.delete_named(c, &Grant::Agent.secret(id))?;
             self.delete_named(c, &folder_name(id))?;
+            crate::backup::restore::forget_secrets(self, c, id)?;
             sites::delete(c, id)
         })?;
         self.limits.folders.remove(&site.url);

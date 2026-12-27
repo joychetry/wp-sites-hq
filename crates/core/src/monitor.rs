@@ -278,9 +278,9 @@ pub(crate) struct Load {
     pub(crate) answered: bool,
     /// The start of the page, as much as was asked for.
     pub(crate) head: Vec<u8>,
-    up: bool,
+    pub(crate) up: bool,
     pub(crate) status: u16,
-    ms: i64,
+    pub(crate) ms: i64,
     /// Why it's down, or the note on a site that refused the check.
     pub(crate) said: String,
     cert: Option<i64>,
@@ -451,16 +451,18 @@ impl Core {
         false
     }
 
-    /// A job is changing the site right now.
+    /// A job is changing the site right now, or a restore: its visitors may see a maintenance page.
     fn changing(&self, id: i64) -> bool {
-        self.db(|c| {
-            c.query_row(
+        self.restore_switches(id)
+            || self
+                .db(|c| {
+                    c.query_row(
                 "SELECT EXISTS (SELECT 1 FROM job_items WHERE site_id = ?1 AND state = 'running')",
                 [id],
                 |r| r.get(0),
             )
-        })
-        .unwrap_or(false)
+                })
+                .unwrap_or(false)
     }
 
     /// The last check on record.

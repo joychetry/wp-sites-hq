@@ -1,0 +1,1894 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Putting a site back as a backup has it.
+//!
+//! The connector puts a file on the site (`restore-begin`) that works without WordPress; everything after that goes
+//! through it. Until the switch the site isn't touched: the files and tables wait beside it. The switch is only renames,
+//! and what was there stays until a person keeps the restore. So each step can be sent again, and a restore that stopped
+//! goes on or back from wherever it was: the site knows how far it is, `restores` only which way it was going.
+//!
+//! Only the window may start, continue, undo or keep one. Its address and secret leave this module only towards the site.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::Write;
+use std::sync::Arc;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as B64;
+use rusqlite::{Connection, Row, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tokio::sync::watch;
+use zeroize::Zeroizing;
+
+use super::keys::{Kind, hex};
+use super::run::{Asking, End, Go, Listing, Start, bytes_text, failed, rows, wait_for};
+use super::store::{self, FileEntry, List, SiteStore};
+use super::{Backup, Busy, DAY, NEEDS_PLUGIN, moved, new_busy};
+use crate::Core;
+use crate::activity::{Actor, Outcome};
+use crate::connect::{Grant, SiteError, answered, plain};
+use crate::fleet::has_tool;
+use crate::net::{self, Retry};
+use crate::sites::{Mode, Site, is_local_host};
+
+/// Of a piece of a file, or of rows, in one request.
+const FIRST: usize = 1024 * 1024;
+const LEAST: usize = 64 * 1024;
+const MOST: usize = 2 * 1024 * 1024;
+/// Rows are cut here, at a line feed: always the same, so going on after a stop finds its number again.
+const SEGMENT: usize = if cfg!(test) { 3000 } else { FIRST };
+/// The site needs some room to go on working.
+const RESERVE: u64 = 64 * 1024 * 1024;
+/// A door with less time left is replaced before the switch, so that there is a day to undo it.
+const HALF_HOUR: i64 = 1800;
+/// This long before the site ends it by itself the app does, which also cleans up at once.
+const BEFORE_END: i64 = 300;
+/// How long a step the site is still at is waited for.
+const PATIENCE: u32 = if cfg!(test) { 20 } else { 600 };
+
+pub(crate) const IN_THE_WAY: &str =
+    "A restore of this site isn't finished yet. Finish it under Backups first.";
+pub(crate) const AGENTS_WAIT: &str = "This site is being restored. Try again when that is done.";
+const OLD_PLUGIN: &str = "This site's plugin can't restore yet. Update WP Sites HQ on the site.";
+const BLOCKED: &str = "The site's server doesn't let the file through which a restore works answer. A security plugin or the hosting may block new PHP files.";
+const CLOSED: &str = "WP Sites HQ was closed.";
+const LEFT: &str = "The site didn't answer, so what the restore put there is still on its disk. The site deletes it by itself within two days.";
+const RAN_OUT: &str =
+    "The site ended this restore by itself after 24 hours. Have a look at the site.";
+const UNTOUCHED: &str = "Nothing was changed on the site.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum What {
+    Everything,
+    Files,
+    Database,
+}
+
+impl What {
+    fn as_str(self) -> &'static str {
+        match self {
+            What::Everything => "everything",
+            What::Files => "files",
+            What::Database => "database",
+        }
+    }
+}
+
+/// What a site got since a moment, as its plugin counts it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Gained {
+    pub posts: u64,
+    pub comments: u64,
+    /// `None`: no shop.
+    pub orders: Option<u64>,
+    pub users: u64,
+}
+
+/// What the first screen of a restore shows.
+#[derive(Debug, Serialize)]
+pub struct RestoreLook {
+    pub backup_id: i64,
+    pub site_name: String,
+    /// When the backup was begun.
+    pub at: i64,
+    pub files: u64,
+    pub tables: u64,
+    /// `None`: the site couldn't count it.
+    pub gained: Option<Gained>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Restore {
+    pub id: i64,
+    pub backup_id: Option<i64>,
+    pub backup_at: i64,
+    pub site_id: i64,
+    pub site_name: String,
+    pub site_url: String,
+    pub what: String,
+    #[serde(skip)]
+    config: bool,
+    #[serde(skip)]
+    work: String,
+    pub step: String,
+    pub state: String,
+    #[serde(skip)]
+    address: String,
+    /// Until when it can be undone.
+    pub until: i64,
+    pub started_at: i64,
+    pub switched_at: Option<i64>,
+    pub ended_at: Option<i64>,
+    pub message: String,
+    /// While it runs.
+    pub busy: Option<Busy>,
+}
+
+impl Restore {
+    fn expires_at(&self) -> i64 {
+        self.until + BEFORE_END
+    }
+
+    /// The site is as it was.
+    fn before_switch(&self) -> bool {
+        matches!(
+            self.step.as_str(),
+            "begin" | "look" | "compare" | "send" | "load"
+        )
+    }
+}
+
+const COLUMNS: &str = "r.id, r.backup_id, r.backup_at, r.site_id, s.name, s.url, r.what, r.config, r.work, r.step, r.state, r.address, \
+     r.expires_at, r.started_at, r.switched_at, r.ended_at, r.message";
+
+fn restore(r: &Row) -> rusqlite::Result<Restore> {
+    Ok(Restore {
+        id: r.get(0)?,
+        backup_id: r.get(1)?,
+        backup_at: r.get(2)?,
+        site_id: r.get(3)?,
+        site_name: r.get(4)?,
+        site_url: r.get(5)?,
+        what: r.get(6)?,
+        config: r.get(7)?,
+        work: r.get(8)?,
+        step: r.get(9)?,
+        state: r.get(10)?,
+        address: r.get(11)?,
+        until: r.get::<_, i64>(12)? - BEFORE_END,
+        started_at: r.get(13)?,
+        switched_at: r.get(14)?,
+        ended_at: r.get(15)?,
+        message: r.get(16)?,
+        busy: None,
+    })
+}
+
+fn select(c: &Connection, which: &str, p: impl rusqlite::Params) -> rusqlite::Result<Vec<Restore>> {
+    c.prepare(&format!(
+        "SELECT {COLUMNS} FROM restores r JOIN sites s ON s.id = r.site_id WHERE {which} ORDER BY r.id DESC"
+    ))?
+    .query_map(p, restore)?
+    .collect()
+}
+
+/// The vault's name of a restore's secret.
+pub(crate) fn secret_name(id: i64) -> String {
+    format!("restore:{id}")
+}
+
+/// Its place among what is busy. A backup's own number is above zero, a move's is zero.
+fn busy_id(id: i64) -> i64 {
+    -id
+}
+
+fn same_address(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/') == b.trim_end_matches('/')
+}
+
+impl Core {
+    /// Open ones, and those that ended in the last day.
+    pub fn restores(&self) -> Result<Vec<Restore>, SiteError> {
+        let since = self.now() - DAY;
+        let mut all = self.db(|c| select(c, "r.ended_at IS NULL OR r.ended_at > ?1", [since]))?;
+        let busy = self.backups.busy.lock().unwrap();
+        for r in &mut all {
+            r.busy = busy.get(&busy_id(r.id)).cloned();
+        }
+        Ok(all)
+    }
+
+    pub(super) fn restore_row(&self, id: i64) -> Result<Restore, SiteError> {
+        self.db(|c| select(c, "r.id = ?1", [id]))?
+            .pop()
+            .ok_or_else(|| plain("This restore is gone."))
+    }
+
+    /// Whether a restore of this site isn't finished: nothing else may change the site then.
+    pub(crate) fn restore_open(&self, site: i64) -> bool {
+        let sql = "SELECT EXISTS (SELECT 1 FROM restores WHERE site_id = ?1 AND ended_at IS NULL)";
+        // Not known: then it is safer to wait.
+        self.db(|c| c.query_row(sql, [site], |r| r.get(0)))
+            .unwrap_or(true)
+    }
+
+    /// Visitors may see the maintenance page of a restore.
+    pub(crate) fn restore_switches(&self, site: i64) -> bool {
+        let sql = "SELECT EXISTS (SELECT 1 FROM restores WHERE site_id = ?1 AND ended_at IS NULL AND step IN ('switch', 'undo'))";
+        self.db(|c| c.query_row(sql, [site], |r| r.get(0)))
+            .unwrap_or(false)
+    }
+
+    /// A restore changes the site, or a site is halfway: agents keep off it.
+    pub(crate) fn restore_at_work(&self, site: i64) -> bool {
+        let sql = "SELECT EXISTS (SELECT 1 FROM restores WHERE site_id = ?1 AND ended_at IS NULL AND state <> 'ready')";
+        self.db(|c| c.query_row(sql, [site], |r| r.get(0)))
+            .unwrap_or(true)
+    }
+
+    /// A restore runs now: not a moment to restart the app by itself.
+    pub(crate) fn restore_runs(&self) -> bool {
+        self.backups.busy.lock().unwrap().keys().any(|id| *id < 0)
+    }
+
+    /// The name of a site that is being switched now, for the question before the app is closed.
+    pub fn switching(&self) -> Option<String> {
+        let all = self.restores().ok()?;
+        all.into_iter()
+            .find(|r| r.busy.is_some() && matches!(r.step.as_str(), "switch" | "undo"))
+            .map(|r| r.site_name)
+    }
+
+    /// Backups an open restore reads from stay.
+    pub(super) fn restores_use(c: &Connection) -> rusqlite::Result<HashSet<i64>> {
+        c.prepare(
+            "SELECT backup_id FROM restores WHERE ended_at IS NULL AND backup_id IS NOT NULL",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect()
+    }
+
+    /// A site can be removed unless there is still something to finish on it. After its time is up nothing can be.
+    pub(crate) fn restore_holds(&self, site: i64) -> Result<(), SiteError> {
+        let open = self.db(|c| select(c, "r.site_id = ?1 AND r.ended_at IS NULL", [site]))?;
+        let now = self.now();
+        let busy = |r: &Restore| {
+            let busy = self.backups.busy.lock().unwrap();
+            busy.contains_key(&busy_id(r.id))
+        };
+        match open.iter().any(|r| busy(r) || now < r.expires_at()) {
+            true => Err(plain(IN_THE_WAY)),
+            false => Ok(()),
+        }
+    }
+
+    /// Everything that speaks against restoring this backup, but for what only the site knows.
+    fn may_restore(&self, id: i64) -> Result<(Backup, Site), SiteError> {
+        let b = self.backup_row(id)?;
+        let site = b
+            .site_id
+            .ok_or_else(|| plain("Its site was removed. Add the site again first."))?;
+        let site = self.site(site)?;
+        if site.mode != Mode::ClassicMonks {
+            return Err(plain(NEEDS_PLUGIN));
+        }
+        if site.sign_in_again {
+            return Err(SiteError::SignInAgain);
+        }
+        if !b.good() {
+            return Err(plain(
+                "Only a complete backup can be restored. Something of this one is missing or doesn't read back.",
+            ));
+        }
+        if !same_address(&b.site_url, &site.url) {
+            return Err(plain(format!(
+                "This backup is of {}. It can only be restored to that address.",
+                b.site_url
+            )));
+        }
+        let url = reqwest::Url::parse(&site.url).map_err(|_| plain("The site has no address."))?;
+        if url.scheme() != "https" && !is_local_host(&url) {
+            return Err(plain(
+                "A restore needs a site with a secure address (https).",
+            ));
+        }
+        if self.restore_open(site.id) {
+            return Err(plain(IN_THE_WAY));
+        }
+        self.folder_in_use(&b)?;
+        Ok((b, site))
+    }
+
+    /// Read the list of a backup, and whether it can go back at all.
+    fn restorable(&self, b: &Backup) -> Result<List, SiteError> {
+        let list = self.open_store(b)?.read_list(&b.list)?;
+        if list.multisite {
+            return Err(plain(
+                "A network of sites can't be restored from WP Sites HQ yet.",
+            ));
+        }
+        if !same_address(&list.url, &b.site_url) {
+            return Err(plain(format!(
+                "This backup is of {}. It can only be restored to that address.",
+                list.url
+            )));
+        }
+        Ok(list)
+    }
+
+    /// What a person sees before a restore: which backup it is, and what the site got since, which would be gone.
+    pub async fn look_at_restore(self: &Arc<Self>, backup: i64) -> Result<RestoreLook, SiteError> {
+        let (b, site) = self.may_restore(backup)?;
+        let list = self.restorable(&b)?;
+        // By the site's own clock, where the backup has it.
+        let since = list.tables.iter().map(|t| t.from).filter(|t| *t > 0).min();
+        let since = since.unwrap_or(b.started_at);
+        let (_open, stop) = watch::channel(false);
+        let mut ask = Asking::new(self.clone(), 0, site.id, stop);
+        let said = ask
+            .call(
+                "backup-start",
+                |_| json!({ "note": "WP Sites HQ", "since": since }),
+            )
+            .await
+            .map_err(|e| match e {
+                // An older plugin doesn't take the question.
+                End::Failed(m) if m.contains("since is not") => plain(OLD_PLUGIN),
+                End::Failed(m) => plain(m),
+                _ => plain("Stopped."),
+            })?
+            .0;
+        if said.get("gained").is_none() {
+            return Err(plain(OLD_PLUGIN));
+        }
+        if said["multisite"] == true {
+            return Err(plain(
+                "A network of sites can't be restored from WP Sites HQ yet.",
+            ));
+        }
+        Ok(RestoreLook {
+            backup_id: b.id,
+            site_name: site.name,
+            at: b.started_at,
+            files: list.files.len() as u64,
+            tables: list.tables.len() as u64,
+            gained: serde_json::from_value(said["gained"].clone()).ok(),
+        })
+    }
+
+    /// Restore a backup. `name`: what the person typed, which has to be the site's name. Answers as soon as it is under way.
+    pub fn start_restore(
+        self: &Arc<Self>,
+        backup: i64,
+        what: What,
+        config: bool,
+        name: &str,
+    ) -> Result<i64, SiteError> {
+        let (b, site) = self.may_restore(backup)?;
+        if name.trim() != site.name.trim() {
+            return Err(plain("That isn't the name of the site."));
+        }
+        self.restorable(&b)?;
+        let mut busy = self.backups.busy.lock().unwrap();
+        self.nothing_else(&busy, site.id)?;
+        let now = self.now();
+        let id = self.db(|c| {
+            c.execute(
+                "INSERT INTO restores (backup_id, backup_at, site_id, what, config, work, started_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![b.id, b.started_at, site.id, what.as_str(), config && what != What::Database, store::random_name(), now],
+            )?;
+            Ok(c.last_insert_rowid())
+        })?;
+        self.run_restore(&mut busy, id, site.id, b.folder);
+        Ok(id)
+    }
+
+    fn nothing_else(&self, busy: &HashMap<i64, Busy>, site: i64) -> Result<(), SiteError> {
+        if busy.contains_key(&moved::MOVE) {
+            return Err(plain(super::MOVES));
+        }
+        if busy.values().any(|b| b.site_id == Some(site)) {
+            return Err(plain(
+                "A backup of this site is running. Stop it first, or wait until it is done.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn run_restore(
+        self: &Arc<Self>,
+        busy: &mut HashMap<i64, Busy>,
+        id: i64,
+        site: i64,
+        folder: String,
+    ) {
+        let (stop, stopped) = watch::channel(false);
+        let entry = new_busy(busy_id(id), Some(site), "waiting", folder, stop);
+        busy.insert(busy_id(id), entry);
+        self.backups_changed();
+        let core = self.clone();
+        self.on_its_own_thread(busy_id(id), async move {
+            if let Ok(row) = core.restore_row(id) {
+                Run::new(core, row, stopped).go().await;
+            }
+        });
+    }
+
+    /// One that isn't running, to press a button of. `step`: what it does from now on.
+    fn press(self: &Arc<Self>, r: &Restore, step: Option<&str>) -> Result<(), SiteError> {
+        let mut busy = self.backups.busy.lock().unwrap();
+        if !busy.contains_key(&busy_id(r.id)) {
+            self.nothing_else(&busy, r.site_id)?;
+            self.db(|c| {
+                c.execute(
+                    "UPDATE restores SET state = 'running', message = '', step = coalesce(?2, step) WHERE id = ?1 AND ended_at IS NULL",
+                    params![r.id, step],
+                )
+            })?;
+            let folder = r.backup_id.and_then(|b| self.backup_row(b).ok());
+            let folder = folder.map(|b| b.folder).unwrap_or_default();
+            self.run_restore(&mut busy, r.id, r.site_id, folder);
+        }
+        Ok(())
+    }
+
+    /// One a button was pressed for. `None`: it has ended or runs already, as after pressing twice.
+    fn pressed(&self, id: i64) -> Result<Option<Restore>, SiteError> {
+        let r = self.restore_row(id)?;
+        let runs = self.backups.busy.lock().unwrap().contains_key(&busy_id(id));
+        Ok((r.ended_at.is_none() && !runs).then_some(r))
+    }
+
+    /// Go on where it stopped, whichever way it was going.
+    pub fn continue_restore(self: &Arc<Self>, id: i64) -> Result<(), SiteError> {
+        match self.pressed(id)? {
+            Some(r) if r.state != "ready" => self.press(&r, None),
+            _ => Ok(()),
+        }
+    }
+
+    /// Put everything back as it was before the switch.
+    pub fn undo_restore(self: &Arc<Self>, id: i64) -> Result<(), SiteError> {
+        match self.pressed(id)? {
+            Some(r) if r.before_switch() || r.step == "keep" => Err(plain(
+                "There is nothing to put back at this point of the restore.",
+            )),
+            Some(r) if r.step == "discard" => self.press(&r, None),
+            Some(r) => self.press(&r, Some("undo")),
+            None => Ok(()),
+        }
+    }
+
+    /// The person had a look and keeps it: what was there before is deleted.
+    pub fn keep_restore(self: &Arc<Self>, id: i64) -> Result<(), SiteError> {
+        match self.pressed(id)? {
+            Some(r) if matches!(r.step.as_str(), "check" | "keep") => self.press(&r, Some("keep")),
+            Some(_) => Err(plain("This restore isn't done yet.")),
+            None => Ok(()),
+        }
+    }
+
+    /// Throw away what was sent. The site was never touched.
+    pub fn discard_restore(self: &Arc<Self>, id: i64) -> Result<(), SiteError> {
+        match self.pressed(id)? {
+            Some(r) if r.before_switch() || r.step == "discard" => self.press(&r, Some("discard")),
+            Some(_) => Err(plain(
+                "The site is switched already. Undo the restore instead.",
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// Stop one before the switch. Once that began it goes on to its end.
+    pub fn stop_restore(&self, id: i64) -> Result<(), SiteError> {
+        if self.restore_row(id)?.before_switch() {
+            self.stop_backup(busy_id(id));
+        }
+        Ok(())
+    }
+
+    /// What the site got since the switch, which Undo loses.
+    pub async fn restore_gained(self: &Arc<Self>, id: i64) -> Result<Option<Gained>, SiteError> {
+        let Some(r) = self.pressed(id)?.filter(|r| r.step == "check") else {
+            return Ok(None);
+        };
+        let (_open, stop) = watch::channel(false);
+        let mut run = Run::new(self.clone(), r, stop);
+        let said = run.door(json!({ "do": "state" })).await;
+        match said {
+            Ok(Ok(v)) => Ok(serde_json::from_value(v["gained"].clone()).ok()),
+            Ok(Err(no)) => Err(plain(no.text())),
+            Err(End::Failed(m) | End::Refused(m)) => Err(plain(m)),
+            Err(_) => Err(plain("Stopped.")),
+        }
+    }
+
+    /// At start: what ran when the app was closed waits for a person.
+    pub(crate) fn restores_at_start(&self) {
+        let _ = self.db(|c| {
+            c.execute(
+                "UPDATE restores SET state = iif(step = 'check', 'ready', 'stopped'), message = iif(step = 'check', message, ?1)
+                 WHERE state = 'running'",
+                [CLOSED],
+            )
+        });
+    }
+
+    /// Restores nobody undid in their day are kept.
+    pub(crate) fn end_old_restores(self: &Arc<Self>) {
+        let now = self.now();
+        let sql = "r.state = 'ready' AND r.expires_at <= ?1";
+        let Ok(old) = self.db(|c| select(c, sql, [now + BEFORE_END])) else {
+            return;
+        };
+        for r in old {
+            // Without an answer in time the site does it by itself.
+            let _ = match now < r.expires_at() {
+                true => self.keep_restore(r.id),
+                false => self.restore_ended(&r, "kept", ""),
+            };
+        }
+    }
+
+    fn restore_ended(&self, r: &Restore, state: &str, message: &str) -> Result<(), SiteError> {
+        let now = self.now();
+        self.db(|c| {
+            self.delete_named(c, &secret_name(r.id))?;
+            c.execute(
+                "UPDATE restores SET state = ?2, message = ?3, ended_at = ?4, address = '' WHERE id = ?1",
+                params![r.id, state, message, now],
+            )
+        })?;
+        let (what, outcome) = match state {
+            "kept" => ("Kept a restore", Outcome::Done),
+            "undone" => ("Undid a restore", Outcome::Done),
+            "discarded" => ("Discarded a restore", Outcome::Done),
+            _ => ("Restored a backup", Outcome::Failed),
+        };
+        self.record(Actor::Human, Some(r.site_id), what, outcome, message);
+        self.backups_changed();
+        Ok(())
+    }
+}
+
+// --- The plan
+
+/// One line of what the switch does to the files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Line {
+    /// file, dir, swap (a folder in place of all that is there) or gone
+    kind: &'static str,
+    root: String,
+    path: String,
+    mode: u32,
+    /// Its place in the backup's list.
+    file: usize,
+}
+
+/// A path as the site names it, as bytes: `b64:` ones too.
+fn raw(path: &str) -> Vec<u8> {
+    path.strip_prefix("b64:")
+        .and_then(|b| B64.decode(b).ok())
+        .unwrap_or_else(|| path.as_bytes().to_vec())
+}
+
+fn parent(path: &[u8]) -> &[u8] {
+    &path[..path.iter().rposition(|b| *b == b'/').unwrap_or(0)]
+}
+
+/// Whether one of the folders is this path or above it.
+fn inside(path: &[u8], folders: &HashSet<Vec<u8>>) -> bool {
+    let mut p = path;
+    while !p.is_empty() {
+        if folders.contains(p) {
+            return true;
+        }
+        p = parent(p);
+    }
+    false
+}
+
+/// What a backup leaves out and a restore leaves where it is, also when the folder around it isn't in the backup.
+const STAYS: [&str; 4] = ["other_site", "other_backups", "kept_versions", "restore"];
+/// Never part of a restore: the site's maintenance page is.
+const NEVER: &str = ".maintenance";
+const CONFIG: &str = "wp-config.php";
+
+/// What has to change so that the site's files are those of the backup, and the files that look the same and have to be
+/// compared. What goes comes first, a folder before what is in it.
+fn plan(list: &List, now: &Listing, config: bool) -> (Vec<Line>, Vec<Line>) {
+    let (mut out, mut look) = (vec![], vec![]);
+    for root in rows(&list.roots).filter_map(|r| r["id"].as_str()) {
+        let line = |kind, path: &str, mode, file| Line {
+            kind,
+            root: root.into(),
+            path: path.into(),
+            mode,
+            file,
+        };
+        let had = list
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.root == root);
+        let want: HashMap<&str, (usize, &FileEntry)> =
+            had.map(|(i, f)| (f.path.as_str(), (i, f))).collect();
+        let mut want_folders: Vec<_> = list.folders.iter().filter(|f| f.root == root).collect();
+        // By their bytes: a folder comes before what is in it, whatever way the two are written.
+        want_folders.sort_by_cached_key(|f| raw(&f.path));
+        let wanted: HashSet<&str> = want_folders.iter().map(|f| f.path.as_str()).collect();
+        let there: HashMap<&str, &FileEntry> = now
+            .files
+            .iter()
+            .filter(|f| f.root == root)
+            .map(|f| (f.path.as_str(), f))
+            .collect();
+        let folders: HashSet<&str> = now
+            .folders
+            .iter()
+            .filter(|f| f.root == root)
+            .map(|f| f.path.as_str())
+            .collect();
+        let odd: Vec<_> = now
+            .problems
+            .iter()
+            .filter(|p| p.root.as_deref() == Some(root))
+            .collect();
+        let left: Vec<Vec<u8>> = odd
+            .iter()
+            .filter(|p| STAYS.contains(&p.why.as_str()))
+            .map(|p| raw(&p.path))
+            .collect();
+        let known: HashSet<&str> = list
+            .missing
+            .iter()
+            .filter(|m| m.root.as_deref() == Some(root))
+            .map(|m| m.path.as_str())
+            .collect();
+        // It is in the backup, but by now the site would leave it out: everything in it is replaced.
+        let whole: HashSet<Vec<u8>> = odd
+            .iter()
+            .filter(|p| wanted.contains(p.path.as_str()) && p.path.starts_with("wp-content/"))
+            .map(|p| raw(&p.path))
+            .collect();
+
+        // A folder goes at once, unless something in it stays.
+        let mut extra: Vec<(&str, Vec<u8>)> = folders
+            .iter()
+            .filter(|p| !wanted.contains(*p))
+            .map(|p| (*p, raw(p)))
+            .filter(|(_, p)| {
+                !left
+                    .iter()
+                    .any(|l| l.len() > p.len() && l.starts_with(p) && l[p.len()] == b'/')
+            })
+            .collect();
+        extra.sort_by(|a, b| a.1.cmp(&b.1));
+        let gone: HashSet<Vec<u8>> = extra.iter().map(|(_, p)| p.clone()).collect();
+        for (path, p) in &extra {
+            if !inside(parent(p), &gone) {
+                out.push(line("gone", path, 0, 0));
+            }
+        }
+        let odd_names = odd
+            .iter()
+            .filter(|p| p.why == "link" || p.why == "not_a_file")
+            .map(|p| p.path.as_str())
+            .filter(|p| !known.contains(p) && !wanted.contains(p));
+        let mut names: Vec<&str> = there.keys().copied().chain(odd_names).collect();
+        names.sort_unstable();
+        for p in names {
+            if !want.contains_key(p) && p != CONFIG && p != NEVER && !inside(&raw(p), &gone) {
+                out.push(line("gone", p, 0, 0));
+            }
+        }
+        for f in &want_folders {
+            if !folders.contains(f.path.as_str()) {
+                let kind = if whole.contains(&raw(&f.path)) {
+                    "swap"
+                } else {
+                    "dir"
+                };
+                out.push(line(kind, &f.path, f.mode, 0));
+            }
+        }
+        for (i, f) in list
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.root == root)
+        {
+            if f.path == NEVER || (f.path == CONFIG && !config) {
+                continue;
+            }
+            let same = there
+                .get(f.path.as_str())
+                .is_some_and(|t| (t.size, t.mode) == (f.size, f.mode));
+            let l = line("file", &f.path, f.mode, i);
+            if same && !inside(&raw(&f.path), &whole) {
+                look.push(l);
+            } else {
+                out.push(l);
+            }
+        }
+    }
+    (out, look)
+}
+
+/// The parts of a file as the backup has them: where, how long, and the hash.
+fn parts(f: &FileEntry) -> Vec<(u64, u64, String)> {
+    let mut at = 0;
+    let mut out: Vec<_> = f
+        .pieces
+        .iter()
+        .map(|p| {
+            let was = at;
+            at += u64::from(p.size);
+            (was, u64::from(p.size), hex(&p.hash))
+        })
+        .collect();
+    if out.is_empty() {
+        out.push((0, 0, hex(&Sha256::digest(b""))));
+    }
+    out
+}
+
+/// The rows of a table, cut at line feeds into segments that are always the same.
+struct Segments<'a> {
+    store: &'a mut SiteStore,
+    list: &'a List,
+    table: usize,
+    piece: usize,
+    rest: Vec<u8>,
+}
+
+impl Segments<'_> {
+    fn next(&mut self) -> Result<Option<Vec<u8>>, store::StoreError> {
+        let pieces = &self.list.tables[self.table].pieces;
+        let mut seen = 0;
+        loop {
+            if self.rest.len() >= SEGMENT {
+                let whole = self.rest[..SEGMENT].iter().rposition(|b| *b == b'\n');
+                // One row can be longer than that.
+                let cut = whole.or_else(|| {
+                    let from = seen.max(SEGMENT);
+                    let found = self.rest[from..].iter().position(|b| *b == b'\n');
+                    found.map(|i| from + i)
+                });
+                if let Some(cut) = cut {
+                    let rest = self.rest.split_off(cut + 1);
+                    return Ok(Some(std::mem::replace(&mut self.rest, rest)));
+                }
+                seen = self.rest.len();
+            }
+            let Some(p) = pieces.get(self.piece) else {
+                let last = std::mem::take(&mut self.rest);
+                return Ok((!last.is_empty()).then_some(last));
+            };
+            let more = self.store.piece(&self.list.packs, Kind::Rows, p)?;
+            self.rest.extend_from_slice(&more);
+            self.piece += 1;
+        }
+    }
+}
+
+// --- The door
+
+impl From<store::StoreError> for End {
+    fn from(e: store::StoreError) -> Self {
+        match e {
+            store::StoreError::Damaged => End::Damaged,
+            e => End::Failed(e.to_string()),
+        }
+    }
+}
+
+/// What the restore file says instead of doing it.
+#[derive(Debug)]
+struct No {
+    error: String,
+    at: String,
+}
+
+impl No {
+    fn text(&self) -> String {
+        let at = &self.at;
+        let table = |what: &str| {
+            format!(
+                "The site's database doesn't know the {what} of the table {at}. It may be another version than when the backup was made."
+            )
+        };
+        match self.error.as_str() {
+            "not_writable" if at.is_empty() => "The site can't write to its own folders.".into(),
+            "not_writable" => format!("The site can't write to {at}."),
+            "disk_full" => "The site's disk is full.".into(),
+            "other_disk" => format!(
+                "{at} is on another disk of the server than the rest of the site, so it can't be switched at once."
+            ),
+            "other_config" => "The wp-config.php in the backup names another database than the site uses now. Restore without it.".into(),
+            "updating" => "WordPress or a plugin is being updated on the site right now. Continue when that is done.".into(),
+            "unknown_collation" => table("collation"),
+            "unknown_charset" => table("character set"),
+            "unknown_engine" => table("engine"),
+            "row_format" => table("row format"),
+            "row_count" => format!("Not all rows of the table {at} arrived."),
+            "row_too_large" => format!(
+                "A row of the table {at} is larger than the site's database takes. The hosting can raise max_allowed_packet."
+            ),
+            "in_use" => format!("The site's database is busy{}.", if at.is_empty() { String::new() } else { format!(" with the table {at}") }),
+            "unknown_session" => "The plugin on the site is another version than the one that made this backup. Update WP Sites HQ on the site.".into(),
+            "no_database" => "The site's database can't be reached with the login in wp-config.php.".into(),
+            "cant_rename" => "The site's database user may not rename tables, which a restore needs.".into(),
+            "gone" => "What was sent to the site isn't there any more.".into(),
+            "busy" => "The site is still at the last step. Try again in a few minutes.".into(),
+            "not_allowed" => format!("The site refused {at} of the backup."),
+            e if at.is_empty() => format!("The site couldn't go on with the restore ({e})."),
+            e => format!("The site couldn't go on with the restore at {at} ({e})."),
+        }
+    }
+
+    /// Trying again won't change it.
+    fn for_good(&self) -> bool {
+        !matches!(
+            self.error.as_str(),
+            "updating"
+                | "in_use"
+                | "gone"
+                | "busy"
+                | "broken_piece"
+                | "bad_position"
+                | "missing_part"
+                | "database"
+                | "internal"
+        )
+    }
+
+    fn end<T>(self) -> Go<T> {
+        let text = self.text();
+        Err(if self.for_good() {
+            End::Refused(text)
+        } else {
+            End::Failed(text)
+        })
+    }
+}
+
+/// Something to send: a part of a file on the site that is named by its number or its use.
+struct Part {
+    id: Value,
+    at: u64,
+    size: u64,
+    data: Vec<u8>,
+}
+
+fn packed(data: &[u8], zip: bool) -> Value {
+    let mut out = json!({ "sha256": hex(&Sha256::digest(data)), "gz": false });
+    if zip {
+        let mut gz = flate2::write::GzEncoder::new(vec![], flate2::Compression::fast());
+        if gz.write_all(data).is_ok()
+            && let Ok(small) = gz.finish()
+            && small.len() < data.len()
+        {
+            out["gz"] = true.into();
+            out["data"] = B64.encode(small).into();
+            return out;
+        }
+    }
+    out["data"] = B64.encode(data).into();
+    out
+}
+
+fn with(mut a: Value, b: Value) -> Value {
+    if let (Some(a), Value::Object(b)) = (a.as_object_mut(), b) {
+        a.extend(b);
+    }
+    a
+}
+
+struct Run {
+    ask: Asking,
+    row: Restore,
+    /// How much goes in one request, and the most the site takes.
+    size: usize,
+    most: usize,
+    zip: bool,
+    /// The door is new and hasn't answered yet.
+    fresh: bool,
+    /// The site still had what an earlier run sent.
+    ready: bool,
+    busy_for: u32,
+    done: u64,
+    /// Keeps a run that can't be stopped any more from stopping.
+    stay: watch::Sender<bool>,
+}
+
+impl Run {
+    fn new(core: Arc<Core>, row: Restore, stop: watch::Receiver<bool>) -> Self {
+        Self {
+            ask: Asking::new(core, busy_id(row.id), row.site_id, stop),
+            row,
+            size: FIRST,
+            most: FIRST,
+            zip: false,
+            fresh: false,
+            ready: false,
+            busy_for: 0,
+            done: 0,
+            stay: watch::channel(false).0,
+        }
+    }
+
+    fn core(&self) -> &Arc<Core> {
+        self.ask.core()
+    }
+
+    async fn go(mut self) {
+        let end = self.work().await;
+        let core = self.core().clone();
+        let unanswered = self.ask.failing();
+        let r = &self.row;
+        let _ = match end {
+            Err(End::Killed) => return,
+            Ok(()) => return,
+            // The site refused to begin, so there is nothing of it there.
+            Err(End::Failed(m)) if r.address.is_empty() && !unanswered => {
+                core.restore_ended(r, "failed", &format!("{m} {UNTOUCHED}"))
+            }
+            // Cleaned up already.
+            Err(End::Refused(m)) => core.restore_ended(r, "failed", &m),
+            Err(e) => {
+                let m = match e {
+                    End::Failed(m) => m,
+                    End::Damaged => "The backup doesn't read back from this computer's disk. Check it under Backups.".into(),
+                    _ => String::new(),
+                };
+                if !m.is_empty() {
+                    core.record(
+                        Actor::Human,
+                        Some(r.site_id),
+                        "Restored a backup",
+                        Outcome::Failed,
+                        &m,
+                    );
+                }
+                self.save("state = 'stopped', message = ?2", &m)
+            }
+        };
+    }
+
+    fn save(&self, set: &str, value: &str) -> Result<(), SiteError> {
+        self.core().db(|c| {
+            c.execute(
+                &format!("UPDATE restores SET {set} WHERE id = ?1 AND ?2 = ?2"),
+                params![self.row.id, value],
+            )
+        })?;
+        self.core().backups_changed();
+        Ok(())
+    }
+
+    /// Written down before anything of it is sent.
+    fn step(&mut self, step: &'static str, total: u64) -> Go<()> {
+        self.save("step = ?2", step)?;
+        self.row.step = step.into();
+        self.done = 0;
+        self.core().backup_at(self.ask.id(), |b| {
+            (b.doing, b.done, b.total) = (step, 0, total);
+            b.message.clear();
+        });
+        self.ask.at("");
+        self.ask.could_die()
+    }
+
+    fn add(&mut self, n: u64) {
+        self.done += n;
+        let done = self.done;
+        self.core().backup_at(self.ask.id(), |b| {
+            (b.done, b.total) = (done, b.total.max(done));
+        });
+    }
+
+    async fn work(&mut self) -> Go<()> {
+        let core = self.core().clone();
+        core.backup_at(self.ask.id(), |b| {
+            b.message =
+                "Something else is changing this site. The restore goes on after it.".into();
+        });
+        let lock = core.site_lock(self.row.site_id);
+        let _site_lock = tokio::select! {
+            () = self.ask.stopped() => return Err(End::Stopped),
+            l = lock.lock() => l,
+        };
+        let end = match self.row.step.as_str() {
+            "undo" => self.back().await,
+            "keep" => self.clean("keep", "kept").await,
+            "discard" => {
+                let end = if self.row.switched_at.is_some() {
+                    "undone"
+                } else {
+                    "discarded"
+                };
+                self.clean("discard", end).await
+            }
+            "switch" => self.switch().await,
+            "check" => self.check().await,
+            _ => self.forward().await,
+        };
+        match end {
+            // It can't work here, however often: nothing of it stays.
+            Err(End::Refused(m)) if self.row.before_switch() => {
+                self.on_its_way();
+                self.step("discard", 0)?;
+                let left = if self.sweep("discard").await? {
+                    ""
+                } else {
+                    LEFT
+                };
+                let m = format!("{m} {UNTOUCHED} {left}");
+                Err(End::Refused(m.trim_end().into()))
+            }
+            Err(End::Refused(m)) => failed(m),
+            r => r,
+        }
+    }
+
+    /// From here on Stop does nothing.
+    fn on_its_way(&mut self) {
+        self.ask.unstoppable(&self.stay);
+    }
+
+    /// Have the connector put the file on the site, or a new one for the same restore.
+    async fn open_door(&mut self) -> Go<()> {
+        let core = self.core().clone();
+        let mut bytes = Zeroizing::new([0u8; 32]);
+        getrandom::fill(&mut bytes[..]).expect("the system has random numbers");
+        let secret = Zeroizing::new(hex(&bytes[..]));
+        core.save_named(&secret_name(self.row.id), &*secret)?;
+        let expires = core.now() + DAY;
+        let ask = json!({
+            "name": format!("wpshq-restore-{}.php", store::random_name()),
+            "secret_sha256": hex(&Sha256::digest(secret.as_bytes())),
+            "expires_at": expires,
+            "work": self.row.work,
+        });
+        self.ask.could_die()?;
+        let (said, _) = self.ask.call("restore-begin", |_| ask.clone()).await?;
+        self.ask.could_die()?;
+        let address = said["url"].as_str().unwrap_or_default().to_owned();
+        let site = core.site(self.row.site_id)?;
+        let parts = |u: &str| {
+            let u = reqwest::Url::parse(u).ok()?;
+            let safe = u.scheme() == "https" || is_local_host(&u);
+            safe.then(|| (u.host_str().map(str::to_owned), u.port_or_known_default()))
+        };
+        // Where the secret goes is not the site's to choose.
+        if parts(&address).is_none() || parts(&address) != parts(&site.url) {
+            return Err(End::Refused(
+                "The site wants to be restored through another address than its own.".into(),
+            ));
+        }
+        core.db(|c| {
+            c.execute(
+                "UPDATE restores SET address = ?2, expires_at = ?3 WHERE id = ?1",
+                params![self.row.id, address, expires],
+            )
+        })?;
+        self.row.address = address;
+        self.row.until = expires - BEFORE_END;
+        self.fresh = true;
+        self.ready = said["work_ready"] == true;
+        Ok(())
+    }
+
+    /// One request to the file, sent at most once. `None`: ask again, perhaps for less.
+    async fn try_door(&mut self, body: &Value) -> Go<Option<Result<Value, No>>> {
+        self.ask.go()?;
+        self.ask.could_die()?;
+        let core = self.core().clone();
+        let site = core.site(self.row.site_id)?;
+        let secret: Option<String> = core.open_named(&secret_name(self.row.id))?;
+        let (Some(secret), false) = (secret.map(Zeroizing::new), self.row.address.is_empty())
+        else {
+            self.open_door().await?;
+            return Ok(None);
+        };
+        let cleaning = matches!(self.row.step.as_str(), "keep" | "discard");
+        let turning = matches!(self.row.step.as_str(), "switch" | "undo");
+        let began = std::time::Instant::now();
+        let (url, bytes) = (self.row.address.clone(), body.to_string());
+        let (id, at) = (site.id, site.url.clone());
+        let task = tokio::spawn(async move {
+            let _work = core.working().await;
+            let locks = [Grant::Operator, Grant::Agent].map(|g| core.refresh_lock(id, g));
+            // A sign-in renewed in the moment its table is switched would be lost.
+            let _still = match turning {
+                true => Some((locks[0].lock().await, locks[1].lock().await)),
+                false => None,
+            };
+            net::send(&core.limits, &at, Retry::Write, || {
+                core.http
+                    .post(&url)
+                    .header("X-WPSHQ-Restore", secret.as_str())
+                    .header(reqwest::header::CONTENT_TYPE, "application/json")
+                    .body(bytes.clone())
+            })
+            .await
+        });
+        let got = tokio::select! {
+            () = self.ask.stopped() => return Err(End::Stopped),
+            r = task => r.map_err(|_| End::Killed)?,
+        };
+        self.ask.could_die()?;
+        let why = match got {
+            Err(e) => {
+                // What is left there goes away by itself, so cleaning up waits for nothing.
+                if !cleaning && !self.ask.is_online(&site, began).await? {
+                    return Ok(None);
+                }
+                e.message.to_owned()
+            }
+            Ok(reply) if reply.status == 404 => {
+                if cleaning {
+                    // It deletes itself last of all.
+                    return Ok(Some(Ok(json!({ "done": true }))));
+                }
+                if self.fresh {
+                    return Err(End::Refused(BLOCKED.into()));
+                }
+                self.open_door().await?;
+                return Ok(None);
+            }
+            Ok(reply) => match reply.json::<Value>() {
+                Some(v) if v.is_object() && reply.status == 200 => {
+                    self.fresh = false;
+                    let Some(error) = v["error"].as_str() else {
+                        self.busy_for = 0;
+                        self.ask.answered();
+                        return Ok(Some(Ok(v)));
+                    };
+                    let no = No {
+                        error: error.into(),
+                        at: v["at"].as_str().unwrap_or_default().into(),
+                    };
+                    match error {
+                        // The request before it, whose answer got lost, is still at work.
+                        "busy" if self.busy_for < PATIENCE => {
+                            self.busy_for += 1;
+                            self.ask.sleep(wait_for(0)).await?;
+                            return Ok(None);
+                        }
+                        "in_use" | "broken_piece" => no.text(),
+                        _ => return Ok(Some(Err(no))),
+                    }
+                }
+                _ => match reply.status {
+                    413 | 500..=599 => "The host stopped the request.".into(),
+                    _ => net::explain_status(&reply)
+                        .unwrap_or("The site's answer wasn't one WP Sites HQ could read.")
+                        .into(),
+                },
+            },
+        };
+        self.ask.failed(&why)?;
+        self.size = (self.size / 2).max(LEAST.min(self.most));
+        self.ask.wait().await?;
+        Ok(None)
+    }
+
+    async fn door(&mut self, body: Value) -> Go<Result<Value, No>> {
+        loop {
+            if let Some(a) = self.try_door(&body).await? {
+                return Ok(a);
+            }
+        }
+    }
+
+    async fn sure(&mut self, body: Value) -> Go<Value> {
+        match self.door(body).await? {
+            Ok(v) => Ok(v),
+            Err(no) => no.end(),
+        }
+    }
+
+    // --- Before the switch
+
+    async fn forward(&mut self) -> Go<()> {
+        let core = self.core().clone();
+        let b = self.row.backup_id.map(|id| core.backup_row(id));
+        let b = b.ok_or_else(|| End::Failed("The backup is gone.".into()))??;
+        self.step("look", 0)?;
+        self.open_door().await?;
+        let list = core.restorable(&b)?;
+        let mut from = core.open_store(&b)?;
+        let start = self.look(&list).await?;
+        let files = self.row.what != "database";
+
+        self.step("compare", 0)?;
+        let plan = match files {
+            true => self.compare(&list, &start).await?,
+            false => vec![],
+        };
+        let tables = match self.row.what.as_str() {
+            "files" => vec![],
+            _ => tables(&list, &start),
+        };
+        let had = self.sent_already(&list, &plan).await?;
+        self.room(&list, &plan, &had, tables.is_empty()).await?;
+
+        self.send(&list, &mut from, &plan, &had).await?;
+        let names = serde_json::to_vec(&tables).expect("plain names");
+        self.put_whole("tables", names).await?;
+        if !tables.is_empty() {
+            self.load(&list, &mut from).await?;
+        }
+        let mut lines = vec![];
+        for l in &plan {
+            let mut line = json!({ "k": l.kind, "r": l.root, "p": l.path });
+            if l.kind == "file" {
+                let f = &list.files[l.file];
+                (line["s"], line["m"]) = (f.size.into(), f.mtime.into());
+            }
+            if l.kind != "gone" {
+                line["o"] = l.mode.into();
+            }
+            lines.extend(line.to_string().into_bytes());
+            lines.push(b'\n');
+        }
+        self.put_whole("files", lines).await?;
+        drop(from);
+        // A day to undo it.
+        if self.row.expires_at() < core.now() + DAY - HALF_HOUR {
+            self.open_door().await?;
+            if !self.ready {
+                return failed("What was sent to the site isn't there any more.");
+            }
+        }
+        self.switch().await
+    }
+
+    /// Can it be done here at all?
+    async fn look(&mut self, list: &List) -> Go<Start> {
+        let refuse = |m: String| Err(End::Refused(m));
+        let start = Start::ask(&mut self.ask).await?;
+        let site = self.core().site(self.row.site_id)?;
+        if start.said["multisite"] == true {
+            return refuse("A network of sites can't be restored from WP Sites HQ yet.".into());
+        }
+        let known = |r: &str| start.roots.iter().any(|s| s == r);
+        if !rows(&list.roots).all(|r| r["id"].as_str().is_some_and(known)) {
+            return refuse(
+                "The site's folders are laid out in another way than in the backup.".into(),
+            );
+        }
+        let look = self.sure(json!({ "do": "look" })).await?;
+        let url = look["url"].as_str().unwrap_or_default();
+        if !same_address(url, &list.url) && !same_address(url, &site.url) {
+            return refuse(format!(
+                "The site is at {url} now, and the backup is of {}. It can only be restored to that address.",
+                list.url
+            ));
+        }
+        let names = |v: &Value| {
+            let names: Vec<_> = rows(v).filter_map(Value::as_str).collect();
+            names.join(", ")
+        };
+        for (key, error) in [
+            ("not_writable", "not_writable"),
+            ("other_disk", "other_disk"),
+        ] {
+            let at = names(&look[key]);
+            if self.row.what != "database" && !at.is_empty() {
+                return No {
+                    error: error.into(),
+                    at: format!("the folder {at}"),
+                }
+                .end();
+            }
+        }
+        if look["rename"] != true {
+            return No {
+                error: "cant_rename".into(),
+                at: String::new(),
+            }
+            .end();
+        }
+        if look["updating"] == true {
+            return No {
+                error: "updating".into(),
+                at: String::new(),
+            }
+            .end();
+        }
+        self.zip = look["zlib"] == true;
+        // As base64, with names around it.
+        let body = look["body"].as_u64().unwrap_or(FIRST as u64) as usize;
+        self.most = (body / 4 * 3).saturating_sub(4096).clamp(1024, MOST);
+        self.size = self.size.min(self.most);
+        Ok(start)
+    }
+
+    /// The whole plan, after comparing what looks the same.
+    async fn compare(&mut self, list: &List, start: &Start) -> Go<Vec<Line>> {
+        let now = self.ask.list(&start.roots).await?;
+        let (mut plan, look) = plan(list, &now, self.row.config);
+        let mut asked = vec![];
+        for (i, l) in look.iter().enumerate() {
+            let f = &list.files[l.file];
+            for (at, len, hash) in parts(f) {
+                let item = json!({ "r": l.root, "p": l.path, "at": at, "len": len, "size": f.size, "sha256": hash });
+                asked.push((i, item));
+            }
+        }
+        let total = asked.len() as u64;
+        self.step("compare", total)?;
+        let same = self.same(asked).await?;
+        let differs = look.into_iter().enumerate();
+        plan.extend(
+            differs
+                .filter(|(i, _)| !same.contains_key(i) || !same[i])
+                .map(|(_, l)| l),
+        );
+        Ok(plan)
+    }
+
+    /// Which of these are on the site as the backup has them: all parts of the same number.
+    async fn same(&mut self, asked: Vec<(usize, Value)>) -> Go<HashMap<usize, bool>> {
+        let (mut out, mut at) = (HashMap::new(), 0);
+        while at < asked.len() {
+            let some: Vec<_> = asked[at..].iter().take(2000).map(|(_, i)| i).collect();
+            let said = self.sure(json!({ "do": "compare", "items": some })).await?;
+            let known: Vec<_> = rows(&said["same"])
+                .map_while(Value::as_bool)
+                .take(some.len())
+                .collect();
+            if known.is_empty() {
+                self.ask
+                    .failed("The site's answer wasn't one WP Sites HQ could read.")?;
+            }
+            for (same, (n, _)) in known.iter().zip(&asked[at..]) {
+                *out.entry(*n).or_insert(true) &= same;
+            }
+            at += known.len();
+            self.add(known.len() as u64);
+        }
+        Ok(out)
+    }
+
+    /// How much of each file an earlier try has already sent. Checked by its content: the plan may be another one now.
+    async fn sent_already(&mut self, list: &List, plan: &[Line]) -> Go<HashMap<usize, u64>> {
+        if !self.ready {
+            return Ok(HashMap::new());
+        }
+        let (mut asked, mut ends) = (vec![], vec![]);
+        for (i, l) in plan.iter().enumerate().filter(|(_, l)| l.kind == "file") {
+            let f = &list.files[l.file];
+            for (at, len, hash) in parts(f) {
+                let item =
+                    json!({ "id": i + 1, "at": at, "len": len, "size": f.size, "sha256": hash });
+                asked.push((ends.len(), item));
+                ends.push((i, at, at + len));
+            }
+        }
+        let same = self.same(asked).await?;
+        let mut had: HashMap<usize, u64> = HashMap::new();
+        for (n, (line, at, end)) in ends.into_iter().enumerate() {
+            // Only from the start, without a gap.
+            if same.get(&n) == Some(&true) && had.get(&line).copied().unwrap_or(0) == at {
+                had.insert(line, end);
+            }
+        }
+        Ok(had)
+    }
+
+    async fn room(
+        &mut self,
+        list: &List,
+        plan: &[Line],
+        had: &HashMap<usize, u64>,
+        no_tables: bool,
+    ) -> Go<()> {
+        let files = plan.iter().enumerate().filter(|(_, l)| l.kind == "file");
+        let files: u64 = files
+            .map(|(i, l)| list.files[l.file].size - had.get(&i).copied().unwrap_or(0))
+            .sum();
+        // Tables take more room than the text they came in, and what a try before loaded isn't known.
+        let rows: u64 = if no_tables {
+            0
+        } else {
+            list.tables.iter().map(|t| t.bytes).sum()
+        };
+        let need = files + 2 * rows + RESERVE;
+        let said = self.sure(json!({ "do": "state" })).await?;
+        match said["free"].as_u64() {
+            Some(free) if free < need && !(self.ready && rows > 0) => Err(End::Refused(format!(
+                "The site's disk has {} free. This restore needs up to {}.",
+                bytes_text(free),
+                bytes_text(need)
+            ))),
+            _ => Ok(()),
+        }
+    }
+
+    /// These parts in order, each whole or cut smaller, as much at once as the site takes.
+    async fn put(&mut self, parts: Vec<Part>) -> Go<()> {
+        let mut left: VecDeque<Part> = parts.into();
+        while !left.is_empty() {
+            let (mut room, mut items, mut sent) = (self.size, vec![], vec![]);
+            for p in left.iter().take(200) {
+                if !items.is_empty() && p.data.len() > room {
+                    break;
+                }
+                let n = p.data.len().min(room);
+                room -= n;
+                items.push(with(
+                    json!({ "id": p.id, "at": p.at, "size": p.size }),
+                    packed(&p.data[..n], self.zip),
+                ));
+                sent.push(n);
+            }
+            match self
+                .try_door(&json!({ "do": "put", "items": items }))
+                .await?
+            {
+                None => continue,
+                Some(Err(no)) => return no.end(),
+                Some(Ok(_)) => {}
+            }
+            for n in sent {
+                let p = left.front_mut().expect("just sent");
+                if n < p.data.len() {
+                    p.data.drain(..n);
+                    p.at += n as u64;
+                } else {
+                    left.pop_front();
+                }
+                self.add(n as u64);
+            }
+        }
+        Ok(())
+    }
+
+    async fn put_whole(&mut self, id: &str, data: Vec<u8>) -> Go<()> {
+        let size = data.len() as u64;
+        self.put(vec![Part {
+            id: id.into(),
+            at: 0,
+            size,
+            data,
+        }])
+        .await
+    }
+
+    async fn send(
+        &mut self,
+        list: &List,
+        from: &mut SiteStore,
+        plan: &[Line],
+        had: &HashMap<usize, u64>,
+    ) -> Go<()> {
+        let files = || plan.iter().enumerate().filter(|(_, l)| l.kind == "file");
+        let done = |i: usize| had.get(&i).copied();
+        let total = files()
+            .map(|(i, l)| list.files[l.file].size - done(i).unwrap_or(0))
+            .sum();
+        self.step("send", total)?;
+        let (mut some, mut bytes) = (vec![], 0);
+        for (i, l) in files() {
+            let f = &list.files[l.file];
+            self.ask.at(&f.path);
+            for (n, (at, len, _)) in parts(f).into_iter().enumerate() {
+                // An empty one too, unless it is there.
+                if done(i).is_some_and(|d| at + len <= d) {
+                    continue;
+                }
+                let data = match f.pieces.get(n) {
+                    Some(p) => from.piece(&list.packs, Kind::File, p)?,
+                    None => vec![],
+                };
+                bytes += data.len();
+                some.push(Part {
+                    id: (i + 1).into(),
+                    at,
+                    size: f.size,
+                    data,
+                });
+                if bytes >= self.size || some.len() == 200 {
+                    self.put(std::mem::take(&mut some)).await?;
+                    bytes = 0;
+                }
+            }
+        }
+        self.put(some).await
+    }
+
+    async fn load(&mut self, list: &List, from: &mut SiteStore) -> Go<()> {
+        self.step("load", list.tables.iter().map(|t| t.bytes).sum())?;
+        let session = &list.database["session"];
+        for (i, t) in list.tables.iter().enumerate() {
+            self.ask.at(&t.name);
+            let before = self.done;
+            let mut tries = 0;
+            while !self.load_table(list, from, i, session).await? {
+                // A table without transactions begins again after a cut.
+                tries += 1;
+                if tries > 8 {
+                    return failed(format!("The table {} doesn't get on.", t.name));
+                }
+                self.done = before;
+            }
+        }
+        Ok(())
+    }
+
+    /// False: the site wants it from another place than it was at.
+    async fn load_table(
+        &mut self,
+        list: &List,
+        from: &mut SiteStore,
+        i: usize,
+        session: &Value,
+    ) -> Go<bool> {
+        let t = &list.tables[i];
+        let begin = json!({ "do": "rows", "table": i + 1, "seq": 0, "structure": t.structure, "session": session });
+        let next = |v: &Value| v["next"].as_u64().unwrap_or(0);
+        // Of a table that is there in part it says where it is.
+        let mut at = next(&self.sure(begin).await?);
+        let mut all = Segments {
+            store: from,
+            list,
+            table: i,
+            piece: 0,
+            rest: vec![],
+        };
+        let mut seq = 1;
+        while let Some(rows) = all.next()? {
+            if seq == at {
+                at = next(&self.load_rows(i + 1, seq, &rows).await?);
+                if at != seq + 1 {
+                    return Ok(false);
+                }
+            }
+            self.add(rows.len() as u64);
+            seq += 1;
+        }
+        if at > seq + 1 {
+            return Ok(false);
+        }
+        let count = json!({ "do": "rows", "table": i + 1, "seq": at, "count": t.rows });
+        Ok(self.sure(count).await?["done"] == true)
+    }
+
+    async fn load_rows(&mut self, table: usize, seq: u64, rows: &[u8]) -> Go<Value> {
+        let ask = json!({ "do": "rows", "table": table, "seq": seq });
+        loop {
+            // More than one request takes: as a file first.
+            let body = if rows.len() > self.size {
+                let (shown, size) = (self.done, rows.len() as u64);
+                self.put(vec![Part {
+                    id: "s1".into(),
+                    at: 0,
+                    size,
+                    data: rows.to_vec(),
+                }])
+                .await?;
+                self.done = shown;
+                with(ask.clone(), json!({ "part": 1 }))
+            } else {
+                with(ask.clone(), packed(rows, self.zip))
+            };
+            match self.try_door(&body).await? {
+                Some(Ok(v)) => return Ok(v),
+                Some(Err(no)) => return no.end(),
+                None => {}
+            }
+        }
+    }
+
+    // --- The switch and after it
+
+    /// Ask for a step until it is done.
+    async fn until_done(&mut self, what: &str) -> Go<Result<(), No>> {
+        loop {
+            match self.door(json!({ "do": what })).await? {
+                Err(no) => return Ok(Err(no)),
+                Ok(v) if v["done"] == true => return Ok(Ok(())),
+                Ok(v) => {
+                    let of = |k: &str| v[k].as_u64().unwrap_or(0);
+                    self.core()
+                        .backup_at(self.ask.id(), |b| (b.done, b.total) = (of("at"), of("of")));
+                }
+            }
+        }
+    }
+
+    /// It went away under a site that was half switched, or switched and never undone: the site did that, a day later.
+    async fn ran_out<T>(&mut self) -> Go<T> {
+        // Asking for it made it anew, with nothing in it.
+        self.row.step = "discard".into();
+        self.sweep("discard").await?;
+        let _ = self.core().restore_ended(&self.row, "failed", RAN_OUT);
+        Err(End::Killed)
+    }
+
+    async fn switch(&mut self) -> Go<()> {
+        self.on_its_way();
+        self.step("switch", 0)?;
+        self.ready = true;
+        let end = self.until_done("switch").await;
+        if !self.ready {
+            return self.ran_out().await;
+        }
+        if let Err(no) = end? {
+            // Anything it says before its first rename is said with the site as it was.
+            let said = self.sure(json!({ "do": "state" })).await?;
+            if said["phase"] == "0" {
+                self.step("load", 0)?;
+                return no.end();
+            }
+            return failed(no.text());
+        }
+        let now = self.core().now();
+        self.core().db(|c| {
+            c.execute(
+                "UPDATE restores SET step = 'check', switched_at = coalesce(switched_at, ?2) WHERE id = ?1",
+                params![self.row.id, now],
+            )
+        })?;
+        self.ask.could_die()?;
+        self.check().await
+    }
+
+    /// The site is restored. Load its home page as a visitor and read what it runs now.
+    async fn check(&mut self) -> Go<()> {
+        self.on_its_way();
+        self.step("check", 0)?;
+        let core = self.core().clone();
+        let said = self.look_at_site().await;
+        let site = core.site(self.row.site_id)?;
+        let old = !site.sign_in_again && !has_tool(&site, "restore-begin");
+        let message = match said {
+            Some(m) => format!(
+                "The home page doesn't load as it should: {m} Undo the restore if that isn't how it was."
+            ),
+            None if old => "The site has an older WP Sites HQ plugin again, as in the backup. Update it on the site.".into(),
+            None => String::new(),
+        };
+        self.save("state = 'ready', message = ?2", &message)?;
+        core.record(
+            Actor::Human,
+            Some(site.id),
+            "Restored a backup",
+            Outcome::Done,
+            "It can be undone for 24 hours.",
+        );
+        Ok(())
+    }
+
+    /// What is wrong with the home page. Also reads the site's tools, plugins and versions again.
+    async fn look_at_site(&self) -> Option<String> {
+        let core = self.core();
+        let site = core.site(self.row.site_id).ok()?;
+        let load = core.load_page(&site, &site.url, 64 * 1024).await;
+        let answer = load.up.then(|| answered(load.ms, ""));
+        // Not check_site: that tries a home page that is broken for a minute.
+        core.check_connected(site.id, answer).await;
+        let _ = core.refresh_inventory(site.id).await;
+        (!load.up).then_some(load.said)
+    }
+
+    async fn back(&mut self) -> Go<()> {
+        self.on_its_way();
+        self.step("undo", 0)?;
+        self.ready = true;
+        let end = self.until_done("undo").await;
+        if !self.ready {
+            return self.ran_out().await;
+        }
+        if let Err(no) = end? {
+            return failed(no.text());
+        }
+        let now = self.core().now();
+        // Also one that never got to its end was put back.
+        self.core().db(|c| {
+            c.execute(
+                "UPDATE restores SET switched_at = coalesce(switched_at, ?2) WHERE id = ?1",
+                params![self.row.id, now],
+            )
+        })?;
+        self.step("discard", 0)?;
+        let _ = self.look_at_site().await;
+        self.clean("discard", "undone").await
+    }
+
+    /// Whether everything the restore put on the site is gone from it.
+    async fn sweep(&mut self, how: &'static str) -> Go<bool> {
+        match self.until_done(how).await {
+            Ok(Ok(())) => Ok(true),
+            Err(e @ End::Killed) => Err(e),
+            _ => Ok(false),
+        }
+    }
+
+    async fn clean(&mut self, how: &'static str, end: &str) -> Go<()> {
+        self.on_its_way();
+        self.step(how, 0)?;
+        let gone = self.sweep(how).await?;
+        let core = self.core();
+        core.restore_ended(&self.row, end, if gone { "" } else { LEFT })?;
+        Ok(())
+    }
+}
+
+/// The tables of the backup, and those the site got since, which go.
+fn tables(list: &List, start: &Start) -> Vec<Value> {
+    let had: HashSet<&str> = list.tables.iter().map(|t| t.name.as_str()).collect();
+    let known: HashSet<&str> = list.missing.iter().map(|m| m.path.as_str()).collect();
+    let new = start.tables.iter().filter_map(|t| t["name"].as_str());
+    // The connections of apps are the site's own and always stay.
+    let new = new.filter(|n| {
+        !had.contains(n) && !known.contains(n) && !n.to_lowercase().ends_with("cm_mcp_oauth_tokens")
+    });
+    let had = list.tables.iter().map(|t| json!({ "name": t.name }));
+    had.chain(new.map(|n| json!({ "name": n, "gone": true })))
+        .collect()
+}
+
+/// The secret of an ended or removed restore.
+pub(crate) fn forget_secrets(core: &Core, c: &Connection, site: i64) -> rusqlite::Result<()> {
+    let ids: Vec<i64> = c
+        .prepare("SELECT id FROM restores WHERE site_id = ?1")?
+        .query_map([site], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    ids.into_iter()
+        .try_for_each(|id| core.delete_named(c, &secret_name(id)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `path` or `path=size`; a folder ends in a slash.
+    fn files_of(names: &[&str]) -> (Vec<FileEntry>, Vec<super::super::store::FolderEntry>) {
+        let (folders, files): (Vec<&str>, Vec<_>) = names.iter().partition(|n| n.ends_with('/'));
+        let files = files.into_iter().map(|n| {
+            let (path, size) = n.rsplit_once(':').unwrap_or((n, "1"));
+            FileEntry {
+                root: "abspath".into(),
+                path: path.into(),
+                size: size.parse().unwrap(),
+                mode: 0o644,
+                ..Default::default()
+            }
+        });
+        let folders = folders
+            .into_iter()
+            .map(|n| super::super::store::FolderEntry {
+                root: "abspath".into(),
+                path: n.trim_end_matches('/').into(),
+                mode: 0o755,
+            });
+        (files.collect(), folders.collect())
+    }
+
+    /// What is changed, in order, then what is compared. `odd`: what the site names as `path why`.
+    fn planned(had: &[&str], there: &[&str], odd: &[&str], config: bool) -> (Vec<String>, String) {
+        let (files, folders) = files_of(had);
+        let list = List {
+            roots: json!([{ "id": "abspath" }]),
+            files,
+            folders,
+            ..Default::default()
+        };
+        let (files, folders) = files_of(there);
+        let problems = odd.iter().map(|o| {
+            let (path, why) = o.split_once(' ').unwrap();
+            store::Missing {
+                root: Some("abspath".into()),
+                path: path.into(),
+                why: why.into(),
+                ..Default::default()
+            }
+        });
+        let mut now = Listing::default();
+        (now.files, now.folders, now.problems) = (files, folders, problems.collect());
+        let (out, look) = plan(&list, &now, config);
+        let look: Vec<_> = look.into_iter().map(|l| l.path).collect();
+        let out = out.iter().map(|l| format!("{} {}", l.kind, l.path));
+        (out.collect(), look.join(" "))
+    }
+
+    fn changes(had: &[&str], there: &[&str], odd: &[&str]) -> Vec<String> {
+        planned(had, there, odd, false).0
+    }
+
+    #[test]
+    fn the_plan_makes_the_site_what_the_backup_has() {
+        let (out, look) = planned(
+            &[
+                "index.php:5",
+                "a/",
+                "a/new.php",
+                "a/same.php",
+                "a/big.php:9",
+            ],
+            &[
+                "index.php:6",
+                "a/",
+                "a/same.php",
+                "a/big.php:9",
+                "shell.php",
+            ],
+            &[],
+            false,
+        );
+        assert_eq!(out, ["gone shell.php", "file index.php", "file a/new.php"]);
+        assert_eq!(look, "a/same.php a/big.php");
+    }
+
+    #[test]
+    fn an_extra_folder_goes_at_once_and_a_name_beside_it_stays() {
+        let there = ["x/", "x/y/", "x/y/evil.php", "x-1/", "x-1/a.php"];
+        let out = changes(&["x-1/", "x-1/a.php"], &there, &[]);
+        assert_eq!(out, ["gone x"]);
+    }
+
+    #[test]
+    fn what_a_backup_leaves_out_stays_where_it_is() {
+        let there = ["b/", "b/c/", "b/evil.php", "b/c/evil.php"];
+        let out = changes(&[], &there, &["b/shop other_site"]);
+        assert_eq!(out, ["gone b/c", "gone b/evil.php"]);
+    }
+
+    #[test]
+    fn links_go_unless_the_backup_named_them() {
+        assert_eq!(changes(&[], &[], &["evil link"]), ["gone evil"]);
+        let list = List {
+            roots: json!([{ "id": "abspath" }]),
+            missing: vec![store::Missing {
+                root: Some("abspath".into()),
+                path: "uploads".into(),
+                why: "link".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut now = Listing::default();
+        now.problems.clone_from(&list.missing);
+        assert_eq!(plan(&list, &now, false), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_folder_the_site_no_longer_shows_is_replaced_whole() {
+        let had = ["wp-content/", "wp-content/x/", "wp-content/x/a.php"];
+        let odd = ["wp-content/x cache"];
+        let (out, look) = planned(&had, &["wp-content/"], &odd, false);
+        assert_eq!(out, ["swap wp-content/x", "file wp-content/x/a.php"]);
+        assert_eq!(look, "");
+    }
+
+    #[test]
+    fn a_folder_comes_before_what_is_in_it_however_it_is_written() {
+        let outer = B64.encode(b"\xff");
+        let (outer, inner) = (format!("b64:{outer}/"), B64.encode(b"\xff/in"));
+        let out = changes(&[&format!("b64:{inner}/"), &outer], &[], &[]);
+        assert_eq!(out[0], format!("dir {}", outer.trim_end_matches('/')));
+        // And it covers what is in it when it goes.
+        let out = changes(&[], &[&format!("b64:{inner}/"), &outer], &[]);
+        assert_eq!(out, [format!("gone {}", outer.trim_end_matches('/'))]);
+    }
+
+    #[test]
+    fn wp_config_is_left_alone_unless_asked_and_the_maintenance_page_always() {
+        let (had, there) = (
+            ["wp-config.php:5", ".maintenance"],
+            ["wp-config.php:6", ".maintenance"],
+        );
+        assert_eq!(planned(&had, &there, &[], false), (vec![], String::new()));
+        assert_eq!(changes(&[], &there, &[]), Vec::<String>::new());
+        let (out, _) = planned(&had, &there, &[], true);
+        assert_eq!(out, ["file wp-config.php"]);
+    }
+}

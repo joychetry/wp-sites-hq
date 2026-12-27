@@ -454,6 +454,7 @@ impl TestSite {
                 "/page.html",
                 get(|| async { ([(header::CONTENT_TYPE, "text/html")], "<p>hi") }),
             )
+            .route("/{name}", post(restore_file).fallback(page))
             .fallback(page)
             .with_state(state.clone());
         // Outside the router, so a rewritten `?rest_route=` is routed afresh.
@@ -928,6 +929,9 @@ async fn revoke(Ax(s): Ax<Shared>, Form(f): Form<HashMap<String, String>>) -> Re
 
 async fn home(Ax(s): Ax<Shared>, Query(q): Query<HashMap<String, String>>) -> Response {
     let mut s = s.lock().unwrap();
+    if s.backup.as_ref().is_some_and(|b| b.maintenance) {
+        return (StatusCode::SERVICE_UNAVAILABLE, "Briefly unavailable").into_response();
+    }
     if q.contains_key("feed") {
         let generator = s
             .feed_version
@@ -971,6 +975,30 @@ async fn home(Ax(s): Ax<Shared>, Query(q): Query<HashMap<String, String>>) -> Re
 /// Close the connection without an answer. Quiet: a panic hook would print.
 fn hang_up() -> ! {
     std::panic::resume_unwind(Box::new("hang up"))
+}
+
+/// A restore file, while there is one of that name.
+async fn restore_file(
+    Ax(s): Ax<Shared>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let (status, said) = {
+        let mut s = s.lock().unwrap();
+        let base = s.base.clone();
+        let secret = headers.get("x-wpshq-restore");
+        let secret = secret.and_then(|h| h.to_str().ok()).unwrap_or_default();
+        match s.backup.as_mut() {
+            Some(b) => b.knock(&name, secret, &body, &base),
+            None => (404, serde_json::Value::Null),
+        }
+    };
+    match status {
+        0 => hang_up(),
+        200 => Json(said).into_response(),
+        _ => StatusCode::from_u16(status).unwrap().into_response(),
+    }
 }
 
 /// Any other page of the site.
@@ -1029,6 +1057,9 @@ fn bearer(s: &mut State, h: &HeaderMap) -> Option<u32> {
 
 async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, Json(req): Json<serde_json::Value>) -> Response {
     let mut s = s.lock().unwrap();
+    if s.backup.as_ref().is_some_and(|b| b.maintenance) {
+        return (StatusCode::SERVICE_UNAVAILABLE, "Briefly unavailable").into_response();
+    }
     if s.php_fatal {
         return PHP_FATAL.into_response();
     }
@@ -1097,8 +1128,9 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, Json(req): Json<serde_json::Value>
                 && crate::backup::fake::TOOLS.iter().any(|t| req["params"]["name"] == *t) =>
         {
             let tool = req["params"]["name"].as_str().unwrap_or_default();
+            let base = s.base.clone();
             let site = s.backup.as_mut().expect("just seen");
-            match site.answer(tool, &req["params"]["arguments"]) {
+            match site.answer(tool, &req["params"]["arguments"], &base) {
                 Ok(result) => result,
                 Err(status) => {
                     drop(s);

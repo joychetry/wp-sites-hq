@@ -15,6 +15,9 @@ pub mod place;
 pub mod plan;
 #[cfg(test)]
 mod plan_tests;
+pub(crate) mod restore;
+#[cfg(test)]
+mod restore_tests;
 mod run;
 #[cfg(test)]
 mod run_tests;
@@ -42,6 +45,7 @@ use store::{SiteStore, StoreError};
 
 pub use opened::Opened;
 pub use plan::{Every, Keep, Plan, SitePlan};
+pub use restore::{Gained, Restore, RestoreLook, What};
 pub use run::Look;
 
 /// The vault's name of the one key. Not `site:<id>:…`: a removed site's backups stay readable.
@@ -177,7 +181,7 @@ impl Backup {
 pub struct Busy {
     pub id: i64,
     pub site_id: Option<i64>,
-    /// waiting, start, list, files, rows, again, save, check
+    /// waiting, start, list, files, rows, again, save, check; for a restore its step
     pub doing: &'static str,
     pub done: u64,
     pub total: u64,
@@ -419,6 +423,8 @@ impl Core {
             .lock()
             .unwrap()
             .values()
+            // Restores have their own.
+            .filter(|b| b.id >= 0)
             .cloned()
             .collect();
         busy.sort_by_key(|b| b.id);
@@ -542,6 +548,9 @@ impl Core {
         let mut busy = self.backups.busy.lock().unwrap();
         if busy.contains_key(&moved::MOVE) {
             return Err(plain(MOVES));
+        }
+        if self.restore_open(site_id) {
+            return Err(plain(restore::IN_THE_WAY));
         }
         if busy.values().any(|b| b.site_id == Some(site_id)) {
             return Err(plain(format!(
@@ -812,6 +821,7 @@ impl Core {
             return Err(plain(MOVES));
         }
         match busy.values().find(same) {
+            Some(x) if x.id < 0 => Err(plain(restore::IN_THE_WAY)),
             Some(x) if x.doing == "check" => Err(plain(
                 "A backup of this site is being checked. Wait until that is done.",
             )),
@@ -932,6 +942,9 @@ impl Core {
     pub fn delete_backup(&self, id: i64) -> Result<(), SiteError> {
         let b = self.backup_row(id)?;
         self.folder_in_use(&b)?;
+        if self.db(Self::restores_use)?.contains(&id) {
+            return Err(plain(restore::IN_THE_WAY));
+        }
         let dir = Path::new(&b.folder);
         // A person may have deleted the site's folder by hand; the list of backups can follow. Not when the disk is away.
         let by_hand = dir.parent().is_some_and(store::root_ready) && !dir.exists();

@@ -149,6 +149,9 @@ impl Core {
         if is_backup_tool(tool) || runs_backup_tool(&args) {
             return Err(plain(BACKUPS_IN_APP));
         }
+        if self.restore_at_work(site.id) {
+            return Err(plain(crate::backup::restore::AGENTS_WAIT));
+        }
         if site.mode != Mode::ClassicMonks || !has_tool(&site, tool) {
             return Err(plain(format!("{} has no {tool} tool.", site.name)));
         }
