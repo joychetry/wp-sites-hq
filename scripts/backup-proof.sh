@@ -10,6 +10,7 @@
 # The plugin's tests/mcp/ci.sh makes the site and stops it; this removes it. CM_MARIADB: the folder with bin/mariadbd (/usr).
 # PROOF_MB: what the uploads hold that packing can't make smaller (300). KILLS: how often the app is killed at random (10).
 # Linux only: the full disk is a small one in memory, in a namespace of its own. The keychain is left alone.
+# shellcheck disable=SC1091,SC2016 # the plugin's files are elsewhere, and PHP and another bash are quoted on purpose
 set -u
 if [[ -z ${PROOF_INSIDE:-} ]]; then
     : "${PLUGIN:?the checkout of the plugin}" "${ACCEPTANCE:?the built acceptance example}"
@@ -41,7 +42,7 @@ short='{state, files, tables, rows, mb: (.bytes/1048576|floor), new_mb: (.new_by
 
 # --- A site with something in it
 fixtures
-wpe 'foreach (range(1, 60) as $i) { $p = wp_insert_post(["post_title" => "Proof 🎉 $i", "post_content" => str_repeat("日本 \"q\" \\\\ é\n", 400), "post_status" => "publish"]); add_post_meta($p, "_proof", ["a" => "ü", "n" => $i]); wp_insert_comment(["comment_post_ID" => $p, "comment_content" => "c’est $i"]); }' >/dev/null
+wpe 'foreach (range(1, 60) as $i) { $p = wp_insert_post(["post_title" => "Proof 🎉 $i", "post_content" => str_repeat("日本 \"q\" \\\\ é\n", 400), "post_status" => "publish"]); add_post_meta($p, "_proof", ["a" => "ü", "n" => $i]); wp_insert_comment(["comment_post_ID" => $p, "comment_content" => "c\u{2019}est $i"]); }' >/dev/null
 sql "CREATE TABLE wp_proof_log (id bigint unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY, at datetime NOT NULL, body text) AS SELECT seq id, '2026-01-02 03:04:05' + INTERVAL seq SECOND at, REPEAT(MD5(seq), 40) body FROM seq_1_to_60000"
 mkdir -p "$U/deep/er" "$CONTENT/cache"
 MB=${PROOF_MB:-300}
@@ -202,6 +203,7 @@ killed() {
         # Now it works on that answer, or waits for the next.
         sleep "$(awk -v r="$RANDOM" 'BEGIN { printf "%.3f", 0.15 * r / 32768 }')"
         pid=$(pgrep -P "$job" -f "$ACCEPTANCE" || echo "$job")
+        # shellcheck disable=SC2086 # may be several
         kill -KILL $pid 2>/dev/null && n=$((n + 1))
         wait "$job" 2>/dev/null
         grep -q '"state"' "$PROOF_DIR/run" && { cat "$PROOF_DIR/run"; check "it still ran at kill $i" no yes; break; }
@@ -217,7 +219,8 @@ killed() {
 }
 echo "  the unbroken one took $WHOLE answers with content"
 # Each a random way into its own tenth, up to 95 %: what comes after the last answer is short.
-killed b B $(for i in $(seq "${KILLS:-10}"); do awk -v whole="$WHOLE" -v n="${KILLS:-10}" -v i="$i" -v r="$RANDOM" 'BEGIN { print 1 + int(0.95 * whole * (i - 1 + r / 32768) / n) }'; done)
+mapfile -t WAYS < <(for i in $(seq "${KILLS:-10}"); do awk -v whole="$WHOLE" -v n="${KILLS:-10}" -v i="$i" -v r="$RANDOM" 'BEGIN { print 1 + int(0.95 * whole * (i - 1 + r / 32768) / n) }'; done)
+killed b B "${WAYS[@]}"
 # The last at 80 and 85 %, or later when the log of the tools isn't read by then: each kill can cost an answer.
 echo "  the log of the tools was read before answer $LOGGED"
 LAST=$((WHOLE * 85 / 100)); ((LAST > LOGGED + 4)) || LAST=$((LOGGED + 5))
