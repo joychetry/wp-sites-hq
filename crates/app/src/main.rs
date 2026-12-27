@@ -1971,7 +1971,7 @@ fn main() {
             backups::restore_undo,
             backups::restore_keep,
             backups::restore_discard,
-            backups::restore_gained,
+            backups::restore_undo_look,
             site_check,
             site_open,
             site_set_group,

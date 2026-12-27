@@ -1073,11 +1073,11 @@ const backupsNow = (): Backups => ({
   backups: BACKUPS, busy: BUSY, used: BK === "gone" ? {} : Object.fromEntries([...new Set(BACKUPS.map((b) => b.folder))].map((f) => [f, f.startsWith("mc-a") ? 1.4 * GiB : 0.3 * GiB])),
 });
 // A restore (crates/core/src/backup/restore.rs), its words as the core says them. ?fixture=rs-<state>: one of Corner Bakery that is
-// there already, but rs-refused (the site can't), rs-blind (it couldn't count), rs-nothing (nothing new) and rs-failed (one that is begun).
+// there already, but rs-refused (the site can't), rs-ties (only its files), rs-blind (it couldn't count), rs-nothing (nothing new) and rs-failed (one that is begun).
 const RS = fixture.startsWith("rs-") ? fixture.slice(3) : "";
 const restoreOf = (over: Partial<Restore>): Restore => ({
   id: 3, backup_id: 5, backup_at: now - 86400 * 3, site_id: 2, site_name: "Corner Bakery", site_url: "https://corner-bakery-and-cafe-downtown.local", what: "everything",
-  step: "send", state: "running", until: now + 86400 - 600, started_at: now - 900, switched_at: null, ended_at: null, message: "", busy: null, ...over,
+  step: "send", state: "running", until: now + 86400 - 600, started_at: now - 900, switched_at: null, ended_at: null, well: true, reach: true, message: "", busy: null, ...over,
 });
 const at = (doing: Restore["step"], done = 0, total = 0, message = ""): Partial<Restore> => ({ step: doing, state: "running", busy: { doing, done, total, message, stopping: false } });
 const RS_STATES: Record<string, Partial<Restore>> = {
@@ -1090,7 +1090,9 @@ const RS_STATES: Record<string, Partial<Restore>> = {
   check: { ...at("check"), switched_at: now - 5 },
   ready: { step: "check", state: "ready", switched_at: now - 600 },
   "ready-files": { step: "check", state: "ready", what: "files", switched_at: now - 600 },
-  warned: { step: "check", state: "ready", switched_at: now - 600, message: "The home page doesn't load as it should: HTTP 500 from the server. Undo the restore if that isn't how it was." },
+  unreached: { step: "check", state: "ready", switched_at: now - 600, well: false, reach: false, message: "Undo can't be reached: the file on the site through which it works doesn't answer. A restored .htaccess or .user.ini, or a security plugin, may block it. Rename that file on the server, for example over FTP, then choose Check again." },
+  "keep-stopped": { step: "keep", state: "stopped", switched_at: now - 90000, message: "The site didn't answer for ten minutes. The site hasn't confirmed that the restore is kept, so it stays open here. What was there before the restore may still be on the site and take room." },
+  warned: { step: "check", state: "ready", switched_at: now - 600, well: false, message: "The home page doesn't load as it should: HTTP 500 from the server. Undo the restore if that isn't how it was." },
   stopped: { step: "send", state: "stopped", message: "The site didn't answer for ten minutes." },
   halfway: { step: "switch", state: "stopped", message: "WP Sites HQ was closed." },
   undo: { ...at("undo", 80, 640), switched_at: now - 600 },
@@ -1393,8 +1395,9 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
     case "restore_look": {
       if (RS === "refused") throw "This site's plugin can't restore yet. Update WP Sites HQ on the site.";
       const b = BACKUPS.find((x) => x.id === id)!;
-      const gained = RS === "blind" ? null : RS === "nothing" ? { posts: 0, comments: 0, orders: 0, users: 0 } : { posts: 2, comments: 12, orders: 3, users: 1 };
-      return r({ backup_id: b.id, site_name: b.site_name, at: b.started_at, files: b.files, tables: b.tables, gained });
+      const gained = RS === "blind" ? null : RS === "nothing" ? { posts: 0, media: 0, comments: 0, orders: 0, users: 0, admins: [] } : { posts: 2, media: 5, comments: 12, orders: 3, users: 2, admins: ["lena"] };
+      return r({ backup_id: b.id, site_name: b.site_name, at: b.started_at, files: b.files, tables: b.tables, gained, returning: RS === "blind" ? null : RS === "nothing" ? [] : ["old-agency"],
+        files_only: RS === "ties" ? "Tables of another program point into this site's: crm_customers, crm_orders. The site's tables have triggers: stock_log on wp_postmeta. A restore of the database would break that, so only the files can be restored." : "" });
     }
     case "restore_start": {
       const b = BACKUPS.find((x) => x.id === id)!;
@@ -1408,7 +1411,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       restoreTo(id, { state: "stopped" });
       return r(null);
     case "restore_continue":
-      restoreTo(id, { state: "ready", step: "check", switched_at: now });
+      restoreTo(id, { state: "ready", step: "check", switched_at: now, well: true, reach: true });
       return r(null);
     case "restore_undo":
       restoreTo(id, { state: "undone", step: "discard", ended_at: now });
@@ -1419,8 +1422,9 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
     case "restore_discard":
       restoreTo(id, { state: "discarded", step: "discard", ended_at: now });
       return r(null);
-    case "restore_gained":
-      return r({ posts: 0, comments: 1, orders: 2, users: 0 });
+    case "restore_undo_look":
+      if (RS === "unreached") throw "The site doesn't answer.";
+      return r({ gained: { posts: 0, media: 0, comments: 1, orders: 2, users: 0, admins: [] }, changed: ["the plugin woocommerce", "files in uploads"] });
     case "backup_recovery_key":
       // Not a real one: the words around it are what is looked at.
       return r("DEMO-0000-1111-2222-3333-4444-5555-6666-7777-8888-9999-AAAA-BBBB");

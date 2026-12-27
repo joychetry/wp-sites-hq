@@ -35,4 +35,5 @@
 .rs-steps [aria-current] { color: var(--text); font-weight: 600; }
 .rs-steps [aria-current] i { border: 6px solid var(--green); }
 .rs-steps .rs-pct { margin-left: auto; }
+.rs-who { display: grid; gap: var(--sp-1); overflow-wrap: anywhere; }
 .rs-sure { display: grid; gap: var(--sp-3); padding: var(--sp-4); border-radius: var(--radius); background: var(--danger-bg); }

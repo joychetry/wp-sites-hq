@@ -11,6 +11,7 @@
 # CM_PHP_INI="-d memory_limit=64M -d max_execution_time=30": on a small host. PROOF_MB: of uploads (60).
 # KILLS: how often the app is killed anywhere (8), and as often again in the switch, half of those in the undo too.
 # PHP itself being killed is proven by the plugin's restore-kill suite, before every single change of the switch.
+# shellcheck disable=SC1091 # the plugin's files are elsewhere
 set -u
 if [[ -z ${PROOF_INSIDE:-} ]]; then
     : "${PLUGIN:?the checkout of the plugin}" "${ACCEPTANCE:?the built acceptance example}"
@@ -71,6 +72,7 @@ damage; snap damaged
 echo "damaged: $(rs differs "$WORK/original" "$WORK/damaged" | jq length) files, folders, links and tables are other than they were"
 R=$(restore look); echo "look: $(said .)"
 check 'what it got since is counted before anything is sent' "$(said '.gained | [.posts, .comments, .orders, .users]')" '[2,1,0,1]'
+check 'who is an administrator again is named' "$(said '.returning | type')" '"array"'
 check 'and nothing is there yet' "$(leftover)" ''
 
 # --- Restored, undone, restored and kept
@@ -79,7 +81,10 @@ check 'it is restored, for a person to look at' "$(said .state)" '"ready"'
 is restored original 'without a maintenance page'
 check 'a backup waits until the restore is finished' "$(app back-up "$SITE")" "~isn't finished yet"
 wpe "wp_insert_comment(['comment_post_ID' => 1, 'comment_content' => 'since the switch']);" >/dev/null
-R=$(restore gained); check 'what is new since the switch is named before an undo' "$(said '[.posts, .comments, .orders, .users]')" '[0,1,0,0]'
+echo '<?php // newer' >"$CONTENT/plugins/proof-updated.php"
+R=$(restore undo-look); check 'what is new since the switch is named before an undo' "$(said '.gained | [.posts, .comments, .orders, .users]')" '[0,1,0,0]'
+check 'and what it leaves as it is' "$(said .changed)" '["the plugin proof-updated.php"]'
+rm "$CONTENT/plugins/proof-updated.php"
 R=$(restore undo); echo "undone: $(said '{state, steps, seconds, message}')"
 check 'it is undone' "$(said .state)" '"undone"'
 is undone damaged
@@ -114,7 +119,7 @@ back() { # WHAT: the way back from wherever it is
         '"begin"' | '"look"' | '"compare"' | '"send"' | '"load"') R=$(restore discard) ;;
         *) R=$(restore undo) ;;
     esac
-    check "$1: it goes back" "$(said .state | grep -x '"undone"\|"discarded"' >/dev/null && echo yes || said .)" yes
+    check "$1: it goes back" "$(said 'if .state == "undone" or .state == "discarded" then "yes" else . end')" '"yes"'
     is "$1, put back" damaged
 }
 on() { # WHAT

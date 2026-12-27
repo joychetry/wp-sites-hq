@@ -120,7 +120,7 @@ export const openRestore = (all: Restore[] | null, site: number | undefined) => 
 
 /** "3 orders, 12 comments and 1 user", or "" for nothing. */
 export function gainedWords(g: Gained): string {
-  const all = [g.orders && n(g.orders, "order"), g.comments && n(g.comments, "comment"), g.posts && n(g.posts, "post or page", "posts and pages"), g.users && n(g.users, "user")].filter(Boolean) as string[];
+  const all = [g.orders && n(g.orders, "order"), g.comments && n(g.comments, "comment"), g.posts && n(g.posts, "post or page", "posts and pages"), g.media && n(g.media, "media file"), g.users && n(g.users, "user")].filter(Boolean) as string[];
   return all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}` : (all[0] ?? "");
 }
 
@@ -136,8 +136,10 @@ export function restoreSaid(r: Restore): { tone: Tone | "info"; title: string; d
     return { tone: "info", title, detail, pct };
   }
   switch (r.state) {
-    case "ready":
-      return { tone: r.message ? "warning" : "ok", title: `${name} is restored. Have a look at it.`, detail: r.message || `You can undo it until ${until(r.until)}.`, pct: null };
+    case "ready": {
+      const end = r.well ? `You can undo it until ${until(r.until)}.` : "It stays open until you keep it or undo it. What was there before takes room on the site until then.";
+      return { tone: r.message ? "warning" : "ok", title: `${name} is restored. Have a look at it.`, detail: [r.message, end].filter(Boolean).join(" "), pct: null };
+    }
     case "stopped": {
       const why = r.message ? `${r.message} ` : "";
       if (untouched(r)) return { tone: "warning", title: `The restore of ${name} stopped.`, detail: `${why}The site is as it was, and visitors noticed nothing.`, pct: null };

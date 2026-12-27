@@ -298,9 +298,11 @@ export type Backups = {
 };
 export type RestoreWhat = "everything" | "files" | "database";
 /** What a site got since a moment. orders is null without a shop. */
-export type Gained = { posts: number; comments: number; orders: number | null; users: number };
-/** gained is null when the site couldn't count it. */
-export type RestoreLook = { backup_id: number; site_name: string; at: number; files: number; tables: number; gained: Gained | null };
+export type Gained = { posts: number; media: number; comments: number; orders: number | null; users: number; /** Administrators among the users. */ admins: string[] };
+/** gained is null when the site couldn't count it. returning: who is an administrator again; null when the backup doesn't say. files_only: why only the files can be restored, or "". */
+export type RestoreLook = { backup_id: number; site_name: string; at: number; files: number; tables: number; gained: Gained | null; returning: string[] | null; files_only: string };
+/** changed: what an undo leaves as it is by now. null: not known. */
+export type UndoLook = { gained: Gained | null; changed: string[] | null };
 export type Restore = {
   id: number;
   backup_id: number | null;
@@ -313,7 +315,10 @@ export type Restore = {
   step: "begin" | "look" | "compare" | "send" | "load" | "switch" | "check" | "undo" | "keep" | "discard";
   /** ready: restored, and a person has a look. The last four are its ends. */
   state: "running" | "stopped" | "ready" | "kept" | "undone" | "discarded" | "failed";
-  /** Until when it can be undone. */
+  /** The site was fine after the switch, so it is kept by itself at `until`. Otherwise it stays open. */
+  well: boolean;
+  /** Undo can be reached. */
+  reach: boolean;
   until: number;
   started_at: number;
   switched_at: number | null;
@@ -811,8 +816,8 @@ export const api = {
   restoreUndo: (id: number) => invoke<void>("restore_undo", { id }),
   restoreKeep: (id: number) => invoke<void>("restore_keep", { id }),
   restoreDiscard: (id: number) => invoke<void>("restore_discard", { id }),
-  /** What the site got since the switch, which Undo loses. null: not known. */
-  restoreGained: (id: number) => invoke<Gained | null>("restore_gained", { id }),
+  /** What the site got since the switch, which Undo loses, and what Undo leaves as it is. */
+  restoreUndoLook: (id: number) => invoke<UndoLook>("restore_undo_look", { id }),
   backupKeep: (id: number, on: boolean) => invoke<void>("backup_keep", { id, on }),
   /** How many would be deleted with these numbers, or if this site had a schedule. */
   backupsToGo: (what: { keep?: BackupKeep; id?: number }) => invoke<number>("backups_to_go", what),

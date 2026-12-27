@@ -309,7 +309,7 @@ async fn main() -> Res<()> {
             let began = std::time::Instant::now();
             match arg(2)? {
                 "look" => return line(json!(core.look_at_restore(backup()?).await?)),
-                "gained" => return line(json!(core.restore_gained(newest()?.id).await?)),
+                "undo-look" => return line(json!(core.look_at_undo(newest()?.id).await?)),
                 "show" => return line(json!(newest()?)),
                 "start" => {
                     let what: What = serde_json::from_value(json!(arg(3)?))?;

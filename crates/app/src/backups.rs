@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use monks_core::backup::{
-    First, Gained, Keep, Look, Opened, Overview, Plan, Restore, RestoreLook, What,
+    First, Keep, Look, Opened, Overview, Plan, Restore, RestoreLook, UndoLook, What,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -216,11 +216,11 @@ pub async fn restore_discard(state: State<'_, AppCore>, id: i64) -> Res<()> {
     core(&state)?.discard_restore(id).map_err(|e| e.to_string())
 }
 
-/// What the site got since the switch, which Undo loses.
+/// What the site got since the switch, which Undo loses, and what Undo leaves as it is.
 #[tauri::command]
-pub async fn restore_gained(state: State<'_, AppCore>, id: i64) -> Res<Option<Gained>> {
+pub async fn restore_undo_look(state: State<'_, AppCore>, id: i64) -> Res<UndoLook> {
     core(&state)?
-        .restore_gained(id)
+        .look_at_undo(id)
         .await
         .map_err(|e| e.to_string())
 }
