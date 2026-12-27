@@ -35,6 +35,8 @@ pub const RESERVE: u64 = 100 * 1024 * 1024;
 const FORMAT: u64 = 1;
 /// Lists and notes are only ever as big as this app made them.
 const LIST_MAX: usize = 4 * 1024 * 1024 * 1024 - 1;
+/// The biggest list that is read in a folder of another computer: some millions of files.
+const LOOK_MAX: u64 = 1024 * 1024 * 1024;
 /// Says a folder is the backup folder: an empty one may be where its disk belongs.
 const MARK: &str = "wp-sites-hq-backups.json";
 pub(super) const ABOUT: &str = "about.json";
@@ -569,7 +571,11 @@ impl SiteStore {
     }
 
     pub fn read_list(&self, name: &str) -> Res<List> {
-        let sealed = match read_plain(&self.list_path(name), LIST_MAX as u64) {
+        let most = match self.place {
+            Some(_) => LIST_MAX as u64,
+            None => LOOK_MAX,
+        };
+        let sealed = match read_plain(&self.list_path(name), most) {
             Ok(b) => b,
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => {
                 return Err(StoreError::Damaged);

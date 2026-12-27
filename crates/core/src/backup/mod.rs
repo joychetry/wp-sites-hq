@@ -10,6 +10,7 @@ mod folder_tests;
 pub mod keys;
 mod moved;
 pub mod notes;
+mod opened;
 pub mod place;
 pub mod plan;
 #[cfg(test)]
@@ -39,6 +40,7 @@ use keys::BackupKey;
 use notes::Note;
 use store::{SiteStore, StoreError};
 
+pub use opened::Opened;
 pub use plan::{Every, Keep, Plan, SitePlan};
 pub use run::Look;
 
@@ -225,6 +227,8 @@ pub(crate) struct Backups {
     choosing: Mutex<()>,
     /// Why the folder didn't move.
     said: Mutex<String>,
+    /// A folder of another computer a person looks at.
+    opened: Mutex<Option<opened::Found>>,
     #[cfg(test)]
     test: Mutex<Hooks>,
 }
@@ -249,6 +253,7 @@ impl Default for Backups {
             making: Default::default(),
             choosing: Default::default(),
             said: Default::default(),
+            opened: Default::default(),
             #[cfg(test)]
             test: Default::default(),
         }
