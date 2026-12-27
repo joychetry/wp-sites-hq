@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The proof of a backup: a throwaway WordPress on MariaDB is backed up by the app's own code, also killed ten times
+# on the way, then rebuilt from the backup folder and the recovery key alone, and compared with the original byte for byte.
+#
+#   cargo build --release -p monks-core --example acceptance
+#   PLUGIN=<checkout of the plugin> ACCEPTANCE=<target>/release/examples/acceptance scripts/backup-proof.sh
+#
+# The plugin's tests/mcp/ci.sh makes the site and stops it; this removes it. CM_MARIADB: the folder with bin/mariadbd (/usr).
+# PROOF_MB: what the uploads hold that packing can't make smaller (300). KILLS: how often the app is killed (10).
+# Linux only: the full disk is a small one in memory, in a namespace of its own. The keychain is left alone.
+set -u
+if [[ -z ${PROOF_INSIDE:-} ]]; then
+    : "${PLUGIN:?the checkout of the plugin}" "${ACCEPTANCE:?the built acceptance example}"
+    PLUGIN=$(realpath "$PLUGIN") ACCEPTANCE=$(realpath "$ACCEPTANCE") PROOF_INSIDE=1 PROOF_DIR=$(mktemp -d)
+    export PLUGIN ACCEPTANCE PROOF_INSIDE PROOF_DIR CM_DB=mariadb CM_SITE_ROOT=$PROOF_DIR/site
+    me=$(realpath --relative-to="$PLUGIN/tests/mcp" "${BASH_SOURCE[0]}")
+    mkdir "$CM_SITE_ROOT"
+    trap 'chmod -R u+rwX "$PROOF_DIR"; rm -rf "$PROOF_DIR"' EXIT
+    bash "$PLUGIN/tests/mcp/ci.sh" "${me%.sh}"
+    exit
+fi
+[[ ${CM_SITE:-} =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || { echo "refused: ${CM_SITE:-no site} is not on this computer"; exit 1; }
+. "$PLUGIN/tests/mcp/lib.sh"
+. "$PLUGIN/tests/mcp/backup-lib.sh"
+export MONKS_WP=$CM_WP
+CONTENT=$SITE_ROOT/wp-content
+U=$CONTENT/uploads/proof
+(cd "$SITE_ROOT" && $WP_CMD config set DISABLE_WP_CRON true --raw --quiet)
+
+# app HOME args...: the app's own code with its data in a folder of its own.
+app() { local h=$PROOF_DIR/$1; shift; mkdir -p "$h"; MONKS_HOME=$h MONKS_KEY_FILE=$h.key "$ACCEPTANCE" "$@"; }
+add() { app "$1" connect-oauth "$SITE" "$SITE_ROOT" 2>&1 | grep -q '^added' || { echo "FAIL $1 could not connect"; exit 1; }; }
+last() { tail -1 | jq -c "$1"; }
+short='{state, files, tables, rows, mb: (.bytes/1048576|floor), new_mb: (.new_bytes/1048576*10|floor/10), disk_mb: ((.on_disk // 0)/1048576|floor), seconds, peak_mb, message}'
+
+# --- A site with something in it
+fixtures
+wpe 'foreach (range(1, 60) as $i) { $p = wp_insert_post(["post_title" => "Proof 🎉 $i", "post_content" => str_repeat("日本 \"q\" \\\\ é\n", 400), "post_status" => "publish"]); add_post_meta($p, "_proof", ["a" => "ü", "n" => $i]); wp_insert_comment(["comment_post_ID" => $p, "comment_content" => "c’est $i"]); }' >/dev/null
+sql "CREATE TABLE wp_proof_log (id bigint unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY, at datetime NOT NULL, body text) AS SELECT seq id, '2026-01-02 03:04:05' + INTERVAL seq SECOND at, REPEAT(MD5(seq), 40) body FROM seq_1_to_60000"
+mkdir -p "$U/deep/er" "$CONTENT/cache"
+MB=${PROOF_MB:-300}
+head -c "$((MB * 1048576 / 2))" /dev/urandom >"$U/big.bin"
+for i in $(seq "$((MB / 2))"); do head -c 1048576 /dev/urandom >"$U/deep/$i.jpg"; done
+head -c 12000000 /dev/zero >"$U/zeros.bin"; : >"$U/empty"
+printf x >"$U/"$'bad\xff.txt'; printf x >"$U/deep/er/ünï \"'&.txt"; mkdir -m 710 "$U/deep/nothing"; printf x >"$CONTENT/cache/left-out"; ln -s big.bin "$U/link"
+chmod 600 "$U/empty"; touch -d '2001-02-03 04:05:06' "$U/empty"
+curl -s "$SITE/" >/dev/null
+
+# --- The rebuilt site against the original
+cat >"$PROOF_DIR/tree.py" <<'PY'
+# Every difference between two folders: names, bytes, mode, time; folders by name and mode. Links are not backed up.
+import hashlib, os, stat, sys
+def tree(root):
+    out, root = {}, root.encode()
+    for at, _, files in os.walk(root):
+        if at != root and not any(p in at + b"/" for p in (b"/wp-content/cache/", b"/wp-content/upgrade/", b"/wpshq-kept-")):
+            out[os.path.relpath(at, root) + b"/"] = os.lstat(at).st_mode & 0o7777
+        for f in files:
+            p = os.path.join(at, f); s = os.lstat(p)
+            if stat.S_ISREG(s.st_mode):
+                with open(p, "rb") as h:
+                    out[os.path.relpath(p, root)] = (hashlib.file_digest(h, "sha256").hexdigest(), s.st_mode & 0o7777, int(s.st_mtime))
+    return out
+a, b = tree(sys.argv[1]), tree(sys.argv[2])
+print(len(b) > 3000, sorted(set(a) - set(b)), sorted(set(b) - set(a)), [k for k in a if k in b and a[k] != b[k]])
+PY
+cat >"$PROOF_DIR/home.php" <<'PHP'
+<?php // The home page of the copy without a web server.
+$_SERVER = array( 'HTTP_HOST' => $argv[2], 'SERVER_NAME' => '127.0.0.1', 'SERVER_PORT' => explode( ':', $argv[2] )[1], 'REQUEST_URI' => '/', 'REQUEST_METHOD' => 'GET', 'SERVER_PROTOCOL' => 'HTTP/1.1', 'SCRIPT_NAME' => '/index.php', 'PHP_SELF' => '/index.php', 'REMOTE_ADDR' => '127.0.0.1', 'SCRIPT_FILENAME' => $argv[1] . '/index.php' ) + $_SERVER;
+chdir( $argv[1] );
+require $argv[1] . '/index.php';
+global $wpdb;
+fwrite( STDERR, $wpdb->dbname . ' ' . http_response_code() );
+PHP
+# same WHAT FOLDER HOME: the newest backup in FOLDER, opened with the recovery key alone, is the site as it is now.
+same() {
+    local out=$PROOF_DIR/copy left n
+    app "$3" recovery-key "$PROOF_DIR/words" >/dev/null
+    echo "  rebuilt: $("$ACCEPTANCE" rebuild "$2" "$PROOF_DIR/words" "$out")"
+    rm -f "$PROOF_DIR/words"
+    left=$(cd "$SITE_ROOT" && find . -name debug.log -o -path './wp-content/upgrade/*' -type f -o -path './wp-content/wpshq-kept-*' -type f | sed "s#^\./#b'#; s#\$#'#" | cat - <(echo "b'wp-content/cache/left-out'") | sort | paste -sd, | sed 's/,/, /g')
+    check "$1: every file and folder, byte for byte, with mode and time" "$(python3 "$PROOF_DIR/tree.py" "$SITE_ROOT" "$out/wordpress")" "True [$left] [] []"
+    check "$1: the SQL loads without a word" "$(load wp_copy "$out/db.sql")" ''
+    n=$(sql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='wp'")
+    check "$1: every table, by structure, checksum and row by row" "$(BUT=wp_cm_mcp_oauth_tokens compare_db wp_copy)" "$((n - 1)) tables"
+    check "$1: the apps' sign-ins did not come along" "$(mariadb_sql -N wp_copy -e 'SELECT COUNT(*) FROM wp_cm_mcp_oauth_tokens')" 0
+    sed -i -E "s/(DB_NAME', *)'wp'/\\1'wp_copy'/" "$out/wordpress/wp-config.php"
+    php -d display_errors=stderr "$PROOF_DIR/home.php" "$out/wordpress" "${SITE#http://}" >"$PROOF_DIR/copy.html" 2>"$PROOF_DIR/copy.err"
+    check "$1: WordPress runs on the copy" "$(cat "$PROOF_DIR/copy.err")" '~wp_copy'
+    check "$1: its home page is the same" "$(cmp <(curl -s "$SITE/") "$PROOF_DIR/copy.html" 2>&1)" ''
+    check "$1: with the newest post on it" "$(cat "$PROOF_DIR/copy.html")" '~Proof 🎉 60'
+    chmod -R u+rwX "$out"; rm -rf "$out"
+}
+
+# --- One without a break, then one with little new
+check 'a site elsewhere is refused' "$(app a back-up https://example.com 2>&1)" '~is not on this computer'
+add a
+R=$(app a back-up "$SITE" "$PROOF_DIR/A"); echo "unbroken: $(last "$short" <<<"$R")"
+check 'the backup is complete' "$(last .state <<<"$R")" '"complete"'
+check 'and says what is not in it' "$(last '[.notes[].title]' <<<"$R")" '~Links to other places'
+echo "  notes: $(last '[.notes[] | "\(.level): \(.title) (\(.names|length))"]' <<<"$R")"
+SECONDS_WHOLE=$(last .seconds <<<"$R")
+same unbroken "$PROOF_DIR/A" a
+printf more >>"$U/deep/1.jpg"; rm "$U/deep/2.jpg"; sql "UPDATE wp_posts SET post_content = CONCAT(post_content, '!') WHERE post_title LIKE 'Proof%7'; DELETE FROM wp_proof_log WHERE id % 1000 = 0"
+R=$(app a back-up "$SITE"); echo "second: $(last "$short" <<<"$R")"
+same second "$PROOF_DIR/A" a
+echo "checked: $(app a check-backup "$SITE" | last '{state, damaged, message, seconds, peak_mb}')"
+
+# --- Killed again and again
+add b
+KILLED=0
+for i in $(seq "${KILLS:-10}"); do
+    # Spread over the time an unbroken one takes, and never the same twice.
+    wait=$(awk -v whole="$SECONDS_WHOLE" -v n="${KILLS:-10}" -v r="$RANDOM" 'BEGIN { printf "%.2f", 0.15 + 1.4 * whole / n * r / 32768 }')
+    app b back-up "$SITE" "$PROOF_DIR/B" >"$PROOF_DIR/run" 2>&1 & job=$!
+    for _ in $(seq 100); do grep -q began "$PROOF_DIR/run" && break; sleep 0.05; done
+    grep -q began "$PROOF_DIR/run" || { cat "$PROOF_DIR/run"; check 'it starts again after a kill' no yes; break; }
+    sleep "$wait"
+    pid=$(pgrep -P "$job" -f "$ACCEPTANCE" || echo "$job")
+    kill -KILL $pid 2>/dev/null && KILLED=$((KILLED + 1))
+    wait "$job" 2>/dev/null
+    grep -q '"state"' "$PROOF_DIR/run" && { echo "  it was done before kill $i"; break; }
+    echo "  killed $i after ${wait}s: $(du -sm "$PROOF_DIR/B" | cut -f1) MB in the folder"
+done
+R=$(app b back-up "$SITE"); echo "after $KILLED kills: $(last "$short" <<<"$R")"
+check 'it was killed that often' "$KILLED" "${KILLS:-10}"
+check 'killed at random points it still ends complete' "$(last .state <<<"$R")" '"complete"'
+check 'nothing half-done stays in the folder' "$(find "$PROOF_DIR/B" -name '*.progress' -o -name '*.part' -o -name '*.tmp')" ''
+same "after $KILLED kills" "$PROOF_DIR/B" b
+echo "  same content twice? $(du -sm "$PROOF_DIR/B" | cut -f1) MB, unbroken $(du -sm "$PROOF_DIR/A" | cut -f1) MB with two backups"
+
+# --- A full disk, then a folder that goes away
+add c
+export -f app; export PROOF_DIR ACCEPTANCE SITE
+small() { # NAME SIZE [SMALLER]: back up onto a new disk of that size, which others fill up on the way down to SMALLER.
+    mkdir "$PROOF_DIR/$1"
+    unshare -rm bash -c 'at=$PROOF_DIR/$1; mount -t tmpfs -o size=$2 tmpfs "$at"; app c back-up "$SITE" "$at" & job=$!
+        if [[ -n ${3:-} ]]; then
+            while kill -0 $job && (($(du -sm "$at" | cut -f1) < 40)); do sleep 0.2; done
+            mount -o "remount,size=$3" tmpfs "$at"
+        fi
+        wait $job; df -m "$at" | tail -1 >&2' - "$@" 2>"$PROOF_DIR/df"
+}
+R=$(small small 240m); echo "small disk: $(last '{state, message}' <<<"$R")"
+check 'a disk that is too small is said before anything is read' "$(last '.state + ": " + .message' <<<"$R")" '~This backup needs up to'
+R=$(small filling 2g 200m); echo "full disk: $(last '{state, message}' <<<"$R"); $(awk 'END { print $4 }' "$PROOF_DIR/df") MB left on it"
+check 'a disk that fills up is a failure in words' "$(last '.state + ": " + .message' <<<"$R")" '~is full'
+app c back-up "$SITE" "$PROOF_DIR/C" >"$PROOF_DIR/run" 2>&1 & job=$!
+sleep 3; mv "$PROOF_DIR/C" "$PROOF_DIR/away"; wait "$job"
+echo "folder gone: $(last '{state, message}' <"$PROOF_DIR/run")"
+check 'a folder that goes away is a failure in words' "$(last '.state + ": " + .message' <"$PROOF_DIR/run")" '~failed: '
+check 'nothing is made in its place' "$(ls "$PROOF_DIR/C" 2>&1)" '~No such file'
+mv "$PROOF_DIR/away" "$PROOF_DIR/C"
+R=$(app c back-up "$SITE"); echo "folder back: $(last "$short" <<<"$R")"
+same 'after the folder came back' "$PROOF_DIR/C" c
+
+check 'the recovery key is in no log' "$(grep -rlE '[0-9A-Z]{4}(-[0-9A-Z]{4}){12}' "$PROOF_DIR"/{a,b,c} "$SITE_ROOT/wp-content/debug.log" 2>/dev/null)" ''
+for h in a b c; do app $h remove "$SITE" >/dev/null; done
+mariadb_sql -e 'DROP DATABASE IF EXISTS wp_copy'
+backup_done
