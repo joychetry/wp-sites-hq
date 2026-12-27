@@ -145,8 +145,7 @@ impl Core {
         if is_update_tool(tool) || runs_update_tool(&args) {
             return Err(plain(PLANS_ONLY));
         }
-        // Backups hold wp-config.php and every row. The site keeps their tools to the app's
-        // own sign-in, which a read-only tool runs with below: so never by an agent, by name.
+        // Backups are for the app alone: refused by name, whatever the site says about the tool.
         if is_backup_tool(tool) || runs_backup_tool(&args) {
             return Err(plain(BACKUPS_IN_APP));
         }
@@ -312,8 +311,7 @@ mod tests {
         site.state().calls.iter().filter(|(t, _)| t == tool).count()
     }
 
-    /// Every spelling, with agent access, approved on the site, and with the site calling
-    /// the tool read-only (reads go out with the app's own grant).
+    /// Whatever the spelling, the agent's access, the site's approval and what the site says it does.
     #[tokio::test]
     async fn no_update_tool_runs_outside_a_plan() {
         let (_h, core) = core().await;

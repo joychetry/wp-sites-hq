@@ -29,10 +29,8 @@ on your PATH.
 | A plan nobody confirms | Expires after 7 days, shows as Expired and never runs |
 
 Updates and rollbacks run only as plans because the app checks each site's pages
-before and after them, and puts a broken plugin or theme back. Up to version
-0.7.0 an agent could update one site with only that site's approval, past those
-checks. That way is gone. An AI app connected straight to a site, without WP
-Sites HQ, is still outside them.
+before and after them, and puts a broken plugin or theme back. They cover what
+goes through WP Sites HQ, not an AI app you connected straight to a site.
 
 Your update rules hold for agents too. `sites_list` and `site_describe` show them as
 `update_rules`; no tool can change them. In `plan_changes` and `plan_status`, `held`
