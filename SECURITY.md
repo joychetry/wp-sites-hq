@@ -23,14 +23,15 @@ Updates for WP Sites HQ), so staying current is one click.
 
 ## How WP Sites HQ protects your sites
 
-- **Alerts elsewhere.** Alerts go only to your own mail server or to an address that
-  begins with hooks.slack.com/services or discord.com/api/webhooks. Redirects aren't
-  followed. A mail password is sent only over an encrypted connection with a valid
+- **Alerts elsewhere.** Alerts go only to your own mail server, to an address that
+  begins with hooks.slack.com/services or discord.com/api/webhooks, or through your own
+  bot at api.telegram.org. Redirects aren't followed. A mail password is sent only over an encrypted connection with a valid
   certificate (a mail tool on this computer may be plain), and only to the server and
   user name it was typed for. AI apps and scripts can't read or use any of it. Names
-  from your sites can't add mail headers, mention anyone or become links to follow.
-- **Secrets.** Every site sign-in, mail password and webhook address is encrypted (XChaCha20-Poly1305) in the local
-  database. The key lives in the system keychain. A record that won't decrypt
+  from your sites can't add mail headers, mention anyone or become links to follow. A Telegram
+  chat is found only by a code used once: other people who write to the bot are never offered.
+- **Secrets.** Every site sign-in, mail password, webhook address and Telegram bot token is
+  encrypted (XChaCha20-Poly1305) in the local database. The key lives in the system keychain. A record that won't decrypt
   asks you to sign in to that site again.
 - **The window is the only operator.** The app window holds the operator role.
   The `wpshq` command and `wpshq mcp` (AI apps) talk to the core over a local

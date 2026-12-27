@@ -8,6 +8,7 @@ import { Skeleton, toast } from "./feedback";
 import type { GlyphName } from "./ui";
 import { Button, Glyph, Status } from "./ui";
 import { Sheet } from "./Sheet";
+import { TelegramSteps } from "./Telegram";
 
 const fail = (e: unknown) => toast(String(e), { tone: "danger" });
 
@@ -15,6 +16,7 @@ const SERVICE: Record<ChannelKind, { name: string; icon: GlyphName }> = {
   email: { name: "Email", icon: "mail" },
   slack: { name: "Slack", icon: "message" },
   discord: { name: "Discord", icon: "message" },
+  telegram: { name: "Telegram", icon: "send" },
 };
 
 /** What can be chosen, and the core's alert kinds behind each. All of them is saved as "all", so later kinds come too. */
@@ -45,7 +47,7 @@ const PROVIDERS: [RegExp, Provider][] = [
   [/^(icloud|me|mac)\.com$/, { host: "smtp.mail.me.com", port: 587, note: "Apple needs an app-specific password here, not your normal one." }],
   [/^(yahoo\.[a-z.]+|ymail\.com)$/, { host: "smtp.mail.yahoo.com", port: 465, note: "Yahoo needs an app password here, not your normal one." }],
   [/^fastmail\.(com|fm)$/, { host: "smtp.fastmail.com", port: 465, note: "Fastmail needs an app password here, not your normal one." }],
-  [/^(outlook|hotmail|live|msn)\.com$/, { host: "smtp-mail.outlook.com", port: 587, note: "Outlook.com no longer lets apps like this one sign in with a password. Use another mail server, Slack or Discord." }],
+  [/^(outlook|hotmail|live|msn)\.com$/, { host: "smtp-mail.outlook.com", port: 587, note: "Outlook.com no longer lets apps like this one sign in with a password. Use another mail server, Slack, Discord or Telegram." }],
 ];
 // A business address doesn't show whose server it is; the server's name does.
 const MICROSOFT_365: Provider = { host: "smtp.office365.com", port: 587, note: "Microsoft 365 is ending password sign-in for sending mail. It works only if whoever runs yours still allows it." };
@@ -59,7 +61,8 @@ const where = (c: Channel) => {
   if (c.kind === "email") return `to ${list(c.settings.to)}`;
   const service = SERVICE[c.kind].name;
   // Its name says it already.
-  return `${c.name.startsWith(service) ? "" : `${service}, `}ends in …${c.settings.ends}`;
+  const first = c.name.startsWith(service) ? "" : `${service}, `;
+  return c.kind === "telegram" ? `${first}to ${c.settings.chat_name || c.settings.chat}` : `${first}ends in …${c.settings.ends}`;
 };
 
 function How({ c }: { c: Channel }) {
@@ -91,7 +94,7 @@ export function Channels() {
   return (
     <>
       <p className="hint">
-        Get the same alerts by email, Slack or Discord. They leave from this computer, so it must be on with WP Sites HQ running. For alerts day
+        Get the same alerts by email, Slack, Discord or Telegram. They leave from this computer, so it must be on with WP Sites HQ running. For alerts day
         and night, use an outside monitor too.
       </p>
       {error && !data ? (
@@ -171,7 +174,7 @@ export function Channels() {
             </>
           }
         >
-          <p className="help-text">{gone.kind === "email" ? "The mail server's password is deleted from this computer." : "The address is deleted."}</p>
+          <p className="help-text">{gone.kind === "email" ? "The mail server's password is deleted from this computer." : gone.kind === "telegram" ? "The bot's token is deleted from this computer. The bot itself stays in Telegram." : "The address is deleted."}</p>
         </Sheet>
       )}
     </>
@@ -185,7 +188,7 @@ function Form({ of, onClose, onSaved }: { of: Channel | ChannelKind; onClose: ()
   const { name: service, icon } = SERVICE[kind];
   const [name, setName] = useState(was?.name ?? service);
   const [s, setS] = useState(() => {
-    const { port, ...rest } = was?.settings ?? { host: "", port: 465, user: "", from: "", to: [], sign: true, ends: "" };
+    const { port, ...rest } = was?.settings ?? { host: "", port: 465, user: "", from: "", to: [], sign: true, ends: "", chat: "", chat_name: "", bot: "" };
     return { ...rest, port: String(port || 465) };
   });
   const [groups, setGroups] = useState(() => GROUPS.map(([, kinds]) => !was || was.kinds.includes("all") || kinds.some((k) => was.kinds.includes(k))));
@@ -223,7 +226,9 @@ function Form({ of, onClose, onSaved }: { of: Channel | ChannelKind; onClose: ()
     ? "Choose at least one kind of alert."
     : mail
       ? !s.from.trim() || !s.to.length || !s.host.trim() || !s.port.trim() || (!local && !s.user.trim()) || (!secret && (!was || moved) && !(local && !s.user.trim()))
-      : !secret.trim() && !was;
+      : kind === "telegram"
+        ? !s.chat.trim()
+        : !secret.trim() && !was;
 
   const save = async (test: boolean) => {
     setBusy(true);
@@ -234,7 +239,7 @@ function Form({ of, onClose, onSaved }: { of: Channel | ChannelKind; onClose: ()
     try {
       await api.saveChannel({ id: was?.id ?? null, kind, name, settings: { ...s, port }, kinds }, secret || null, test);
       onSaved();
-      toast(test ? `Saved. A test went out to ${mail ? list(s.to) : name.trim() || service}.` : "Saved.");
+      toast(test ? `Saved. A test went out to ${mail ? list(s.to) : (kind === "telegram" && s.chat_name) || name.trim() || service}.` : "Saved.");
       onClose();
     } catch (e) {
       setError(String(e));
@@ -253,6 +258,12 @@ function Form({ of, onClose, onSaved }: { of: Channel | ChannelKind; onClose: ()
       </span>
     </small>
   );
+  const named = (
+    <label className="field">
+      <span>Name</span>
+      <input className="input" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+    </label>
+  );
   const box = { className: "input", spellCheck: false, autoComplete: "off", autoCapitalize: "none" } as const;
   return (
     <Sheet
@@ -263,7 +274,7 @@ function Form({ of, onClose, onSaved }: { of: Channel | ChannelKind; onClose: ()
           <Glyph name={icon} />
         </span>
       }
-      intro={mail ? "Sent through your own mail server." : `Sent to a ${service} channel you choose.`}
+      intro={mail ? "Sent through your own mail server." : kind === "telegram" ? "Sent by a Telegram bot of your own." : `Sent to a ${service} channel you choose.`}
       onClose={onClose}
       footer={
         <>
@@ -331,12 +342,14 @@ function Form({ of, onClose, onSaved }: { of: Channel | ChannelKind; onClose: ()
               {moved && <small role="status">Type the password again: the server or the user name is another one now.</small>}
             </div>
           </>
+        ) : kind === "telegram" ? (
+          <>
+            <TelegramSteps of={was?.id ?? null} value={s} onChange={(to) => setS((now) => ({ ...now, ...to }))} />
+            {named}
+          </>
         ) : (
           <>
-            <label className="field">
-              <span>Name</span>
-              <input className="input" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
-            </label>
+            {named}
             <div className="field">
               <label className="field">
                 <span>Webhook address</span>

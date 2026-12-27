@@ -189,6 +189,8 @@ pub struct Core {
     sending: tokio::sync::Mutex<()>,
     /// A message couldn't leave because nothing on the internet answered.
     cut_off: AtomicBool,
+    /// The Telegram bot whose chat is being chosen.
+    telegram: Mutex<Option<channels::telegram::Setup>>,
     shutdown: Notify,
     /// Site work holds a read guard; `finish` takes the write guard.
     work: RwLock<()>,
@@ -239,6 +241,7 @@ impl Core {
             outbox: Default::default(),
             sending: tokio::sync::Mutex::new(()),
             cut_off: AtomicBool::new(false),
+            telegram: Mutex::new(None),
             shutdown: Notify::new(),
             work: RwLock::new(()),
             socket: Mutex::new(None),

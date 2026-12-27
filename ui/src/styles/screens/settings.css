@@ -60,6 +60,25 @@
 .chanf .field > .field + .lockline { margin-top: 0; }
 .chanf .lockline b { font-weight: 600; color: var(--text); }
 .chanf-server { display: grid; grid-template-columns: minmax(0, 1fr) 120px; gap: var(--sp-3); align-items: start; }
+.tg { list-style: none; counter-reset: tg; margin: 0; padding: 0; display: grid; gap: var(--sp-5); }
+.tg > li { counter-increment: tg; position: relative; display: grid; gap: var(--sp-3); justify-items: start; padding-left: calc(24px + var(--sp-3)); }
+.tg > li::before { content: counter(tg); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--sel); color: var(--brand-text); font-size: var(--fs-xs); font-weight: 600; }
+.tg > li.later::before { background: var(--panel); color: var(--text-3); }
+.tg h3 { margin: 0; padding-top: 2px; font-size: var(--fs); font-weight: 600; }
+.tg > li.later h3 { color: var(--text-3); }
+.tg p { margin: 0; font-size: var(--fs-sm); color: var(--text-2); }
+.tg b, .tg-is b { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.tg .field, .tg .callout { width: 100%; }
+.tg .field > label { font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+.tg .err { color: var(--danger); }
+.tg .err:empty, .tg-look:empty { display: none; }
+.tg .callout .acts-row { margin-top: var(--sp-2); }
+.tg-token { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2); }
+.tg-ways { display: flex; flex-wrap: wrap; gap: 0 var(--sp-5); }
+.tg-look { width: 100%; }
+.tg-is { display: flex; align-items: flex-start; gap: var(--sp-2); margin: 0; font-size: var(--fs-sm); color: var(--text-2); }
+.tg .golink { margin-left: var(--sp-1); }
+.tg-is > .glyph { width: 16px; height: 16px; flex: none; margin-top: 2px; }
 .chanf-kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--sp-3); }
 .chanf .row.check { padding: 0; flex-wrap: nowrap; }
 .chanf .err { margin: 0; scroll-margin-bottom: var(--sp-5); }
