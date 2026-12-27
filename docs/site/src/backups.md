@@ -62,34 +62,56 @@ without a backup**.
 Open a site under **Backups** and choose **Restore** beside a complete backup.
 
 1. **What to restore.** Everything, only the files, or only the database. The app asks the
-   site what it got since the backup, for example 3 orders and 12 comments. With the
-   database, those will be gone. Changes to posts and settings that were there already
-   can't be counted.
+   site what it got since the backup, for example 3 orders, 5 media files and 12 comments.
+   With the database, those will be gone. Changes to posts and settings that were there
+   already can't be counted. It also names who can sign in after it, see below.
 2. **The site's name.** Type it to go on, so the wrong site isn't restored by a slip.
 3. **The restore.** The app compares the site with the backup and sends only what is
    different. All of that waits beside the site, which goes on running. Then the site is
    switched: visitors see a maintenance page while files and tables change places.
-4. **Have a look.** Open the site and see if it is what you wanted. You have 24 hours to
-   choose:
+4. **Have a look.** Open the site and see if it is what you wanted. The app has loaded the
+   home page and checked that Undo can be reached. Then choose:
    - **Keep it** deletes what was there before the restore. What was new since the backup
      is lost for good.
-   - **Undo the restore** puts back exactly what was there right before it. The app first
-     says what is new since the restore, because that goes.
-   - If you do nothing, the restore is kept after 24 hours.
+   - **Undo the restore** puts back what the restore replaced, as it was right before. The
+     app first says what is new since the restore, because that goes, and what else changed,
+     because that stays: a plugin that was updated since keeps its new version. Files that
+     were deleted since aren't noticed.
+   - If you do nothing and the site was fine, the restore is kept after 24 hours. The app
+     asks the site first, and says so if it doesn't confirm it.
+
+If the home page didn't load after the restore, or Undo couldn't be reached, nothing is
+kept by itself. The restore stays open until you decide, and **Check again** looks once
+more. What was there before stays on the site until then, and takes room there.
 
 Restoring everything also removes files that aren't in the backup, such as ones an
 attacker left. `wp-config.php` on the site stays as it is, unless you ask for the one in the
 backup. What a backup leaves out, such as another site in a folder below or the backups of
 other plugins, stays where it is.
 
-The sign-ins of today stay too. The app and your AI apps don't need a new sign-in, get
-nothing they didn't have before the restore, and a connection you ended since the backup
-stays ended.
+### Who can sign in after it
+
+This is about a restore of everything or of the database. Restoring only the files changes
+nothing about sign-ins.
+
+- **Everybody has to sign in again**, you too, after the restore and after undoing it.
+- **Login passwords are those of the backup.** One that was changed since is the old one again.
+  If somebody else may know it, change it right after the restore.
+- **Administrators can come back.** Somebody you deleted since, or whose role you took away,
+  is an administrator again if the backup has them as one. The app names them before you
+  start. A backup made by an older plugin doesn't say who they were; the app tells you.
+- **Users who are new since the backup are gone.** The app counts them, and names the
+  administrators among them.
+- **Application Passwords** you revoked since stay revoked, also after undoing the restore.
+  Those that were made since the backup are gone, and Undo brings them back.
+- **The app and your AI apps** stay connected and get nothing they didn't have before. A
+  connection you ended since the backup stays ended.
 
 ### If it stops
 
 The app reminds you at the top of the window until the restore is finished, also after a
-restart. Until then updates and backups of that site wait, and AI apps can't change it.
+restart. Until it is kept or undone, updates and backups of that site wait, also the
+automatic updates of WordPress itself, and AI apps can't change it.
 
 - **Before the switch** the site is as it was. **Continue**, or **Discard** what was sent.
 - **In the switch** visitors may see the maintenance page. **Continue** finishes it, **Put
@@ -97,6 +119,20 @@ restart. Until then updates and backups of that site wait, and AI apps can't cha
   showing the maintenance page by itself after 10 minutes, so don't leave it like this.
 - If something can't work on that site, for example a full disk or a database that doesn't
   know a table's format, the app says what, removes what it sent, and the site is as it was.
+- **Undo can't be reached** means that the file through which the app talks to the site
+  doesn't answer after the switch. A `.htaccess` or `.user.ini` from the backup may block it,
+  or a security plugin. Rename that file on the server, for example over FTP, and choose
+  **Check again**.
+- **The site hasn't confirmed that the restore is kept** means the app couldn't ask it. The
+  restore stays open here. **Continue** asks again.
+
+Files that PHP and the web server read on every request (`.user.ini`, `.htaccess` and what
+they name) change last. PHP remembers a `.user.ini` for some minutes, five on most hosts, so
+the files the old one names stay in their place until you keep the restore. That is also true for a file
+an attacker had PHP load: it is gone only after **Keep it**. A few moments remain in which a
+visitor can get an error: when such a file itself loads others that have changed place
+already, and when the restore is cut off right at the last of these files. **Continue** and
+**Put everything back** get out of both.
 
 ### What a restore needs
 
@@ -106,6 +142,9 @@ restart. Until then updates and backups of that site wait, and AI apps can't cha
 - An address that begins with https.
 - Free space on the site's disk for a second copy of what changes, and of the database
   twice. The app measures it first.
+- For the database: no tables of another program that point into the site's, and no triggers
+  on its tables. A restore would break them, so the app names them before anything is sent,
+  and restores only the files.
 - A host that lets one new PHP file answer. Some security plugins block that; the app says so.
 
 If the backup holds an older WP Sites HQ plugin, the site has that one again after the

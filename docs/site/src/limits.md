@@ -55,8 +55,11 @@ Honest limits of a desktop app, and of this first beta:
 - **A restore goes back to the same address only.** Moving a site to another domain isn't
   part of it.
 - **A restore changes files and tables, not everything around them.** The rights of folders
-  that are there already, database views and triggers, and what a backup left out stay as
-  they are.
+  that are there already, database views, and what a backup left out stay as they are.
+- **A database with triggers can't be restored**, and neither can one that tables of another
+  program point into. Its files can.
+- **Undo doesn't put back everything.** What changed after a restore and wasn't part of it,
+  such as a plugin that was updated since, stays as it is. The app names it first.
 - **Backups run only while this computer is on** and WP Sites HQ is open or in the tray.
   One that was missed is made once, when it is back.
 - **Old backups are only told apart from new ones by date.** When the clocks of this

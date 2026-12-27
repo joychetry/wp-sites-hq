@@ -19,13 +19,14 @@ your content or your passwords.
   or the connection check's report. AI apps can't see where alerts go or send any.
 - Backups, if you make any: a site's files and its whole database, so also the names,
   email addresses and orders of its users. They are encrypted (XChaCha20-Poly1305) in the
-  folder you choose, or in the app's data folder. The key is stored like a site's sign-in;
+  folder you choose, or in the app's data folder. The list of a backup, encrypted too, has the
+  login names of the site's administrators, to name them before a restore. The key is stored like a site's sign-in;
   the recovery key you save is the same key in letters. Nothing goes to us. Readable
   without the key are only the site's name and address, sizes and dates. Backups stay when you
   remove a site, unless you choose to delete them too. AI apps can't see or open them.
   When you restore one, its files and tables go from this computer straight to that site and
-  nowhere else. What was there before stays on the site's own server for up to 24 hours, so
-  that you can undo it.
+  nowhere else. What was there before stays on the site's own server until you keep or undo
+  the restore. If the site was fine after it, that is after 24 hours at the latest.
   A folder used by two computers also has a small file with a random name for each that says
   it is at work there.
 - The connection check's report. **Copy the report** puts it on your clipboard and
