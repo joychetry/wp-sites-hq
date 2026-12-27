@@ -352,6 +352,9 @@ pub struct Door {
     pub expires_at: i64,
 }
 
+/// The files and tables a site had.
+type Had = (BTreeMap<String, File>, Vec<(String, Table)>);
+
 /// The working folder.
 #[derive(Default)]
 pub struct Work {
@@ -361,7 +364,7 @@ pub struct Work {
     pub loaded: BTreeMap<u64, (u64, Table, bool)>,
     pub phase: char,
     /// Files and tables before the switch.
-    before: Option<(BTreeMap<String, File>, Vec<(String, Table)>)>,
+    before: Option<Had>,
     half: bool,
 }
 
