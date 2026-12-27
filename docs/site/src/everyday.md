@@ -66,13 +66,18 @@
   has stayed up for an hour. **Don't remind me** hides one problem until it is
   fixed. **Past** keeps what is over for 90 days. In Settings, under **Notices**,
   choose which kinds are told and send yourself a test notice.
-- **Alerts elsewhere**, in Settings, sends the same alerts by email, Slack or Discord.
+- **Alerts elsewhere**, in Settings, sends the same alerts by email, Slack, Discord or Telegram.
   Add as many as you like, and choose the kinds for each:
   - **Email** goes through your own mail server, on port 465 or 587. For Gmail, iCloud,
     Yahoo and Fastmail the server is filled in. They want an app password, not your
     normal one. Google makes them only when 2-Step Verification is on.
   - **Slack** and **Discord** need a webhook address, which you make there and paste
     here. The dialog says where.
+  - **Telegram** uses a bot of your own. Write **/newbot** to @BotFather in Telegram, answer
+    its questions, and paste the token it gives you. Then choose **Only me** or **A group**,
+    press **Open Telegram**, and press Start there: the chat shows up in WP Sites HQ, and
+    you confirm it. For a channel, make the bot an administrator and type the channel's
+    name, like @mychannel, or its ID.
   - **Save and send a test** saves only when the test went out. A new one gets nothing
     old: only what comes up from then on.
   - Each row says how it goes: when it last worked, when it tries again, or why it
