@@ -716,7 +716,7 @@ async fn what_the_site_cannot_give_is_named_and_never_called_complete() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_full_disk_and_a_folder_that_goes_stop_it_cleanly() {
+async fn a_full_disk_stops_it_cleanly() {
     let (s, core) = Setup::new().await;
     let good = made(&core, s.id).await;
     s.fake(|f| {
@@ -738,7 +738,23 @@ async fn a_full_disk_and_a_folder_that_goes_stop_it_cleanly() {
     idle(&core).await;
     assert!(!core.backup_row(good.id).unwrap().damaged);
     core.backups.test.lock().unwrap().room = None;
-    // The folder goes while it runs.
+    let b = made(&core, s.id).await;
+    assert_eq!(b.state, "complete", "{}", b.message);
+    assert_eq!(contents(&core, &b), on_site(&s));
+}
+
+// Windows doesn't let a test rename a folder with open files in it, so there only `store_tests` has a folder that is gone.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_goes_stops_it_cleanly() {
+    let (s, core) = Setup::new().await;
+    let good = made(&core, s.id).await;
+    s.fake(|f| {
+        f.put(
+            "wp-content/uploads/big2.bin",
+            (0..60_000u32).flat_map(u32::to_le_bytes).collect(),
+        )
+    });
     let root = std::path::Path::new(&good.folder)
         .parent()
         .unwrap()
