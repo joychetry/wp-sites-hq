@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The proof of a backup: a throwaway WordPress on MariaDB is backed up by the app's own code, also killed ten times
-# on the way, then rebuilt from the backup folder and the recovery key alone, and compared with the original byte for byte.
+# on the way, and after its log of the tools was read, then rebuilt from the backup folder and the recovery key alone, and compared with the original byte for byte.
 # Then one on its schedule, and the folder opened on another computer (a second data folder) with nothing but the key.
 #
 #   cargo build --release -p monks-core --example acceptance
 #   PLUGIN=<checkout of the plugin> ACCEPTANCE=<target>/release/examples/acceptance scripts/backup-proof.sh
 #
 # The plugin's tests/mcp/ci.sh makes the site and stops it; this removes it. CM_MARIADB: the folder with bin/mariadbd (/usr).
-# PROOF_MB: what the uploads hold that packing can't make smaller (300). KILLS: how often the app is killed (10).
+# PROOF_MB: what the uploads hold that packing can't make smaller (300). KILLS: how often the app is killed at random (10).
 # Linux only: the full disk is a small one in memory, in a namespace of its own. The keychain is left alone.
 set -u
 if [[ -z ${PROOF_INSIDE:-} ]]; then
@@ -50,12 +50,14 @@ for i in $(seq "$((MB / 2))"); do head -c 1048576 /dev/urandom >"$U/deep/$i.jpg"
 head -c 12000000 /dev/zero >"$U/zeros.bin"; : >"$U/empty"
 printf x >"$U/"$'bad\xff.txt'; printf x >"$U/deep/er/ünï \"'&.txt"; mkdir -m 710 "$U/deep/nothing"; printf x >"$CONTENT/cache/left-out"; ln -s big.bin "$U/link"
 chmod 600 "$U/empty"; touch -d '2001-02-03 04:05:06' "$U/empty"
-# Counts the answers with files or rows in them, and holds the ones after the gate back. In the backup like any other file.
+# Counts the answers with files or rows in them, and holds the ones after the gate back. Notes the first one asked for when
+# the log of the tools was done. In the backup like any other file.
 mkdir -p "$CONTENT/mu-plugins"
 cat >"$CONTENT/mu-plugins/proof-gate.php" <<PHP
 <?php
 \$proof = '$PROOF_DIR/';
-if ( preg_match( '/"name":"backup-read-(files|rows)"/', (string) file_get_contents( 'php://input' ) ) ) {
+\$asked = (string) file_get_contents( 'php://input' );
+if ( preg_match( '/"name":"backup-read-(files|rows)"/', \$asked, \$tool ) ) {
 	\$run = strtok( file_get_contents( \$proof . 'gate' ), ' ' );
 	for ( ;; ) {
 		list( \$now, \$most ) = explode( ' ', file_get_contents( \$proof . 'gate' ) );
@@ -69,6 +71,9 @@ if ( preg_match( '/"name":"backup-read-(files|rows)"/', (string) file_get_conten
 		usleep( 10000 );
 	}
 	file_put_contents( \$proof . 'given', \$given + 1 );
+	if ( 'rows' === \$tool[1] && ! str_contains( \$asked, '"wp_cm_ai_log"' ) && ! file_exists( \$proof . 'logged' ) ) {
+		file_put_contents( \$proof . 'logged', \$given + 1 );
+	}
 }
 PHP
 curl -s "$SITE/" >/dev/null
@@ -99,9 +104,21 @@ require $argv[1] . '/index.php';
 global $wpdb;
 fwrite( STDERR, $wpdb->dbname . ' ' . http_response_code() );
 PHP
+# compare_log COPY: the table every backup-start writes into, so one that went on after the table was read left the site with
+# more. Each row by the bytes of its values: how many the copy has, how many of those the site doesn't have or has otherwise,
+# how many more the site has, and how many of those are something else or not newer. Then whether the structure is the same.
+compare_log() {
+    local t=wp_cm_ai_log cols
+    cols=$(mariadb_sql -N -B -r -e "SET SESSION group_concat_max_len=1000000; SELECT GROUP_CONCAT(CONCAT('SHA2(CONCAT(\`', COLUMN_NAME, '\`), 256)') ORDER BY ORDINAL_POSITION) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='wp' AND TABLE_NAME='$t'")
+    mariadb_sql -N -B -e "SET @last = (SELECT MAX(id) FROM \`$1\`.$t); SELECT CONCAT_WS(' ', (SELECT COUNT(*) FROM \`$1\`.$t),
+        (SELECT COUNT(*) FROM (SELECT $cols FROM \`$1\`.$t EXCEPT ALL SELECT $cols FROM wp.$t) x),
+        (SELECT COUNT(*) FROM wp.$t) - (SELECT COUNT(*) FROM \`$1\`.$t),
+        (SELECT COUNT(*) FROM wp.$t w WHERE NOT EXISTS (SELECT 1 FROM \`$1\`.$t c WHERE c.id = w.id) AND NOT (w.id > @last AND BINARY w.ability = 'classic-monks/backup-start')))" 2>&1
+    cmp <(structure wp $t | sed -E 's/ AUTO_INCREMENT=[0-9]+//') <(structure "$1" $t | sed -E 's/ AUTO_INCREMENT=[0-9]+//') 2>&1 && echo same
+}
 # same WHAT FOLDER HOME: the newest backup in FOLDER, opened with the recovery key alone, is the site as it is now.
 same() {
-    local out=$PROOF_DIR/copy left n
+    local out=$PROOF_DIR/copy left n log
     app "$3" recovery-key "$PROOF_DIR/words" >/dev/null
     echo "  rebuilt: $("$ACCEPTANCE" rebuild "$2" "$PROOF_DIR/words" "$out")"
     rm -f "$PROOF_DIR/words"
@@ -109,7 +126,10 @@ same() {
     check "$1: every file and folder, byte for byte, with mode and time" "$(python3 "$PROOF_DIR/tree.py" "$SITE_ROOT" "$out/wordpress")" "True [$left] [] []"
     check "$1: the SQL loads without a word" "$(load wp_copy "$out/db.sql")" ''
     n=$(sql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='wp'")
-    check "$1: every table, by structure, checksum and row by row" "$(BUT=wp_cm_mcp_oauth_tokens compare_db wp_copy)" "$((n - 1)) tables"
+    check "$1: every table, by structure, checksum and row by row" "$(BUT='wp_cm_mcp_oauth_tokens wp_cm_ai_log' compare_db wp_copy)" "$((n - 2)) tables"
+    log=$(compare_log wp_copy | paste -sd' '); MORE=$(cut -d' ' -f3 <<<"$log")
+    echo "  the log of the tools (in the copy, not on the site, more on the site, of those others): $log"
+    check "$1: the log of the tools, and the site has only later backup-starts more" "$(sed -E 's/^[1-9][0-9]* 0 [0-9]+ 0 same$/yes/' <<<"$log")" yes
     check "$1: the apps' sign-ins did not come along" "$(mariadb_sql -N wp_copy -e 'SELECT COUNT(*) FROM wp_cm_mcp_oauth_tokens')" 0
     sed -i -E "s/(DB_NAME', *)'wp'/\\1'wp_copy'/" "$out/wordpress/wp-config.php"
     php -d display_errors=stderr "$PROOF_DIR/home.php" "$out/wordpress" "${SITE#http://}" >"$PROOF_DIR/copy.html" 2>"$PROOF_DIR/copy.err"
@@ -126,7 +146,7 @@ R=$(app a back-up "$SITE" "$PROOF_DIR/A"); echo "unbroken: $(last "$short" <<<"$
 check 'the backup is complete' "$(last .state <<<"$R")" '"complete"'
 check 'and says what is not in it' "$(last '[.notes[].title]' <<<"$R")" '~Links to other places'
 echo "  notes: $(last '[.notes[] | "\(.level): \(.title) (\(.names|length))"]' <<<"$R")"
-WHOLE=$(given)
+WHOLE=$(given) LOGGED=$(cat "$PROOF_DIR/logged")
 same unbroken "$PROOF_DIR/A" a
 printf more >>"$U/deep/1.jpg"; rm "$U/deep/2.jpg"; sql "UPDATE wp_posts SET post_content = CONCAT(post_content, '!') WHERE post_title LIKE 'Proof%7'; DELETE FROM wp_proof_log WHERE id % 1000 = 0"
 R=$(app a back-up "$SITE"); echo "second: $(last "$short" <<<"$R")"
@@ -163,36 +183,46 @@ R=$(app d back-up "$SITE"); echo "the other computer goes on: $(last "$short" <<
 check 'and only copies what is new' "$(last '[.state, .new_bytes < .bytes / 4]' <<<"$R")" '["complete",true]'
 same 'its own next one' "$PROOF_DIR/A" d
 
-# --- Killed again and again, each time a random way into its own tenth of the backup. The site counts what it handed out and
-# hands out no more than the next kill needs, so a fast computer can't be done before the last one.
-add b
-KILLED=0 N=${KILLS:-10}
-echo "  the unbroken one took $WHOLE answers with content"
-for i in $(seq "$N"); do
-    # Up to 95 %: what comes after the last answer is short.
-    at=$(awk -v whole="$WHOLE" -v n="$N" -v i="$i" -v r="$RANDOM" 'BEGIN { print 1 + int(0.95 * whole * (i - 1 + r / 32768) / n) }')
-    gate "$i" "$at"
-    app b back-up "$SITE" "$PROOF_DIR/B" >"$PROOF_DIR/run" 2>&1 & job=$!
-    for _ in $(seq 6000); do
-        [[ $(given) -ge $at ]] && break
-        kill -0 "$job" 2>/dev/null || break
-        sleep 0.01
+# --- Killed again and again. The site counts what it handed out and hands out no more than the next kill needs, so a fast
+# computer can't be done before the last one.
+# killed HOME FOLDER ANSWER...: a backup killed at each of these answers, then left to its end.
+killed() {
+    local home=$1 to=$PROOF_DIR/$2 i=0 n=0 at job pid R
+    shift 2
+    add "$home"
+    for at in "$@"; do
+        i=$((i + 1))
+        gate "$i" "$at"
+        app "$home" back-up "$SITE" "$to" >"$PROOF_DIR/run" 2>&1 & job=$!
+        for _ in $(seq 6000); do
+            [[ $(given) -ge $at ]] && break
+            kill -0 "$job" 2>/dev/null || break
+            sleep 0.01
+        done
+        # Now it works on that answer, or waits for the next.
+        sleep "$(awk -v r="$RANDOM" 'BEGIN { printf "%.3f", 0.15 * r / 32768 }')"
+        pid=$(pgrep -P "$job" -f "$ACCEPTANCE" || echo "$job")
+        kill -KILL $pid 2>/dev/null && n=$((n + 1))
+        wait "$job" 2>/dev/null
+        grep -q '"state"' "$PROOF_DIR/run" && { cat "$PROOF_DIR/run"; check "it still ran at kill $i" no yes; break; }
+        echo "  killed $i at answer $at of $WHOLE: $(du -sm "$to" | cut -f1) MB in the folder"
     done
-    # Now it works on that answer, or waits for the next.
-    sleep "$(awk -v r="$RANDOM" 'BEGIN { printf "%.3f", 0.15 * r / 32768 }')"
-    pid=$(pgrep -P "$job" -f "$ACCEPTANCE" || echo "$job")
-    kill -KILL $pid 2>/dev/null && KILLED=$((KILLED + 1))
-    wait "$job" 2>/dev/null
-    grep -q '"state"' "$PROOF_DIR/run" && { cat "$PROOF_DIR/run"; check "it still ran at kill $i" no yes; break; }
-    echo "  killed $i at answer $at of $WHOLE: $(du -sm "$PROOF_DIR/B" | cut -f1) MB in the folder"
-done
-gate open 999999999
-R=$(app b back-up "$SITE"); echo "after $KILLED kills: $(last "$short" <<<"$R")"
-check 'it was killed that often' "$KILLED" "$N"
-check 'killed at random points it still ends complete' "$(last .state <<<"$R")" '"complete"'
-check 'nothing half-done stays in the folder' "$(find "$PROOF_DIR/B" -name '*.progress' -o -name '*.part' -o -name '*.tmp')" ''
-same "after $KILLED kills" "$PROOF_DIR/B" b
-echo "  same content twice? $(du -sm "$PROOF_DIR/B" | cut -f1) MB, unbroken $(du -sm "$PROOF_DIR/A" | cut -f1) MB with two backups"
+    gate open 999999999
+    R=$(app "$home" back-up "$SITE"); echo "after $n kills: $(last "$short" <<<"$R")"
+    check 'it was killed that often' "$n" $#
+    check 'killed on the way it still ends complete' "$(last .state <<<"$R")" '"complete"'
+    check 'nothing half-done stays in the folder' "$(find "$to" -name '*.progress' -o -name '*.part' -o -name '*.tmp')" ''
+    same "after $n kills" "$to" "$home"
+    echo "  same content twice? $(du -sm "$to" | cut -f1) MB, unbroken $(du -sm "$PROOF_DIR/A" | cut -f1) MB with two backups"
+}
+echo "  the unbroken one took $WHOLE answers with content"
+# Each a random way into its own tenth, up to 95 %: what comes after the last answer is short.
+killed b B $(for i in $(seq "${KILLS:-10}"); do awk -v whole="$WHOLE" -v n="${KILLS:-10}" -v i="$i" -v r="$RANDOM" 'BEGIN { print 1 + int(0.95 * whole * (i - 1 + r / 32768) / n) }'; done)
+# The last at 80 and 85 %, or later when the log of the tools isn't read by then: each kill can cost an answer.
+echo "  the log of the tools was read before answer $LOGGED"
+LAST=$((WHOLE * 85 / 100)); ((LAST > LOGGED + 4)) || LAST=$((LOGGED + 5))
+killed e E $((WHOLE * 40 / 100)) $((WHOLE * 80 / 100)) "$LAST"
+check 'and it went on after the log was read' "$((MORE > 0))" 1
 
 # --- A full disk, then a folder that goes away
 add c
@@ -226,7 +256,7 @@ check 'with the clock a year on it is backed up, marked, and nothing goes' "$(la
 R=$(app c run-schedule "$SITE"); echo "and back: $(last "$short" <<<"$R")"
 check 'with the clock right again nothing whole goes either' "$(lists C)" 3
 
-check 'the recovery key is in no log' "$(grep -rlE '[0-9A-Z]{4}(-[0-9A-Z]{4}){12}' "$PROOF_DIR"/{a,b,c,d} "$SITE_ROOT/wp-content/debug.log" 2>/dev/null)" ''
-for h in a b c d; do app $h remove "$SITE" >/dev/null; done
+check 'the recovery key is in no log' "$(grep -rlE '[0-9A-Z]{4}(-[0-9A-Z]{4}){12}' "$PROOF_DIR"/{a,b,c,d,e} "$SITE_ROOT/wp-content/debug.log" 2>/dev/null)" ''
+for h in a b c d e; do app $h remove "$SITE" >/dev/null; done
 mariadb_sql -e 'DROP DATABASE IF EXISTS wp_copy'
 backup_done
