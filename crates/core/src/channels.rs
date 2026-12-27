@@ -38,6 +38,10 @@ pub(crate) const LOOK_EVERY: Duration = Duration::from_secs(60);
 /// What is found within this goes out in one message.
 pub(crate) const TOGETHER: Duration = Duration::from_secs(3);
 
+/// Closing the app, or the app taking over from `wpshq`, waits this long for a slow mail
+/// server. After that the message goes again at the next start.
+const HOLD: Duration = Duration::from_secs(15);
+
 /// Waits after the first failures, then `LATER`, until `TRIES` in about 24 hours.
 const RETRY: [i64; 3] = [60, 5 * 60, 30 * 60];
 const LATER: i64 = 2 * 3600;
@@ -816,7 +820,6 @@ impl Core {
             e.settings.ends = secret[secret.len() - 4..].into();
         }
         if test {
-            let _work = self.working().await;
             let refused = self
                 .send_note(&e.kind, &e.settings, &secret, &Note::test(), &mark_now())
                 .await
@@ -889,7 +892,6 @@ impl Core {
         let w = self
             .db(|c| find(c, id))?
             .ok_or_else(|| plain("That channel is gone."))?;
-        let _work = self.working().await;
         let note = Note::test();
         let sent = match self.channel_secret(id) {
             Ok(secret) => {
@@ -993,8 +995,13 @@ impl Core {
         for round in due {
             let core = self.clone();
             set.spawn(async move {
-                let _work = core.working().await;
-                core.send_round(round).await;
+                let work = core.working().await;
+                let send = core.send_round(round);
+                tokio::pin!(send);
+                if tokio::time::timeout(HOLD, &mut send).await.is_err() {
+                    drop(work);
+                    send.await;
+                }
             });
         }
         while set.join_next().await.is_some() {}
@@ -2044,6 +2051,32 @@ mod tests {
         assert!(w.sent().await.is_empty());
     }
 
+    /// The whole way with nothing helped along: the app checks, finds it down and sends it.
+    #[tokio::test]
+    async fn a_running_app_sends_what_it_finds() {
+        let w = World::new().await;
+        w.add("slack").await;
+        w.core
+            .db(|c| {
+                c.execute(
+                    "INSERT INTO sites (id, url, name, mode, api_url) VALUES (1, 'http://127.0.0.1:9', 'Bakery', 'basic', '')",
+                    [],
+                )
+            })
+            .unwrap();
+        w.core.start_background();
+        let mut got = Vec::new();
+        for _ in 0..300 {
+            got.extend(w.texts());
+            if !got.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].starts_with("Bakery is down. "), "{got:?}");
+    }
+
     #[tokio::test]
     async fn failures_are_tried_again_later_and_later_for_a_day() {
         let w = World::new().await;
@@ -2864,6 +2897,15 @@ mod tests {
         words.push(serde_json::to_string(&w.core.activity_log(None).unwrap()).unwrap());
         words.push(w.core.export(false).unwrap());
         words.push(w.core.export(true).unwrap());
+        let done = Arc::new(tokio::sync::Notify::new());
+        let told = done.clone();
+        let check = w.core.check_start(Default::default(), move |c| {
+            if c.state != crate::check::State::Running {
+                told.notify_one();
+            }
+        });
+        done.notified().await;
+        words.push(w.core.check_report(check.unwrap()).unwrap());
         // Every way in for the CLI and AI apps.
         for method in crate::ipc::SOCKET_METHODS {
             let ask = crate::ipc::Request {
