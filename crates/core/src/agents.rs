@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! AI agents on the socket (plan 5.6). They read every Classic Monks site with
-//! the app's grant, with the connector's own tools only: another plugin's tool can do
-//! anything the grant may. That and a change on one site go through the agents' own grant,
+//! the app's grant, with the connector's own tools only. Other plugins' tools and a
+//! change on one site go through the agents' own grant,
 //! which the human gives per site with "operator" left unticked, so the site's
 //! approvals stop it until a person approves it there. Without that grant the
 //! change is refused before anything is sent.
@@ -194,14 +194,14 @@ impl Core {
 }
 
 /// Asked for on a site without AI agent access.
-pub const OTHER_PLUGINS_TOOL: &str = "This tool belongs to another plugin on the site. AI agents use those only with their own sign-in, also to read. Ask the person to turn on AI agent access for this site in the WP Sites HQ app (AI).";
+pub const OTHER_PLUGINS_TOOL: &str = "This tool belongs to another plugin on the site. AI agents use those only with their own sign-in, also to read. Ask the person to turn on AI agent access for this site in the WP Sites HQ app, under AI > Agent access. The site then has to allow that plugin for the new connection too.";
 
 /// The site doesn't offer it to the agents' sign-in.
-pub const OTHER_PLUGIN_NOT_ALLOWED: &str = "This tool belongs to another plugin, and the site doesn't allow it for AI agents. An administrator can allow that plugin for the connection \"WP Sites HQ (AI agents)\" where the site lists its connections, if it offers that.";
+pub const OTHER_PLUGIN_NOT_ALLOWED: &str = "This tool belongs to another plugin, and the site doesn't allow that plugin for AI agents. With Classic Monks on the site, an administrator can allow it in wp-admin: Classic Monks > AI > MCP Server > Connections, Edit \"WP Sites HQ (AI agents)\", Other plugins. The WP Sites HQ plugin on its own has no setting for this yet, so there AI agents can't use the tool.";
 
 /// The connector names its own tools with small letters, digits and hyphens, and another
 /// plugin's `plugin_tool`. What isn't surely its own counts as another's, also when the
-/// site says it only reads: it may pass a request on to any other tool.
+/// site says it only reads.
 fn is_other_plugins_tool(name: &str) -> bool {
     !name
         .bytes()
@@ -499,8 +499,7 @@ mod tests {
         assert!(!runs_backup_tool(&json!({ "name": "Backup tips" })));
     }
 
-    /// A tool of another plugin can pass a request on to any tool, in ways its arguments don't
-    /// show. So it never runs with the app's own sign-in, whatever the site says it does.
+    /// Never with the app's own sign-in when an agent asks, whatever the site says it does.
     #[tokio::test]
     async fn another_plugins_tool_runs_with_the_agents_own_sign_in() {
         let (_h, core) = core().await;
@@ -513,6 +512,8 @@ mod tests {
 
         let e = core.agent_call(&s.url, tool, json!({})).await.unwrap_err();
         assert_eq!(e.to_string(), OTHER_PLUGINS_TOOL);
+        let log = core.activity_log(None).unwrap();
+        assert_eq!(log[0].outcome, crate::activity::Outcome::Refused);
         assert_eq!(called(&site, tool), 0);
 
         let s = core.add_agent_access(s.id, browser).await.unwrap();
