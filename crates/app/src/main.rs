@@ -12,6 +12,7 @@ use monks_core::activity::{Actor, Entry};
 use monks_core::alerts::{Alert, Notice};
 use monks_core::business::{AppSettings, Client, Cost, Imported};
 use monks_core::changes::Changes;
+use monks_core::channels::{Channel, Edit};
 use monks_core::check;
 use monks_core::connect::{AppPassword, Removed, SiteError};
 use monks_core::content::{
@@ -1658,6 +1659,52 @@ fn alert_hide(state: State<'_, AppCore>, id: i64, on: bool) -> Res<()> {
     core(&state)?.hide_alert(id, on).map_err(|e| e.to_string())
 }
 
+/// Where alerts go outside the app. Never with a password or a webhook address.
+#[tauri::command]
+fn channels_list(state: State<'_, AppCore>) -> Res<Vec<Channel>> {
+    core(&state)?.channels_list().map_err(|e| e.to_string())
+}
+
+/// With `test` it is saved only when a test went out. Without `secret` the saved one stays.
+#[tauri::command]
+async fn channel_save(
+    state: State<'_, AppCore>,
+    channel: Edit,
+    secret: Option<String>,
+    test: bool,
+) -> Res<()> {
+    let core = core(&state)?;
+    core.channel_save(channel, secret, test)
+        .await
+        .map_err(|e| e.to_string())?;
+    done(&core, None, "Saved where alerts are sent", Ok(()))
+}
+
+#[tauri::command]
+async fn channel_test(state: State<'_, AppCore>, id: i64) -> Res<()> {
+    let core = core(&state)?;
+    core.channel_test(id).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn channel_set_on(state: State<'_, AppCore>, id: i64, on: bool) -> Res<()> {
+    let core = core(&state)?;
+    let r = core.channel_set_on(id, on);
+    let what = if on {
+        "Turned on a place alerts are sent to"
+    } else {
+        "Turned off a place alerts are sent to"
+    };
+    done(&core, None, what, r)
+}
+
+#[tauri::command]
+fn channel_delete(state: State<'_, AppCore>, id: i64) -> Res<()> {
+    let core = core(&state)?;
+    let r = core.channel_delete(id);
+    done(&core, None, "Deleted a place alerts are sent to", r)
+}
+
 const TITLE_BAR: f64 = 40.0;
 
 /// The window's size on a screen with this much room, all in logical pixels: what the first
@@ -1790,6 +1837,7 @@ fn main() {
                                     Changed::Security,
                                     Changed::Monitors,
                                     Changed::Alerts,
+                                    Changed::Channels,
                                 ]
                             }
                             Err(RecvError::Closed) => break,
@@ -1952,6 +2000,11 @@ fn main() {
             alerts_list,
             alerts_seen,
             alert_hide,
+            channels_list,
+            channel_save,
+            channel_test,
+            channel_set_on,
+            channel_delete,
             notice_test,
             notice_settings_open,
             autostart_get,
