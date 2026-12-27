@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The window's backup commands. There is no other way to them: not the socket, not the CLI, not an AI app.
 
-use monks_core::backup::{Look, Overview};
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use monks_core::backup::{First, Keep, Look, Opened, Overview, Plan};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -56,23 +59,108 @@ pub async fn backup_key_saved(state: State<'_, AppCore>) -> Res<()> {
         .map_err(|e| e.to_string())
 }
 
-/// The system's own dialog: the page never names a folder. False when it was closed without choosing.
-#[tauri::command]
-pub async fn backup_choose_folder(app: AppHandle, state: State<'_, AppCore>) -> Res<bool> {
-    let core = core(&state)?;
-    let mut dialog = app.dialog().file().set_title("Choose a folder for backups");
+/// The system's own dialog: the page never names a folder. `None` when it was closed without choosing.
+async fn pick_folder(app: &AppHandle, title: &str) -> Res<Option<PathBuf>> {
+    let mut dialog = app.dialog().file().set_title(title);
     if let Some(window) = app.get_webview_window("main") {
         dialog = dialog.set_parent(&window);
     }
     blocking(move || {
-        let Some(picked) = dialog.blocking_pick_folder() else {
-            return Ok(false);
-        };
-        let picked = picked.into_path().map_err(|e| e.to_string())?;
-        core.set_backup_folder(&picked).map_err(|e| e.to_string())?;
-        Ok(true)
+        let picked = dialog.blocking_pick_folder();
+        let path = picked.map(|p| p.into_path().map_err(|e| e.to_string()));
+        path.transpose()
     })
     .await
+}
+
+/// Where backups go from now on. The ones there are move there, which goes on after this answers.
+#[tauri::command]
+pub async fn backup_choose_folder(app: AppHandle, state: State<'_, AppCore>) -> Res<bool> {
+    let core = core(&state)?;
+    let Some(picked) = pick_folder(&app, "Choose a folder for backups").await? else {
+        return Ok(false);
+    };
+    blocking(move || core.set_backup_folder(&picked).map_err(|e| e.to_string())).await?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn backup_plan(
+    state: State<'_, AppCore>,
+    id: i64,
+    plan: Plan,
+    agreed: usize,
+) -> Res<()> {
+    core(&state)?
+        .set_backup_plan(id, plan, agreed)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn backup_keep(state: State<'_, AppCore>, id: i64, on: bool) -> Res<()> {
+    let core = core(&state)?;
+    blocking(move || core.keep_backup(id, on).map_err(|e| e.to_string())).await
+}
+
+/// How many backups would be deleted with these numbers, or if this site had a schedule.
+#[tauri::command]
+pub async fn backups_to_go(
+    state: State<'_, AppCore>,
+    keep: Option<Keep>,
+    id: Option<i64>,
+) -> Res<usize> {
+    core(&state)?
+        .backups_to_go(keep, id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn backups_keep(state: State<'_, AppCore>, keep: Keep, agreed: usize) -> Res<()> {
+    core(&state)?
+        .set_backup_keep(keep, agreed)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn backups_before_update(state: State<'_, AppCore>, first: First) -> Res<()> {
+    core(&state)?
+        .set_backup_first(first)
+        .map_err(|e| e.to_string())
+}
+
+/// The folder a person opened, for when they type its key after that.
+static PICKED: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Look into a backup folder of another computer. Without a key it asks for the folder. `None`: closed without one.
+#[tauri::command]
+pub async fn backup_folder_open(
+    app: AppHandle,
+    state: State<'_, AppCore>,
+    key: Option<String>,
+) -> Res<Option<Opened>> {
+    let core = core(&state)?;
+    if key.is_none() {
+        let picked = pick_folder(&app, "Open a backup folder").await?;
+        if picked.is_none() {
+            return Ok(None);
+        }
+        *PICKED.lock().unwrap() = picked;
+    }
+    let Some(folder) = PICKED.lock().unwrap().clone() else {
+        return Err("Choose the folder again.".into());
+    };
+    blocking(move || {
+        core.open_backup_folder(&folder, key.as_deref())
+            .map(Some)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn backup_folder_take(state: State<'_, AppCore>) -> Res<()> {
+    let core = core(&state)?;
+    blocking(move || core.take_over_backups().map_err(|e| e.to_string())).await
 }
 
 #[cfg(test)]

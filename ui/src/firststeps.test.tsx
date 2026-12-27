@@ -200,10 +200,9 @@ test("skipping the site opens an Overview that can still add one", async () => {
   await press("Skip for now");
   expect(await heading("No sites yet")).toBeInTheDocument();
   const list = screen.getByRole("region", { name: /Set up the rest/ });
-  expect(list).toHaveTextContent("0 of 5 done");
+  expect(list).toHaveTextContent("0 of 6 done");
   expect(list).toHaveTextContent("Add your first site: not done yet");
-  // Not promised before it is built: backups are made by hand for now.
-  expect(document.body.textContent).not.toMatch(/automatic backups|schedule/i);
+  expect(list).toHaveTextContent("Back up a site on a schedule: not done yet");
 });
 
 test("a site removed while it is read sends the person back to add one", async () => {
@@ -238,7 +237,7 @@ test("someone who updated reads What's new once and never the first steps", asyn
 test("the setup list hides, comes back from Settings, and a first visit's note goes for good", async () => {
   await start("ob-done");
   const list = await screen.findByRole("region", { name: /Set up the rest/ });
-  expect(list).toHaveTextContent("1 of 5 done");
+  expect(list).toHaveTextContent("1 of 6 done");
   await press("Hide this list");
   expect(screen.queryByRole("region", { name: /Set up the rest/ })).toBeNull();
   await waitFor(() => expect(saved().at(-1)).toMatchObject({ hidden: true }));

@@ -262,7 +262,16 @@ impl Core {
     }
 
     /// How many backups would go with these numbers, or if this site had a schedule, each site's after its next one.
-    pub fn backups_to_go(&self, keep: Keep, site: Option<i64>) -> Result<usize, SiteError> {
+    /// `None`: with the numbers there are.
+    pub fn backups_to_go(
+        &self,
+        keep: impl Into<Option<Keep>>,
+        site: Option<i64>,
+    ) -> Result<usize, SiteError> {
+        let keep = match keep.into() {
+            Some(k) => k,
+            None => self.db(settings)?.keep,
+        };
         let now = self.clock.now();
         let rows = self.db(|c| select(c, "state IN ('complete', 'incomplete')", []))?;
         let plans: HashSet<i64> = self.db(plans)?.into_iter().map(|d| d.site).collect();
@@ -341,10 +350,9 @@ impl Core {
             if site.mode != Mode::ClassicMonks {
                 return Err(plain(NEEDS_PLUGIN));
             }
-            let keep = self.db(settings)?.keep;
             let on = self.db(plans)?.iter().any(|d| d.site == site_id);
             if !on {
-                self.agreed(self.backups_to_go(keep, Some(site_id))?, agreed)?;
+                self.agreed(self.backups_to_go(None, Some(site_id))?, agreed)?;
             }
         }
         let now = self.clock.now();

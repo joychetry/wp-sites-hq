@@ -60,3 +60,22 @@
 
 /* The settings card. */
 .setpage .bk-path { margin: 0; overflow-wrap: anywhere; }
+
+/* The schedule, how many are kept, and another computer's folder. */
+.bk-plan { display: grid; gap: var(--sp-3); padding: var(--sp-4); border: 1px solid var(--line); border-radius: var(--radius); }
+.bk-plan > .row { align-items: end; flex-wrap: wrap; gap: var(--sp-3); }
+.bk-plan .field-label { margin: 0; }
+.bk-plan .bk-sure b, .bk-keep b { font-weight: 600; }
+.card.bk-now { padding: var(--sp-4) var(--pad); }
+.bk-keep { display: grid; gap: var(--sp-2); }
+.bk-keep > div { display: grid; grid-template-columns: minmax(0, 15rem) auto minmax(0, 1fr); align-items: center; gap: var(--sp-3); }
+.setpage .bk-sure p { margin: 0; }
+.bk-path { overflow-wrap: anywhere; }
+.bk-found { list-style: none; margin: 0; padding: 0; display: grid; }
+.bk-found li { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-3) 0; border-top: 1px solid var(--line); }
+.bk-found li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.bk-found b { display: block; font-weight: 600; }
+.bk-found small { color: var(--text-2); font-size: var(--fs-sm); }
+.bk-unlock { display: grid; gap: var(--sp-3); justify-items: start; }
+.bk-unlock .field-label { width: 100%; margin: 0; }
+.bk-unlock input { margin-top: 6px; }

@@ -144,7 +144,7 @@ impl Core {
         let (root, _) = self.backup_root()?;
         let key = self.backup_key(false)?;
         let key = key.ok_or_else(|| plain("There is no recovery key yet."))?;
-        let real = |p: &Path| p.canonicalize().map_err(|e| StoreError::from(e));
+        let real = |p: &Path| p.canonicalize().map_err(StoreError::from);
         let (old, new) = (real(&root)?, real(picked)?);
         if new == old || new.join(OWN) == old {
             return Err(plain("The backups are in that folder already."));

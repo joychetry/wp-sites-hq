@@ -2,12 +2,12 @@
 // After the first steps: the setup list on Overview, and one short note on a first visit to a page.
 import "../styles/screens/setup.css";
 import { useEffect, useState } from "react";
-import { api, type Site } from "../api";
+import { api, useBackups, type Site } from "../api";
 import { useStart } from "../start";
 import { toast } from "./feedback";
 import { Button, Glyph, Status } from "./ui";
 
-export type SetupGo = "add" | "import" | "Clients" | "Reports" | "AI";
+export type SetupGo = "add" | "import" | "Clients" | "Reports" | "AI" | "Backups";
 
 /** Each line is ticked by what is really there, not by a press here. */
 export function SetupList({ sites, onGo }: { sites: Site[]; onGo: (to: SetupGo) => void }) {
@@ -16,12 +16,14 @@ export function SetupList({ sites, onGo }: { sites: Site[]; onGo: (to: SetupGo) 
   useEffect(() => {
     api.pastReports().then((r) => setReported(!!r?.length), () => {});
   }, []);
+  const { data: backups } = useBackups();
   // Add a line here when its feature is in: [what, done, button, where it goes].
   const lines: [string, boolean, string, SetupGo][] = [
     ["Add your first site", sites.length > 0, "Add a site", "add"],
     ["Add your other sites", sites.length > 1, "Import a list", "import"],
     ["Make a client and choose their sites", sites.some((s) => s.client_id !== null), "Add a client", "Clients"],
     ["Make a first client report", reported, "Open Reports", "Reports"],
+    ["Back up a site on a schedule", !!backups?.plans?.length, "Open Backups", "Backups"],
     ["Connect an AI app that plans work for you to confirm", at.agent, "Connect", "AI"],
   ];
   const done = lines.filter(([, d]) => d).length;

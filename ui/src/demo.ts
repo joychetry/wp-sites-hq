@@ -135,7 +135,7 @@ const SETTINGS: AppSettings = {
   search_console: false,
   agentedseo: false,
   auto_update: false,
-  notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true },
+  notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true },
 };
 
 /** Answers what the core would, for as long as this look around lasts. */

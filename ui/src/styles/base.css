@@ -466,7 +466,9 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; table-layou
 .jobreview li { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); }
 .jobnote { display: block; font-size: var(--fs-sm); color: var(--text-3); }
 .jobchecks { display: grid; gap: var(--sp-2); border-top: 1px solid var(--line); padding-top: var(--sp-3); color: var(--text-2); font-size: var(--fs-sm); }
-.jobchecks p { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--sp-2); margin: 0; }
+.jobchecks > p, .jobbackup { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--sp-2); margin: 0; }
+.jobbackup p { margin: 0; }
+.jobbackup .row { margin-top: var(--sp-2); }
 .jobchecks .glyph { width: 16px; height: 16px; margin-top: 1px; color: var(--text-3); }
 .jobchecks .warning .glyph { color: var(--warn); }
 .jobreview .vers { color: var(--text); }

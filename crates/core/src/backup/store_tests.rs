@@ -584,7 +584,7 @@ fn one_that_was_asleep_finds_out_and_leaves_the_others_alone() {
     let mut w = Writer::begin(open("two"), B, None, false).unwrap();
     add(&mut w, "two", &noise(2, 5000), PIECE).unwrap();
     let r = slept.finish(list_of(&slept), true, &all);
-    assert!(matches!(r, Err(_)), "{r:?}");
+    assert!(r.is_err(), "{r:?}");
     assert!(!dir.join("backups").join(format!("{A}.list")).exists());
     assert!(slept.settle().unwrap().tidy().is_err(), "deletes nothing");
     w.finish(list_of(&w), true, &all).unwrap();
