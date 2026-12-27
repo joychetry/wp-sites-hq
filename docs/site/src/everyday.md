@@ -66,6 +66,17 @@
   has stayed up for an hour. **Don't remind me** hides one problem until it is
   fixed. **Past** keeps what is over for 90 days. In Settings, under **Notices**,
   choose which kinds are told and send yourself a test notice.
+- **Alerts elsewhere**, in Settings, sends the same alerts by email, Slack or Discord.
+  Add as many as you like, and choose the kinds for each:
+  - **Email** goes through your own mail server, on port 465 or 587. For Gmail, iCloud,
+    Yahoo and Fastmail the server is filled in. They want an app password, not your
+    normal one. Google makes them only when 2-Step Verification is on.
+  - **Slack** and **Discord** need a webhook address, which you make there and paste
+    here. The dialog says where.
+  - **Save and send a test** saves only when the test went out. A new one gets nothing
+    old: only what comes up from then on.
+  - Each row says how it goes: when it last worked, when it tries again, or why it
+    stopped. If a service refuses for good, that row turns off and Alerts tells you.
 - **Security** compares each site's WordPress, plugins and themes with the known
   vulnerabilities once a day. WordPress is one problem on each site, because one
   update deals with all of them. Open the row for the full list; those that need

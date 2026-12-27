@@ -126,7 +126,8 @@ Linux notes: `docs/dev-linux.md`.
 - **Alerts.** The bell lists what needs you: a site that is down, a known
   vulnerability, a certificate or domain close to its end, a site to sign in to
   again. Each problem gets one desktop notice while the app runs, and stays in the
-  list until it is fixed. Settings turns each kind of notice on or off.
+  list until it is fixed. Settings turns each kind of notice on or off, and can send
+  the same alerts by email, Slack or Discord.
 
 ## Content and business
 
