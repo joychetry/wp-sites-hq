@@ -17,7 +17,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWrite
 pub const MAX_LINE: usize = 1024 * 1024;
 
 /// Methods the socket answers. There is no confirm method, and there must never
-/// be one: only a human in the app window confirms a plan.
+/// be one: only a human in the app window confirms a plan. Nor one for backups.
 pub const SOCKET_METHODS: &[&str] = &[
     "status",
     "sites.list",
@@ -513,8 +513,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn socket_has_no_confirm_method() {
-        assert!(!SOCKET_METHODS.iter().any(|m| m.contains("confirm")));
+    fn socket_has_no_confirm_or_backup_method() {
+        for word in ["confirm", "backup", "restore"] {
+            assert!(!SOCKET_METHODS.iter().any(|m| m.contains(word)), "{word}");
+        }
     }
 
     #[tokio::test]

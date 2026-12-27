@@ -21,6 +21,7 @@ All notable changes to WP Sites HQ. The format follows
 - **What's new** on each update: what changed between your version and the offered one, in the maker's own words, from WordPress.org.
 - The app says when WordPress itself automatically updates a plugin or theme you hold back, and can turn that off for a plugin.
 - AI apps keep to the same rules and can't change them. `held` in their answers says which rule stops a change.
+- **AI apps can never back up or restore a site.** WP Sites HQ refuses every site tool called backup or restore when an AI app asks, and doesn't show them to it, whatever the site says about them. This also stops an AI app from bringing back an earlier version of a post: do that in the app, under **Earlier versions** in the editor.
 - **Alerts.** The bell at the top lists what needs you until it is fixed: a site that is down, a known vulnerability, a certificate or domain close to its end, a site that needs a new sign-in. Each has one button to the place that fixes it.
 - Each problem is told once with a desktop notice, and new ones found together share one. A site that keeps going down and up is told as that, not each time. A certificate is told at 14 days, 3 days and when it has ended; a domain at 30 days, 7 days and when it has ended. The first start after this update tells everything already open in one notice.
 - Settings has a **Notices** card: a switch for each kind, and a test notice that says when your system blocks them. "Don't remind me" hides one problem until it is fixed.

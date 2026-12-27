@@ -382,7 +382,13 @@ mod tests {
                 "plan_status"
             ]
         );
-        assert!(!names.iter().any(|n| n.contains("confirm")));
+        let commands = <crate::Cli as clap::CommandFactory>::command();
+        let commands = commands.get_subcommands().map(clap::Command::get_name);
+        for n in names.iter().copied().chain(commands) {
+            for never in ["confirm", "backup", "restore"] {
+                assert!(!n.contains(never), "{n}");
+            }
+        }
         let actions = &list["result"]["tools"][3]["inputSchema"]["properties"]["changes"]["items"]
             ["properties"]["action"]["properties"]["do"]["enum"];
         assert!(
