@@ -1319,6 +1319,16 @@ impl Core {
                 core.started(&mut first);
             }
         });
+        let (outbox, sender) = (self.outbox.clone(), weak.clone());
+        tokio::spawn(async move {
+            loop {
+                let _ = tokio::time::timeout(crate::channels::LOOK_EVERY, outbox.notified()).await;
+                // What is found in the same moment goes out together.
+                tokio::time::sleep(crate::channels::TOGETHER).await;
+                let Some(core) = sender.upgrade() else { return };
+                core.send_waiting().await;
+            }
+        });
         let queue = weak.clone();
         tokio::spawn(async move {
             while let Some(core) = queue.upgrade() {
@@ -1352,6 +1362,7 @@ impl Core {
     fn started(&self, first: &mut bool) {
         if std::mem::take(first) && self.starting.fetch_sub(1, Ordering::SeqCst) == 1 {
             let _ = self.changed.send(Changed::Alerts);
+            self.outbox.notify_one();
         }
     }
 

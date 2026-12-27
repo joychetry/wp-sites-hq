@@ -12,6 +12,14 @@ Honest limits of a desktop app, and of this first beta:
   runs without its window is told when the window next opens, if it is still true. Your
   system can hide notices (Do Not Disturb, or its settings for the app); the list under
   the bell always has them.
+- **Alerts by email, Slack and Discord leave from this computer too,** so nobody gets one
+  while it is off, asleep or offline. A message that can't get out is tried again for 24
+  hours, then given up. If the app or the connection ends in the middle of sending, the
+  same message can come twice.
+- **Email signs in with a user name and password only.** Outlook.com no longer allows
+  that, and Microsoft 365 is ending it: it works only where the organisation still
+  lets it. Use another mail server, Slack or Discord there. Mail servers without encryption are refused, except on
+  this computer itself.
 - **A notice about a site going down comes about a minute after the first failed
   check.** A failed check is tried again twice first, so one lost connection is
   never called downtime.

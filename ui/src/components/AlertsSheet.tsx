@@ -20,6 +20,7 @@ const ACT: Record<string, string> = {
   sign_in: "Sign in again",
   broke: "Open in Sites",
   missed: "Open Updates",
+  channel: "Open Settings",
 };
 /** 300 sites can have more alerts than anyone reads at once. */
 const PAGE = 50;

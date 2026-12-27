@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Every screen the UI has, as a URL plus the steps that open it.
-import type { Locator, Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 export type Screen = { name: string; fixture?: string; open?: (page: Page) => Promise<unknown> };
 
@@ -27,6 +27,18 @@ const report = (part?: string) => async (page: Page) => {
   await page.getByRole("button", { name: "Make the report: Corner Bakery" }).click();
   await page.locator(".rp-paper").first().waitFor();
   if (part) await page.getByRole("button", { name: part, exact: true }).click();
+};
+
+/** The card for alerts by email, Slack and Discord. */
+const channels = async (page: Page) => {
+  await nav("Settings")(page);
+  await page.getByRole("switch", { name: "A site needs a new sign-in" }).waitFor();
+  await page.getByRole("heading", { name: "Alerts elsewhere" }).evaluate((h) => h.scrollIntoView({ block: "start" }));
+};
+const addChannel = (to: string) => async (page: Page) => {
+  await channels(page);
+  await page.getByRole("button", { name: `Add ${to}` }).click();
+  await page.getByRole("button", { name: "Save and send a test" }).waitFor();
 };
 
 const alerts = async (page: Page) => {
@@ -1022,6 +1034,69 @@ export const SCREENS: Screen[] = [
     open: async (page) => {
       await nav("Settings")(page);
       await page.getByRole("button", { name: "Check this computer" }).scrollIntoViewIfNeeded();
+    },
+  },
+  { name: "channels-none", open: channels },
+  { name: "channels-list", fixture: "channels", open: channels },
+  { name: "channels-loading", fixture: "channels-loading", open: channels },
+  { name: "channels-failed", fixture: "channels-error", open: channels },
+  { name: "channels-menu", fixture: "channels", open: (page) => channels(page).then(() => page.getByRole("button", { name: /^More for Slack,/ }).click()) },
+  { name: "channels-email", open: addChannel("email") },
+  {
+    name: "channels-email-gmail",
+    open: async (page) => {
+      await addChannel("email")(page);
+      await page.getByRole("dialog").getByRole("textbox", { name: "From" }).fill("corner.bakery@gmail.com");
+      await page.getByRole("dialog").getByRole("combobox", { name: "To" }).fill("ann@example.com");
+      await page.keyboard.press("Enter");
+      await page.getByRole("dialog").getByRole("combobox", { name: "To" }).fill("bob@example.com");
+      await page.keyboard.press("Enter");
+      await page.getByLabel("Password").fill("wrong");
+    },
+  },
+  {
+    name: "channels-email-refused",
+    open: async (page) => {
+      await addChannel("email")(page);
+      await page.getByRole("dialog").getByRole("textbox", { name: "From" }).fill("corner.bakery@gmail.com");
+      await page.getByRole("dialog").getByRole("combobox", { name: "To" }).fill("ann@example.com");
+      await page.keyboard.press("Enter");
+      await page.getByLabel("Password").fill("wrong");
+      await page.getByRole("button", { name: "Save and send a test" }).click();
+      await page.getByRole("button", { name: "Save without a test" }).waitFor();
+    },
+  },
+  { name: "channels-slack", open: addChannel("Slack") },
+  { name: "channels-discord", open: addChannel("Discord") },
+  {
+    name: "channels-edit",
+    fixture: "channels",
+    open: async (page) => {
+      await channels(page);
+      await page.getByRole("button", { name: /^More for Email, to joe/ }).first().click();
+      await page.getByRole("menuitem", { name: "Edit" }).click();
+      await page.getByRole("textbox", { name: "Server" }).fill("smtp.example.org");
+    },
+  },
+  {
+    name: "channels-delete",
+    fixture: "channels",
+    open: async (page) => {
+      await channels(page);
+      await page.getByRole("button", { name: /^More for Slack,/ }).click();
+      await page.getByRole("menuitem", { name: "Delete" }).click();
+      await page.getByRole("dialog", { name: "Stop sending alerts to Slack?" }).waitFor();
+    },
+  },
+  { name: "channels-alert", fixture: "channel-stopped", open: alerts },
+  {
+    name: "channels-from-alert",
+    fixture: "channel-stopped",
+    open: async (page) => {
+      await alerts(page);
+      await page.getByRole("button", { name: "Open Settings: Alerts to Slack have stopped" }).click();
+      await page.getByText(/^Stopped: Slack/).waitFor();
+      await expect(page.getByRole("heading", { name: "Alerts elsewhere" })).toBeInViewport();
     },
   },
   { name: "rules-updates", fixture: "rules", open: held },

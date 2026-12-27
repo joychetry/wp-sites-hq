@@ -83,7 +83,7 @@ pub fn status(core: &crate::Core, role: Role) -> Value {
     })
 }
 
-async fn dispatch_socket(core: &crate::Core, req: &Request) -> Result<Value, RpcError> {
+pub(crate) async fn dispatch_socket(core: &crate::Core, req: &Request) -> Result<Value, RpcError> {
     // The app's Connect dialog says an AI app reached WP Sites HQ; `status` is only a liveness check.
     if !matches!(req.method.as_str(), "status" | "app.show") {
         let now = crate::oauth::now().max(0) as u64;
@@ -580,6 +580,14 @@ mod tests {
             "site.set_check_pages",
             "site.check_pages",
             "set_check_pages",
+            "channels_list",
+            "channels.list",
+            "channel_save",
+            "channel.save",
+            "channel.test",
+            "channel.set_on",
+            "channel.delete",
+            "send_email",
             "job.start",
         ] {
             let ask = Request {

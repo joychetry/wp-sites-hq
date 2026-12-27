@@ -162,7 +162,7 @@ export function demoCore() {
     alerts_seen: null,
     autostart_get: false,
   };
-  for (const none of ["jobs_list", "plans_waiting", "costs_list", "bundles_list", "reports_list", "security_wordpress"]) answers[none] = [];
+  for (const none of ["jobs_list", "plans_waiting", "costs_list", "bundles_list", "reports_list", "channels_list", "security_wordpress"]) answers[none] = [];
   return (cmd: string, args?: Record<string, unknown>): unknown => {
     if (cmd === "alerts_list") return args?.past ? [] : d.alerts;
     if (cmd in answers) return answers[cmd];

@@ -7,6 +7,7 @@ pub mod alerts;
 pub mod blocks;
 pub mod business;
 pub mod changes;
+pub mod channels;
 pub mod check;
 pub mod connect;
 pub mod content;
@@ -41,7 +42,7 @@ pub use keyring_core::CredentialStore;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, AtomicU64, AtomicUsize};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -79,6 +80,8 @@ pub enum Changed {
     Monitors,
     /// An alert opened, changed or is over, or a window may tell what waited.
     Alerts,
+    /// A place alerts are sent to was changed, or something was sent there.
+    Channels,
     /// The app was started again: bring its window forward.
     Show,
 }
@@ -94,6 +97,7 @@ impl Changed {
             Changed::Security => "security-changed",
             Changed::Monitors => "monitors-changed",
             Changed::Alerts => "alerts-changed",
+            Changed::Channels => "channels-changed",
             Changed::Show => "app-show",
         }
     }
@@ -179,6 +183,12 @@ pub struct Core {
     batches: AtomicUsize,
     /// The first rounds after `start_background` still to finish, before anything is told.
     starting: AtomicUsize,
+    /// Something may wait to be sent to a channel.
+    outbox: Arc<Notify>,
+    /// One round of sending at a time.
+    sending: tokio::sync::Mutex<()>,
+    /// A message couldn't leave because nothing on the internet answered.
+    cut_off: AtomicBool,
     shutdown: Notify,
     /// Site work holds a read guard; `finish` takes the write guard.
     work: RwLock<()>,
@@ -226,6 +236,9 @@ impl Core {
             changed: broadcast::channel(16).0,
             batches: AtomicUsize::new(0),
             starting: AtomicUsize::new(0),
+            outbox: Default::default(),
+            sending: tokio::sync::Mutex::new(()),
+            cut_off: AtomicBool::new(false),
             shutdown: Notify::new(),
             work: RwLock::new(()),
             socket: Mutex::new(None),

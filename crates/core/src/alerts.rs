@@ -20,13 +20,13 @@ use crate::{Changed, Core};
 
 const DAY: i64 = 24 * 3600;
 /// A site down again this soon is the same trouble, not a new one.
-const SETTLED: i64 = 3600;
+pub(crate) const SETTLED: i64 = 3600;
 /// Alerts that are over are kept this long.
 const KEEP: i64 = 90 * DAY;
 /// The most a window lists of what is over.
 const PAST: i64 = 200;
 /// The longest name a sentence carries: names come from sites and public lists.
-const NAME: usize = 60;
+pub(crate) const NAME: usize = 60;
 /// The longest name in a desktop notice, which shows only a few lines.
 const NOTICE_NAME: usize = 40;
 
@@ -104,8 +104,8 @@ struct Problem {
 
 /// Other people's words on one line: no line breaks, no characters that reorder or hide
 /// text, and no longer than `max`.
-fn tidy(s: &str, max: usize) -> String {
-    let hidden = |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
+pub(crate) fn tidy(s: &str, max: usize) -> String {
+    let hidden = |c: char| matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
     let clean: String = s
         .chars()
         .filter(|&c| !hidden(c))
@@ -119,7 +119,7 @@ fn tidy(s: &str, max: usize) -> String {
     format!("{}…", cut.trim_end())
 }
 
-fn count(n: usize, one: &str) -> String {
+pub(crate) fn count(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
@@ -154,37 +154,48 @@ fn ends(end: i64, now: i64, stage: i64) -> String {
     }
 }
 
-fn host(url: &str) -> String {
+pub(crate) fn host(url: &str) -> String {
     let host = reqwest::Url::parse(url).ok();
     let host = host.as_ref().and_then(|u| u.host_str()).unwrap_or(url);
     tidy(host, NAME)
 }
 
+/// A site's name for a sentence: its address when the name says nothing.
+pub(crate) fn site_name(name: &str, url: &str, max: usize) -> String {
+    match tidy(name, max) {
+        n if n.is_empty() => tidy(&host(url), max),
+        n => n,
+    }
+}
+
 /// Everything wrong now, by the last answers.
 fn problems(c: &Connection, now: i64) -> rusqlite::Result<Vec<Problem>> {
     let mut out = Vec::new();
+    let names: HashMap<i64, String> = c
+        .prepare_cached("SELECT id, name, url FROM sites")?
+        .query_map([], |r| {
+            let (name, url): (String, String) = (r.get(1)?, r.get(2)?);
+            Ok((r.get(0)?, site_name(&name, &url, NAME)))
+        })?
+        .collect::<Result<_, _>>()?;
     let mut st = c.prepare_cached(
-        "SELECT s.id, s.name, iif(s.health = 'down', s.health_detail, d.reason), d.started
+        "SELECT s.id, iif(s.health = 'down', s.health_detail, d.reason), d.started
          FROM downtime d JOIN sites s ON s.id = d.site_id WHERE d.ended IS NULL",
     )?;
     let mut rows = st.query([])?;
     while let Some(r) = rows.next()? {
-        let (site, name, why): (i64, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        let (site, why): (i64, String) = (r.get(0)?, r.get(1)?);
         out.push(Problem {
             key: format!("down:{site}"),
             kind: "down",
             site: Some(site),
             severity: "danger",
             stage: 0,
-            title: format!("{} is down", tidy(&name, NAME)),
+            title: format!("{} is down", names[&site]),
             body: tidy(&why, 200),
-            since: r.get(3)?,
+            since: r.get(2)?,
         });
     }
-    let names: HashMap<i64, String> = c
-        .prepare_cached("SELECT id, name FROM sites")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<Result<_, _>>()?;
     for o in crate::history::open_problems(c, None)? {
         let (id, site, v) = (o.id, o.site, o.what);
         let wordpress = v.kind == "wordpress";
@@ -215,7 +226,7 @@ fn problems(c: &Connection, now: i64) -> rusqlite::Result<Vec<Problem>> {
                 tidy(&v.name, NAME),
                 tidy(&v.installed, 20)
             ),
-            body: format!("On {}. {fix}", tidy(&names[&site], NAME)),
+            body: format!("On {}. {fix}", names[&site]),
             since: o.since,
         });
     }
@@ -275,17 +286,17 @@ fn problems(c: &Connection, now: i64) -> rusqlite::Result<Vec<Problem>> {
         }
     }
     let mut st =
-        c.prepare_cached("SELECT id, name FROM sites WHERE sign_in_again = 1 AND api_url <> ''")?;
+        c.prepare_cached("SELECT id FROM sites WHERE sign_in_again = 1 AND api_url <> ''")?;
     let mut rows = st.query([])?;
     while let Some(r) = rows.next()? {
-        let (site, name): (i64, String) = (r.get(0)?, r.get(1)?);
+        let site: i64 = r.get(0)?;
         out.push(Problem {
             key: format!("sign_in:{site}"),
             kind: "sign_in",
             site: Some(site),
             severity: "warning",
             stage: 0,
-            title: format!("{} needs you to sign in again", tidy(&name, NAME)),
+            title: format!("{} needs you to sign in again", names[&site]),
             body: "Checks, updates and reports leave it out until then.".into(),
             since: now,
         });
@@ -294,7 +305,7 @@ fn problems(c: &Connection, now: i64) -> rusqlite::Result<Vec<Problem>> {
     // something on the site since; another update that ran by itself doesn't count.
     // shortcut: mended outside WP Sites HQ, it stays for 7 days or until it is hidden, load the pages again if that bothers people.
     let mut st = c.prepare_cached(
-        "SELECT i.id, s.id, s.name, i.label, i.message, coalesce(i.done_at, ?1)
+        "SELECT i.id, s.id, i.label, i.message, coalesce(i.done_at, ?1)
          FROM job_items i JOIN sites s ON s.id = i.site_id
          WHERE i.broke AND i.state = 'failed' AND i.queued_for IS NOT NULL AND i.done_at > ?1 - 7 * 86400
            AND NOT EXISTS (SELECT 1 FROM job_items l WHERE l.site_id = i.site_id AND l.id > i.id
@@ -302,17 +313,17 @@ fn problems(c: &Connection, now: i64) -> rusqlite::Result<Vec<Problem>> {
     )?;
     let mut rows = st.query([now])?;
     while let Some(r) = rows.next()? {
-        let (item, site, name): (i64, i64, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
-        let (label, why): (String, String) = (r.get(3)?, r.get(4)?);
+        let (item, site): (i64, i64) = (r.get(0)?, r.get(1)?);
+        let (label, why): (String, String) = (r.get(2)?, r.get(3)?);
         out.push(Problem {
             key: format!("broke:{item}"),
             kind: "broke",
             site: Some(site),
             severity: "danger",
             stage: 0,
-            title: format!("{} broke in your update window", tidy(&name, NAME)),
+            title: format!("{} broke in your update window", names[&site]),
             body: tidy(&format!("{label}: {why}"), 400),
-            since: r.get(5)?,
+            since: r.get(4)?,
         });
     }
     let mut st = c.prepare_cached(
@@ -335,6 +346,24 @@ fn problems(c: &Connection, now: i64) -> rusqlite::Result<Vec<Problem>> {
                 tidy(&title, 100)
             ),
             since: r.get(2)?,
+        });
+    }
+    // Refused for good, so it stopped by itself. Turned off by a person, it has no error.
+    let mut st = c.prepare_cached(
+        "SELECT id, name, error FROM channels WHERE on_since IS NULL AND error <> ''",
+    )?;
+    let mut rows = st.query([])?;
+    while let Some(r) = rows.next()? {
+        let (id, name): (i64, String) = (r.get(0)?, r.get(1)?);
+        out.push(Problem {
+            key: format!("channel:{id}"),
+            kind: "channel",
+            site: None,
+            severity: "warning",
+            stage: 0,
+            title: format!("Alerts to {name} have stopped"),
+            body: r.get(2)?,
+            since: now,
         });
     }
     Ok(out)
@@ -377,7 +406,11 @@ fn how_long(c: &Connection, site: i64, from: i64, again: i64) -> rusqlite::Resul
         [site, from],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let long = format!("{}{}", if cut { "at least " } else { "" }, lasted(secs));
+    let long = match cut {
+        true if secs < 60 => "at least a moment".into(),
+        true => format!("at least {}", lasted(secs)),
+        false => lasted(secs),
+    };
     Ok(if again > 0 {
         format!("It went down {} times, for {long} in all.", again + 1)
     } else {
@@ -465,6 +498,7 @@ pub(crate) fn evaluate(c: &Connection, now: i64) -> rusqlite::Result<bool> {
         changes += 1;
     }
     changes += tx.execute("DELETE FROM alerts WHERE resolved_at < ?1", [now - KEEP])?;
+    crate::channels::plan(&tx, now)?;
     tx.commit()?;
     Ok(changes > 0)
 }
@@ -478,16 +512,24 @@ fn take(c: &Connection, now: i64, want: &Notices) -> rusqlite::Result<Option<Not
         [],
         |r| r.get(0),
     )?;
-    let waiting: Vec<(Row, bool, Option<String>, bool)> = tx
+    let waiting: Vec<(Row, bool, String, bool)> = tx
         .prepare_cached(
             "SELECT a.id, a.site_id, a.kind, a.severity, a.title, a.body, a.stage, a.opened_at,
-                    a.resolved_at, a.hidden_at IS NOT NULL, s.name,
+                    a.resolved_at, a.hidden_at IS NOT NULL, s.name, s.url,
                     EXISTS (SELECT 1 FROM security_found f WHERE f.site_id = a.site_id AND NOT f.is_new
                             AND a.key = concat('vuln:', f.site_id, ':', f.kind, ':', f.item, ':', f.id))
              FROM alerts a LEFT JOIN sites s ON s.id = a.site_id WHERE a.told_at IS NULL
              ORDER BY a.severity = 'info', a.severity = 'warning', a.id",
         )?
-        .query_map([], |r| Ok((row(r)?, r.get(9)?, r.get(10)?, r.get(11)?)))?
+        .query_map([], |r| {
+            let site: (Option<String>, Option<String>) = (r.get(10)?, r.get(11)?);
+            let site = site_name(
+                &site.0.unwrap_or_default(),
+                &site.1.unwrap_or_default(),
+                NOTICE_NAME,
+            );
+            Ok((row(r)?, r.get(9)?, site, r.get(12)?))
+        })?
         .collect::<Result<_, _>>()?;
     let mut told = Vec::new();
     // Problems this app only learned to see are not new ones: said as calmly as the first time.
@@ -502,7 +544,7 @@ fn take(c: &Connection, now: i64, want: &Notices) -> rusqlite::Result<Option<Not
         let worth = r.resolved_at.is_some() || r.severity != "info";
         if worth && !hidden && want.on(&r.kind) {
             old |= known && r.resolved_at.is_none();
-            told.push((r, tidy(&site.unwrap_or_default(), NOTICE_NAME)));
+            told.push((r, site));
         }
     }
     tx.commit()?;
@@ -615,9 +657,11 @@ impl Core {
 
     /// Compare what is wrong now with the open alerts.
     pub fn evaluate_alerts(&self) {
-        if self.db(|c| evaluate(c, now())).is_ok_and(|changed| changed) {
+        let now = self.clock.now().timestamp().as_second();
+        if self.db(|c| evaluate(c, now)).is_ok_and(|changed| changed) {
             let _ = self.changed.send(Changed::Alerts);
         }
+        self.outbox.notify_one();
     }
 
     /// What a window should tell now: everything new, in one notice, saved as told. None while
