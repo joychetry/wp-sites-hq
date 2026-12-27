@@ -13,6 +13,7 @@ monks-report = { path = "../report" }
 base64 = "0.22"
 chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 dirs = "6"
+flate2 = "1"
 getrandom = "0.3"
 # Update windows are in this computer's time zone, daylight saving included.
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tz-fat", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
@@ -40,12 +41,16 @@ tokio-rustls = "0.26"
 
 # Keychain stores, one per OS, features pinned. keyring-core has no fallback
 # store: a missing store is an error, never a silent in-memory mock.
+# How much room a disk has, which std can't say. In the lock file already.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "1", default-features = false }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }

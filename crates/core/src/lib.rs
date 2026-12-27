@@ -4,6 +4,7 @@
 pub mod activity;
 pub mod agents;
 pub mod alerts;
+pub mod backup;
 pub mod blocks;
 pub mod business;
 pub mod changes;
