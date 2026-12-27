@@ -130,6 +130,8 @@ pub struct Overview {
 pub(crate) struct Backups {
     busy: Mutex<HashMap<i64, Busy>>,
     told: Mutex<Option<Instant>>,
+    /// Bytes by folder, and when they were counted: the window asks twice a second while one runs.
+    used: Mutex<Option<(Instant, HashMap<String, u64>)>>,
     /// Two sites at a time.
     turns: Semaphore,
     /// Made once, also when two sites want the first backup at the same moment.
@@ -153,6 +155,7 @@ impl Default for Backups {
         Self {
             busy: Default::default(),
             told: Default::default(),
+            used: Default::default(),
             turns: Semaphore::new(2),
             making: Default::default(),
             #[cfg(test)]
@@ -277,11 +280,19 @@ impl Core {
                 settings(c)?.key_saved_at,
             ))
         })?;
-        let mut used = HashMap::new();
-        for b in backups.iter().filter(|b| !b.folder.is_empty()) {
-            used.entry(b.folder.clone())
-                .or_insert_with(|| store::used(Path::new(&b.folder)));
-        }
+        let kept = self.backups.used.lock().unwrap().clone();
+        let used = match kept.filter(|(at, _)| at.elapsed().as_secs() < 30) {
+            Some((_, used)) => used,
+            None => {
+                let mut used = HashMap::new();
+                for b in backups.iter().filter(|b| !b.folder.is_empty()) {
+                    used.entry(b.folder.clone())
+                        .or_insert_with(|| store::used(Path::new(&b.folder)));
+                }
+                *self.backups.used.lock().unwrap() = Some((Instant::now(), used.clone()));
+                used
+            }
+        };
         let mut busy: Vec<Busy> = self
             .backups
             .busy
@@ -464,6 +475,7 @@ impl Core {
             impl Drop for Over {
                 fn drop(&mut self) {
                     self.0.backups.busy.lock().unwrap().remove(&self.1);
+                    *self.0.backups.used.lock().unwrap() = None;
                     self.0.backups_changed();
                 }
             }
@@ -674,6 +686,7 @@ impl Core {
             self.open_store(&b)?.delete(&b.list)?;
         }
         self.db(|c| c.execute("DELETE FROM backups WHERE id = ?1", [id]))?;
+        *self.backups.used.lock().unwrap() = None;
         self.record(
             Actor::Human,
             b.site_id,

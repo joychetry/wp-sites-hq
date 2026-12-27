@@ -1116,11 +1116,11 @@ impl Run {
     }
 }
 
-/// "1.4 GB", in the units the window uses.
+/// "1.4 GB", in the window's units (1 KB = 1024 bytes).
 fn bytes_text(n: u64) -> String {
     let (mut x, mut unit) = (n as f64, 0);
-    while x >= 1000.0 && unit < 4 {
-        x /= 1000.0;
+    while x >= 1024.0 && unit < 4 {
+        x /= 1024.0;
         unit += 1;
     }
     let unit = ["B", "KB", "MB", "GB", "TB"][unit];
