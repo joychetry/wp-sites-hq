@@ -40,6 +40,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
 
+mod backups;
 mod reports;
 mod update;
 
@@ -50,6 +51,13 @@ type Res<T> = Result<T, String>;
 
 fn core(state: &State<'_, AppCore>) -> Res<Arc<Core>> {
     state.0.clone()
+}
+
+/// Disk work off the threads that answer the window.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static) -> Res<T> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Only web pages open: a site's sign-in details or links can't start another app
@@ -281,6 +289,20 @@ async fn site_remove(state: State<'_, AppCore>, id: i64) -> Res<Removed> {
     let name = core.site(id).map(|s| s.name).unwrap_or_default();
     let r = core.remove_site(id).await;
     done(&core, None, &format!("Removed {name}"), r)
+}
+
+/// Remove a site, and its backups if the person ticked that.
+#[tauri::command]
+async fn site_remove_with_backups(state: State<'_, AppCore>, id: i64) -> Res<Removed> {
+    let ids = core(&state)?.backup_ids(id).map_err(|e| e.to_string())?;
+    let mut removed = site_remove(state.clone(), id).await?;
+    let core = core(&state)?;
+    let gone = blocking(move || core.delete_backups(&ids).map_err(|e| e.to_string())).await;
+    if let Err(e) = gone {
+        removed.message += &format!(" Its backups couldn't be deleted: {e}");
+        removed.signed_out = false;
+    }
+    Ok(removed)
 }
 
 /// Check one site, or every site when `id` is missing.
@@ -1762,6 +1784,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::Builder::new().arg(HIDDEN).build())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("stay-in-app")
                 .on_navigation(|_, url| app_page(url))
@@ -1838,6 +1861,7 @@ fn main() {
                                     Changed::Monitors,
                                     Changed::Alerts,
                                     Changed::Channels,
+                                    Changed::Backups,
                                 ]
                             }
                             Err(RecvError::Closed) => break,
@@ -1884,6 +1908,16 @@ fn main() {
             check_stop,
             check_report,
             site_remove,
+            site_remove_with_backups,
+            backups::backups_list,
+            backups::backup_look,
+            backups::backup_start,
+            backups::backup_stop,
+            backups::backup_check,
+            backups::backup_delete,
+            backups::backup_recovery_key,
+            backups::backup_key_saved,
+            backups::backup_choose_folder,
             site_check,
             site_open,
             site_set_group,

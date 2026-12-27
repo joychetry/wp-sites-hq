@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{AppHandle, Emitter, State};
 
-use super::{AppCore, Res, core};
+use super::{AppCore, Res, blocking, core};
 use monks_core::paths;
 
 #[derive(Default)]
@@ -72,12 +72,6 @@ fn gone() -> String {
 
 fn said(e: SiteError) -> String {
     e.to_string()
-}
-
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static) -> Res<T> {
-    tauri::async_runtime::spawn_blocking(f)
-        .await
-        .map_err(|e| e.to_string())?
 }
 
 impl OpenReport {
