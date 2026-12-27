@@ -145,4 +145,4 @@ Linux notes: `docs/dev-linux.md`.
 
 ## Licence
 
-GPL-3.0-or-later. See `LICENSE`. Copyright (C) 2026 Good Monks.
+GPL-3.0-or-later. See `LICENSE`. Copyright (C) 2026 GoodMonks Solutions.
