@@ -367,7 +367,7 @@ function Watch({ site }: { site?: Site }) {
           <div>
             <input type="checkbox" role="switch" id="kw-notify" aria-describedby="kw-notify-d" checked={on} disabled={!settings} onChange={(e) => notify(e.target.checked)} />
             <label htmlFor="kw-notify">Tell me when a site goes down or comes back</label>
-            <p id="kw-notify-d">A desktop notice, after three failed checks in a row. One notice for each time, not one for each check. Alerts by email, Slack or Discord can be added later in Settings.</p>
+            <p id="kw-notify-d">A desktop notice, after three failed checks in a row. One notice for each time, not one for each check. Alerts by email, Slack, Discord or Telegram can be added later in Settings.</p>
             {on && (
               <div className="extra">
                 <div className="row" role="status">
