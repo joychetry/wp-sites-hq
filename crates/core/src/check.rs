@@ -2557,6 +2557,8 @@ mod tests {
     #[tokio::test]
     async fn this_computer_good_and_bad() {
         let site = healthy().await;
+        // Only the Unix part moves the folder; everywhere it has to live as long as the core.
+        #[cfg_attr(not(unix), allow(unused_variables))]
         let (home, core1) = core(&site.url).await;
         let c = run(&core1, Ask::default()).await;
         assert_eq!(c.steps.len(), 5);
