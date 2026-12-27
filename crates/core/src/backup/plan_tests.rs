@@ -513,8 +513,12 @@ async fn never_more_than_two_at_once_and_none_twice() {
         f.before = Some(Box::new(move |_, _, _| {
             let core = c.upgrade().unwrap();
             let busy = core.backups.busy.lock().unwrap();
-            let work = busy.values().filter(|b| b.doing != "waiting").count();
-            most.fetch_max(work, Ordering::SeqCst);
+            let at_work = busy.values().filter(|b| b.doing != "waiting");
+            let ids: Vec<i64> = at_work.map(|b| b.id).collect();
+            drop(busy);
+            // One that is done gave its turn away a moment before it leaves that list.
+            let runs = |id: &&i64| core.backup_row(**id).unwrap().state == "running";
+            most.fetch_max(ids.iter().filter(runs).count(), Ordering::SeqCst);
             Trick::None
         }));
         site.state().backup = Some(f);

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The proof of a backup: a throwaway WordPress on MariaDB is backed up by the app's own code, also killed ten times
 # on the way, then rebuilt from the backup folder and the recovery key alone, and compared with the original byte for byte.
+# Then one on its schedule, and the folder opened on another computer (a second data folder) with nothing but the key.
 #
 #   cargo build --release -p monks-core --example acceptance
 #   PLUGIN=<checkout of the plugin> ACCEPTANCE=<target>/release/examples/acceptance scripts/backup-proof.sh
@@ -132,6 +133,36 @@ R=$(app a back-up "$SITE"); echo "second: $(last "$short" <<<"$R")"
 same second "$PROOF_DIR/A" a
 echo "checked: $(app a check-backup "$SITE" | last '{state, damaged, message, seconds, peak_mb}')"
 
+# --- On its schedule: nothing before its hour, one at its hour, not a second one. Then only that day's is kept.
+# shortcut: 23 hours on is still the same day between 0:00 and 1:00, so not then.
+lists() { find "$PROOF_DIR/$1" -name '*.list' | wc -l; }
+R=$(app a plan-backups "$SITE" "$(date -d '22 hours' +%-H)" 1); echo "schedule: $(last . <<<"$R")"
+check 'before its hour nothing is backed up' "$(app a run-schedule "$SITE" | tail -1) $(lists A)" 'none was due 2'
+sql "UPDATE wp_posts SET post_content = CONCAT(post_content, '?') WHERE post_title LIKE 'Proof%3'"; rm "$U/deep/3.jpg"
+R=$(MONKS_CLOCK_AHEAD=23 app a run-schedule "$SITE"); echo "scheduled: $(last "$short" <<<"$R")"
+check 'at its hour it is backed up' "$(last '[.state, .why, .odd_clock]' <<<"$R")" '["complete","schedule",false]'
+check 'and only once' "$(MONKS_CLOCK_AHEAD=23 app a run-schedule "$SITE" | tail -1)" 'none was due'
+check 'the two of the day before are gone, with one day to keep' "$(lists A)" 1
+same scheduled "$PROOF_DIR/A" a
+
+# --- Another computer: a data folder of its own, the backup folder and the recovery key, nothing else
+app a recovery-key "$PROOF_DIR/words" >/dev/null
+before=$(cd "$PROOF_DIR/A" && find . -printf '%p %s %T@ %m\n' | sort | sha256sum)
+R=$(app d open-folder "$PROOF_DIR/A" "$PROOF_DIR/words"); echo "seen: $(last '[.sites[] | {opens, backups: (.backups|length)}]' <<<"$R")"
+check 'another computer sees the backup with the key alone' "$(last '[.mine, .unreadable, (.sites[] | .opens, (.backups|length))]' <<<"$R")" '[false,0,true,1]'
+check 'and changes nothing by looking' "$(cd "$PROOF_DIR/A" && find . -printf '%p %s %T@ %m\n' | sort | sha256sum)" "$before"
+tr 0-9A-F 1-9A-F0 <"$PROOF_DIR/words" >"$PROOF_DIR/wrong"
+check 'a wrong key opens nothing' "$(app d open-folder "$PROOF_DIR/A" "$PROOF_DIR/wrong" 2>&1)" "~key"
+check 'and changes nothing either' "$(cd "$PROOF_DIR/A" && find . -printf '%p %s %T@ %m\n' | sort | sha256sum)" "$before"
+check 'it takes the folder over' "$(app d open-folder "$PROOF_DIR/A" "$PROOF_DIR/words" take | last .backups)" 1
+rm -f "$PROOF_DIR/words" "$PROOF_DIR/wrong"
+same 'on the other computer' "$PROOF_DIR/A" d
+add d
+printf more >>"$U/deep/4.jpg"
+R=$(app d back-up "$SITE"); echo "the other computer goes on: $(last "$short" <<<"$R")"
+check 'and only copies what is new' "$(last '[.state, .new_bytes < .bytes / 4]' <<<"$R")" '["complete",true]'
+same 'its own next one' "$PROOF_DIR/A" d
+
 # --- Killed again and again, each time a random way into its own tenth of the backup. The site counts what it handed out and
 # hands out no more than the next kill needs, so a fast computer can't be done before the last one.
 add b
@@ -188,7 +219,14 @@ mv "$PROOF_DIR/away" "$PROOF_DIR/C"
 R=$(app c back-up "$SITE"); echo "folder back: $(last "$short" <<<"$R")"
 same 'after the folder came back' "$PROOF_DIR/C" c
 
-check 'the recovery key is in no log' "$(grep -rlE '[0-9A-Z]{4}(-[0-9A-Z]{4}){12}' "$PROOF_DIR"/{a,b,c} "$SITE_ROOT/wp-content/debug.log" 2>/dev/null)" ''
-for h in a b c; do app $h remove "$SITE" >/dev/null; done
+# --- The clock a year on, then right again: nothing is deleted
+app c plan-backups "$SITE" 0 1 >/dev/null
+R=$(MONKS_CLOCK_AHEAD=8784 app c run-schedule "$SITE"); echo "a year on: $(last "$short" <<<"$R")"
+check 'with the clock a year on it is backed up, marked, and nothing goes' "$(last '[.state, .odd_clock]' <<<"$R") $(lists C)" '["complete",true] 2'
+R=$(app c run-schedule "$SITE"); echo "and back: $(last "$short" <<<"$R")"
+check 'with the clock right again nothing whole goes either' "$(lists C)" 3
+
+check 'the recovery key is in no log' "$(grep -rlE '[0-9A-Z]{4}(-[0-9A-Z]{4}){12}' "$PROOF_DIR"/{a,b,c,d} "$SITE_ROOT/wp-content/debug.log" 2>/dev/null)" ''
+for h in a b c d; do app $h remove "$SITE" >/dev/null; done
 mariadb_sql -e 'DROP DATABASE IF EXISTS wp_copy'
 backup_done

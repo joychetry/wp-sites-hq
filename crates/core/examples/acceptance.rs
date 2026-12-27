@@ -77,7 +77,11 @@
 //!                       prints what the app says of it, the time and the memory it needed
 //!   check-backup <url>  read the newest backup back
 //!   recovery-key <file> write the recovery key to a new file only this user can read
-//! These are for scripts/backup-proof.sh; the first two refuse a site that isn't on 127.0.0.1.
+//!   plan-backups <url> <hour> <days>  back it up every day at that hour, and keep those of so many days
+//!   run-schedule <url>  what the app does every 30 seconds, once; prints the backup it made, or that none was due.
+//!                       MONKS_CLOCK_AHEAD: this computer's clock, so many hours on
+//!   open-folder <folder> <recovery key file> [take]  look at another computer's backup folder, or take it over
+//! These are for scripts/backup-proof.sh; those that take a url refuse a site that isn't on 127.0.0.1.
 //!
 //! This one needs no core and no site, only the backup and its recovery key:
 //!   rebuild <folder> <recovery key file> <out>   the newest backup as files and out/db.sql
@@ -162,7 +166,12 @@ async fn main() -> Res<()> {
     let core = Core::start(
         &home,
         Options {
-            headless: true,
+            // Only the app itself backs up on a schedule.
+            headless: args.first().is_none_or(|a| a != "run-schedule"),
+            clock: match std::env::var("MONKS_CLOCK_AHEAD") {
+                Ok(hours) => monks_core::rules::Clock::ahead(hours.parse()?),
+                Err(_) => Default::default(),
+            },
             keychain,
             feeds,
             ..Default::default()
@@ -282,6 +291,45 @@ async fn main() -> Res<()> {
             let began = std::time::Instant::now();
             core.check_backup(newest)?;
             wait_for_backup(&core, newest, began).await
+        }
+        "plan-backups" => {
+            use monks_core::backup::plan::{Every, Keep, Plan};
+            let id = site_id(&core, local(arg(1)?)?)?;
+            let keep = Keep {
+                days: arg(3)?.parse()?,
+                weeks: 0,
+                months: 0,
+                updates: 1,
+            };
+            core.set_backup_keep(keep, core.backups_to_go(keep, None)?)?;
+            let plan = Plan {
+                every: Every::Day,
+                hour: arg(2)?.parse()?,
+                weekday: 1,
+            };
+            core.set_backup_plan(id, plan, core.backups_to_go(None, Some(id))?)?;
+            println!("{}", json!(core.backups()?.plans));
+            Ok(())
+        }
+        "run-schedule" => {
+            local(arg(1)?)?;
+            let began = std::time::Instant::now();
+            core.run_backup_schedule();
+            let Some(run) = core.backups()?.busy.first().map(|b| b.id) else {
+                println!("none was due");
+                return Ok(());
+            };
+            wait_for_backup(&core, run, began).await
+        }
+        "open-folder" => {
+            let key = std::fs::read_to_string(arg(2)?)?;
+            let seen = core.open_backup_folder(Path::new(arg(1)?), Some(&key))?;
+            println!("{}", serde_json::to_string(&seen)?);
+            if args.get(3).is_some_and(|a| a == "take") {
+                core.take_over_backups()?;
+                println!("{}", json!({ "backups": core.backups()?.backups.len() }));
+            }
+            Ok(())
         }
         "recovery-key" => {
             write_private(Path::new(arg(1)?), core.recovery_key()?.as_bytes())?;
@@ -1428,20 +1476,17 @@ fn rebuild(folder: &str, key: &str, out: &Path) -> Res<()> {
         .find(|p| p.join("about.json").is_file())
         .ok_or("no site in that folder")?;
     let mut store = SiteStore::look(&site, key)?;
-    let mut list = None;
-    for f in std::fs::read_dir(site.join("backups"))?.flatten() {
-        let name = f.file_name().to_string_lossy().into_owned();
-        if let Some(name) = name.strip_suffix(".list") {
-            let l = store.read_list(name)?;
-            if list
-                .as_ref()
-                .is_none_or(|o: &monks_core::backup::store::List| o.started_at < l.started_at)
-            {
-                list = Some(l);
-            }
-        }
-    }
-    let list = list.ok_or("no whole backup in that folder")?;
+    // The last one written: the proof makes some with the clock ahead, so their own dates don't say.
+    let newest = std::fs::read_dir(site.join("backups"))?
+        .flatten()
+        .filter_map(|f| {
+            let name = f.file_name().to_string_lossy().into_owned();
+            let name = name.strip_suffix(".list")?.to_owned();
+            Some((f.metadata().ok()?.modified().ok()?, name))
+        })
+        .max()
+        .ok_or("no whole backup in that folder")?;
+    let list = store.read_list(&newest.1)?;
     // The site's own names, checked: nothing may be written outside `out`.
     let place = |root: &str, path: &str| -> Res<std::path::PathBuf> {
         #[cfg(unix)]

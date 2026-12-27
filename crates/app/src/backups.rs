@@ -85,12 +85,7 @@ pub async fn backup_choose_folder(app: AppHandle, state: State<'_, AppCore>) -> 
 }
 
 #[tauri::command]
-pub async fn backup_plan(
-    state: State<'_, AppCore>,
-    id: i64,
-    plan: Plan,
-    agreed: usize,
-) -> Res<()> {
+pub async fn backup_plan(state: State<'_, AppCore>, id: i64, plan: Plan, agreed: usize) -> Res<()> {
     core(&state)?
         .set_backup_plan(id, plan, agreed)
         .map_err(|e| e.to_string())

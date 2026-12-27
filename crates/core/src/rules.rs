@@ -45,6 +45,13 @@ impl Clock {
         (self.0)()
     }
 
+    /// This computer's clock, so many hours on: for scripts/backup-proof.sh.
+    pub fn ahead(hours: i64) -> Self {
+        Self(Arc::new(move || {
+            Zoned::now().saturating_add(jiff::SignedDuration::from_hours(hours))
+        }))
+    }
+
     #[cfg(test)]
     pub(crate) fn fake(at: &str) -> (Self, Arc<std::sync::Mutex<Zoned>>) {
         let set = Arc::new(std::sync::Mutex::new(at.parse::<Zoned>().unwrap()));
