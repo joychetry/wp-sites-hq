@@ -39,7 +39,7 @@ fn tools() -> Value {
         {
             "name": "run_ability",
             "title": "Run a Classic Monks tool on one site",
-            "description": "Run one Classic Monks tool (from site_describe) on one site. Tools that only read run at once. A change runs only where the person gave AI agents access in the WP Sites HQ app, and the site asks them to approve it first: you get a link to give them; after they approve, call again with exactly the same arguments. Updating or rolling back a plugin, a theme or WordPress is refused here: use plan_changes.",
+            "description": "Run one Classic Monks tool (from site_describe) on one site. Tools that only read run at once. A tool of another plugin (its name has an underscore) runs only where the person gave AI agents access, also to read, and only if the site allows that plugin for AI agents. A change runs only where the person gave AI agents access in the WP Sites HQ app, and the site asks them to approve it first: you get a link to give them; after they approve, call again with exactly the same arguments. Updating or rolling back a plugin, a theme or WordPress is refused here: use plan_changes.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
