@@ -726,10 +726,13 @@ impl Run {
 
     /// The files that aren't here yet as they are on the site.
     fn wanted(&self, w: &mut Writer, l: &Listing) -> VecDeque<Want> {
-        l.files
-            .iter()
-            .filter_map(|f| (!w.unchanged(f)).then(|| Want::new(f.clone(), w.begun(f))))
-            .collect()
+        let mut want = VecDeque::new();
+        for f in &l.files {
+            if !w.unchanged(f) {
+                want.push_back(Want::new(f.clone(), w.begun(f)));
+            }
+        }
+        want
     }
 
     fn room_for(&self, w: &Writer, want: &VecDeque<Want>, start: &Start) -> Go<()> {
