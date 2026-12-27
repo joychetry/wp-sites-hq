@@ -21,6 +21,25 @@ const nav = (name: string) => async (page: Page) => {
   await page.locator(".page-loading").waitFor({ state: "detached" });
 };
 
+const backupsOf = (site: string) => async (page: Page) => {
+  await nav("Backups")(page);
+  await page.getByRole("button", { name: `Open the backups of ${site}` }).click();
+  await page.getByRole("dialog").waitFor();
+};
+/** The first backup of all, at what it would hold. */
+const firstBackup = (answers = true) => async (page: Page) => {
+  await nav("Backups")(page);
+  await page.getByRole("button", { name: "Back up a site" }).click();
+  await choose(page.getByRole("combobox", { name: "Site", exact: true }), { value: "1" });
+  if (answers) await page.getByText("Time for the first one").waitFor();
+};
+const firstKey = async (page: Page) => {
+  await firstBackup()(page);
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Start the backup" }).click();
+  await page.getByRole("group", { name: "Recovery key" }).waitFor();
+};
+
 /** Corner Bakery's report, open on one part of its panel. */
 const report = (part?: string) => async (page: Page) => {
   await nav("Reports")(page);
@@ -499,6 +518,27 @@ export const SCREENS: Screen[] = [
     { name: `monitoring-${f}`, fixture: f, open: nav("Monitoring") },
     ...(f === "autostart" ? [{ name: "settings-autostart", fixture: f, open: nav("Settings") }] : [{ name: `overview-${f}`, fixture: f }, { name: `sites-${f}`, fixture: f, open: nav("Sites") }]),
   ]),
+  { name: "backups", open: nav("Backups") },
+  ...["running", "offline", "gone", "key", "none", "error", "loading"].map((f): Screen => ({ name: `backups-${f}`, fixture: `bk-${f}`, open: nav("Backups") })),
+  { name: "backups-no-sites", fixture: "empty", open: nav("Backups") },
+  { name: "backups-site", open: backupsOf("MC A") },
+  { name: "backups-site-inside", open: (page) => backupsOf("MC A")(page).then(() => page.getByRole("button", { name: /^What’s in it/ }).last().click()).then(() => page.getByText("wp-content/cache").scrollIntoViewIfNeeded()) },
+  { name: "backups-site-delete", open: (page) => backupsOf("MC A")(page).then(() => page.getByRole("button", { name: /^Delete the backup/ }).first().click()) },
+  { name: "backups-site-running", fixture: "bk-running", open: backupsOf("MC A") },
+  { name: "backups-site-failed", open: backupsOf("Corner Bakery") },
+  { name: "backups-site-removed", open: backupsOf("Old Shop") },
+  { name: "backups-first-what", fixture: "bk-none", open: firstBackup() },
+  { name: "backups-first-slow", fixture: "bk-slow", open: firstBackup() },
+  { name: "backups-first-refused", fixture: "bk-blind", open: (page) => firstBackup(false)(page).then(() => page.getByRole("alert").waitFor()) },
+  { name: "backups-first-where", fixture: "bk-none", open: (page) => firstBackup()(page).then(() => page.getByRole("button", { name: "Next" }).click()) },
+  { name: "backups-first-key", fixture: "bk-none", open: firstKey },
+  { name: "backups-recovery-key", fixture: "bk-key", open: (page) => nav("Backups")(page).then(() => page.getByRole("button", { name: "Save the recovery key" }).click()).then(() => page.getByRole("group", { name: "Recovery key" }).waitFor()) },
+  { name: "backups-settings", open: (page) => nav("Settings")(page).then(() => page.getByRole("heading", { name: "Backups" }).evaluate((h) => h.scrollIntoView({ block: "start" }))) },
+  { name: "backups-sites-remove", open: async (page) => {
+    await nav("Sites")(page);
+    await page.getByRole("button", { name: "Remove from WP Sites HQ" }).click();
+    await page.getByRole("checkbox", { name: "Delete them too" }).scrollIntoViewIfNeeded();
+  } },
   { name: "monitoring-empty", fixture: "empty", open: nav("Monitoring") },
   { name: "security-wordpress", fixture: "core-old", open: nav("Security") },
   { name: "security-wordpress-list", fixture: "core-old", open: (page) => nav("Security")(page).then(() => page.getByRole("button", { name: "Show all 46" }).click()) },

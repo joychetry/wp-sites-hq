@@ -731,3 +731,20 @@ test.describe("first steps", () => {
     await expect(page.getByRole("heading", { name: "Connect through the plugin" })).toBeVisible({ timeout: 10_000 });
   });
 });
+
+test("backups by keyboard: open a site, delete a backup, and focus stays in its list", async ({ page }) => {
+  await show(page, SCREENS.find((s) => s.name === "backups")!, "light");
+  await page.getByRole("button", { name: "Open the backups of MC A" }).focus();
+  await page.keyboard.press("Enter");
+  const sheet = page.getByRole("dialog", { name: "MC A" });
+  await sheet.getByRole("button", { name: /^Delete the backup/ }).first().focus();
+  await page.keyboard.press("Enter");
+  // The safe answer has focus, so a second Enter deletes nothing.
+  await expect(sheet.getByRole("button", { name: "Keep it" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(sheet.getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Check the backup/ }) })).toHaveCount(2);
+  await expect(sheet.getByRole("button", { name: /^What’s in it/ }).first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Open the backups of MC A" })).toBeFocused();
+});

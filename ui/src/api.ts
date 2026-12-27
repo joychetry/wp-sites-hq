@@ -216,6 +216,63 @@ export type AppUpdate = {
   /** Bytes so far and the total, while downloading. */
   progress: [number, number | null] | null;
 };
+/** Something a backup doesn't hold, in the core's words. bad: the site can't be rebuilt without it. */
+export type BackupNote = { level: "bad" | "miss" | "info"; title: string; why: string; names: string[]; more: number };
+export type Backup = {
+  id: number;
+  /** null: the site was removed, its backups stay. */
+  site_id: number | null;
+  site_name: string;
+  site_url: string;
+  /** The site's own folder on this computer. */
+  folder: string;
+  why: "you" | "schedule" | "update";
+  state: "running" | "stopped" | "failed" | "complete" | "incomplete";
+  files: number;
+  tables: number;
+  rows: number;
+  /** Of the site, and what it added to the folder. */
+  bytes: number;
+  new_bytes: number;
+  started_at: number;
+  ended_at: number | null;
+  /** Everything in it was read back then or later. */
+  checked_at: number | null;
+  /** Parts of it didn't read back. */
+  damaged: boolean;
+  notes: BackupNote[];
+  /** Why it failed. */
+  message: string;
+};
+/** A backup or a check that runs now. */
+export type BackupBusy = {
+  id: number;
+  site_id: number | null;
+  doing: "waiting" | "start" | "list" | "files" | "rows" | "again" | "save" | "check";
+  done: number;
+  total: number;
+  /** Why it waits. */
+  message: string;
+  stopping: boolean;
+};
+export type Backups = {
+  folder: string;
+  /** False: the folder isn't there (a disk that is away). */
+  ready: boolean;
+  /** Another folder may be chosen now. */
+  can_choose: boolean;
+  free: number | null;
+  has_key: boolean;
+  /** When a person said the recovery key is somewhere safe. */
+  key_saved_at: number | null;
+  /** Newest first. */
+  backups: Backup[];
+  busy: BackupBusy[];
+  /** Bytes on the disk by site folder. */
+  used: Record<string, number>;
+};
+/** What a site's backup would hold. */
+export type BackupLook = { files: number; bytes: number; tables: number; seconds: number; slow: boolean; big: boolean; left_out: BackupNote[]; free: number | null };
 export type BundlePlugin = { source: string; name: string };
 export type Bundle = { id: number; name: string; plugins: BundlePlugin[] };
 /** A zip kept in WP Sites HQ for an install job. */
@@ -676,6 +733,19 @@ export const api = {
   signInAgain: (id: number, username?: string, password?: string) =>
     invoke<Site>("site_sign_in_again", { id, username, password }),
   remove: (id: number) => invoke<Removed>("site_remove", { id }),
+  removeWithBackups: (id: number) => invoke<Removed>("site_remove_with_backups", { id }),
+  backups: () => invoke<Backups>("backups_list"),
+  backupLook: (id: number) => invoke<BackupLook>("backup_look", { id }),
+  /** Starts one, or goes on with the site's unfinished one. */
+  backupStart: (id: number) => invoke<number>("backup_start", { id }),
+  /** Stops a backup or a check. What a backup has stays. */
+  backupStop: (id: number) => invoke<void>("backup_stop", { id }),
+  backupCheck: (id: number) => invoke<void>("backup_check", { id }),
+  backupDelete: (id: number) => invoke<void>("backup_delete", { id }),
+  recoveryKey: () => invoke<string>("backup_recovery_key"),
+  recoveryKeySaved: () => invoke<void>("backup_key_saved"),
+  /** Opens the system's folder dialog; false when it was closed. */
+  backupChooseFolder: () => invoke<boolean>("backup_choose_folder"),
   check: (id?: number) => invoke<void>("site_check", { id }),
   open: (id: number) => invoke<void>("site_open", { id }),
   setGroup: (id: number, group: string | null) => invoke<Site>("site_set_group", { id, group }),
@@ -919,6 +989,7 @@ function useLive<T>(load: () => Promise<T>, event: string) {
   return { data, error, reload };
 }
 
+export const useBackups = () => useLive(api.backups, "backups-changed");
 export const useChannels = () => useLive(api.channels, "channels-changed");
 
 const openAlerts = () => api.alerts(false);

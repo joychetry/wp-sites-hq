@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A stand-in for the Tauri core so Playwright can drive the UI in a plain
-// browser (vite --mode mock). Pick the data with ?fixture=fleet|fleet300|offline|again|refused|autostart|first|empty|loading|error|crash|check-problem|check-firewall|check-moved|check-folder|check-offline|check-running
+// browser (vite --mode mock). Pick the data with ?fixture=fleet|fleet300|offline|again|refused|autostart|first|empty|loading|error|crash|check-problem|check-firewall|check-moved|check-folder|check-offline|check-running|bk-none|bk-running|...
 // and alerts-none|alerts-hidden|alerts-loading|alerts-error for the Alerts sheet
 // (first: one site, as just after adding it).
 import { NO_RULES } from "../src/demo";
@@ -9,7 +9,7 @@ import { version } from "../package.json";
 import { ACF_FIELDS } from "./acf-fixture";
 import { vulnTitle } from "../src/format";
 import { inWindow } from "../src/fleet";
-import type { Action, ActivityRow, Alert, AppSettings, Channel, ChannelEdit, Held, Rule, UpdateWindow, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
+import type { Action, Backup, BackupBusy, BackupNote, Backups, ActivityRow, Alert, AppSettings, Channel, ChannelEdit, Held, Rule, UpdateWindow, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
 
 const now = Math.floor(Date.now() / 1000);
 // Real tool names first, so the screens offer the actions a Classic Monks site has.
@@ -998,6 +998,41 @@ const folderAsked = fixture.startsWith("ob-folder");
 const listeners: Array<() => void> = [];
 const progress: Array<(e: { payload: unknown }) => void> = [];
 const changed = () => listeners.forEach((f) => f());
+
+// Backups (crates/core/src/backup), its words as the core says them. ?fixture=bk-none (no backups yet), bk-running,
+// bk-offline, bk-gone (the disk is away), bk-key (the recovery key isn't saved), bk-slow, bk-blind, bk-error, bk-loading.
+const LEFT: BackupNote[] = [
+  { level: "miss", title: "Folders outside WordPress", why: "Only a setting or a plugin names them, so the site doesn't hand them out. If they hold uploads, copy them yourself.", names: ["/srv/shared/invoices"], more: 0 },
+  { level: "info", title: "Caches", why: "The site makes them again by itself.", names: ["wp-content/cache"], more: 0 },
+  { level: "info", title: "Sign-ins of connected apps", why: "Left out on purpose, so a backup can't be used to sign in.", names: ["wp_wpshq_tokens", "wp_wpshq_clients"], more: 0 },
+];
+const backup = (over: Partial<Backup>): Backup => ({
+  id: 1, site_id: 1, site_name: "MC A", site_url: "https://mc-a.local", folder: "mc-a-1", why: "you", state: "complete", files: 14210, tables: 42, rows: 318_204,
+  bytes: 1_842_000_000, new_bytes: 21_400_000, started_at: now - 7200, ended_at: now - 6990, checked_at: now - 6990, damaged: false, notes: LEFT.slice(1), message: "", ...over,
+});
+const BK = fixture.startsWith("bk-") ? fixture.slice(3) : "";
+let BACKUPS: Backup[] =
+  none || fixture.startsWith("ob-") || ["none", "slow", "blind"].includes(BK)
+    ? []
+    : [
+        backup({ id: 9 }),
+        backup({ id: 8, site_id: 6, site_name: "Portfolio", site_url: "https://mc-a.local", folder: "portfolio-6", files: 5120, tables: 18, rows: 9120, bytes: 412_000_000, started_at: now - 9000, ended_at: now - 8940, checked_at: now - 8940, notes: LEFT }),
+        backup({ id: 7, site_id: 2, site_name: "Corner Bakery", site_url: "https://corner-bakery-and-cafe-downtown.local", folder: "corner-bakery-2", state: "failed", files: 0, tables: 0, rows: 0, bytes: 0, new_bytes: 0, started_at: now - 12000, ended_at: now - 11900, checked_at: null, notes: [], message: "The site didn't answer within 20 seconds." }),
+        backup({ id: 6, why: "you", started_at: now - 86400 * 2, ended_at: now - 86400 * 2 + 1260, checked_at: now - 86400, bytes: 1_838_000_000, new_bytes: 64_000_000 }),
+        backup({ id: 5, site_id: 2, site_name: "Corner Bakery", site_url: "https://corner-bakery-and-cafe-downtown.local", folder: "corner-bakery-2", files: 8011, tables: 31, rows: 77_410, bytes: 960_000_000, started_at: now - 86400 * 3, ended_at: now - 86400 * 3 + 600, checked_at: now - 86400 * 3 + 600 }),
+        backup({ id: 4, state: "incomplete", started_at: now - 86400 * 9, ended_at: now - 86400 * 9 + 2400, checked_at: now - 86400 * 9 + 2400, bytes: 1_600_000_000, new_bytes: 1_600_000_000, notes: [{ level: "bad", title: "Tables the database couldn't read", why: "They may be damaged. The host can repair them.", names: ["wp_wc_order_stats"], more: 0 }, ...LEFT.slice(1)] }),
+        backup({ id: 3, site_id: null, site_name: "Old Shop", site_url: "https://old-shop.local", folder: "old-shop-9", files: 2200, tables: 14, rows: 1204, bytes: 220_000_000, new_bytes: 220_000_000, started_at: now - 86400 * 40, ended_at: now - 86400 * 40 + 300, checked_at: now - 86400 * 40 + 300, damaged: true }),
+      ];
+const busyOf = (over: Partial<BackupBusy>): BackupBusy => ({ id: 20, site_id: 1, doing: "files", done: 773_000_000, total: 1_842_000_000, message: "", stopping: false, ...over });
+let BUSY: BackupBusy[] = BK === "running" ? [busyOf({}), busyOf({ id: 8, site_id: 6, doing: "check", done: 60, total: 100 })] : BK === "offline" ? [busyOf({ message: "This computer is offline. Backups go on when it's back." })] : [];
+if (BUSY.length) BACKUPS = [backup({ id: 20, state: "running", files: 0, tables: 0, rows: 0, bytes: 0, new_bytes: 0, started_at: now - 240, ended_at: null, checked_at: null, notes: [] }), ...BACKUPS];
+let KEY_SAVED: number | null = BACKUPS.length && BK !== "key" ? now - 86400 * 9 : null;
+let BACKUP_FOLDER = BK === "gone" ? "/run/media/anna/Backup disk/WP Sites HQ backups" : "/home/anna/Documents/WP Sites HQ backups";
+const GiB = 1024 ** 3;
+const backupsNow = (): Backups => ({
+  folder: BACKUP_FOLDER, ready: BK !== "gone", can_choose: !BACKUPS.length, free: BK === "gone" ? null : 212 * GiB, has_key: BACKUPS.length > 0, key_saved_at: KEY_SAVED,
+  backups: BACKUPS, busy: BUSY, used: BK === "gone" ? {} : Object.fromEntries([...new Set(BACKUPS.map((b) => b.folder))].map((f) => [f, f.startsWith("mc-a") ? 1.4 * GiB : 0.3 * GiB])),
+});
 const edit = (id: number, over: Partial<Site>) => {
   sites = sites.map((s) => (s.id === id ? { ...s, ...over } : s));
   changed();
@@ -1252,6 +1287,50 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       sites = sites.filter((s) => s.id !== id);
       changed();
       return r({ signed_out: true, message: "Removed. WP Sites HQ signed out on the site." });
+    case "site_remove_with_backups":
+      BACKUPS = BACKUPS.filter((b) => b.site_id !== id);
+      sites = sites.filter((s) => s.id !== id);
+      changed();
+      return r({ signed_out: true, message: "Removed, with its backups. WP Sites HQ signed out on the site." });
+    case "backups_list":
+      if (BK === "loading") return new Promise<T>(() => {});
+      if (BK === "error") throw "The database is busy.";
+      return r(JSON.parse(JSON.stringify(backupsNow())));
+    case "backup_look":
+      if (BK === "blind") throw "This site's plugin can't make backups yet. Update WP Sites HQ on the site.";
+      if (BK === "slow") return r({ files: 214_000, bytes: 31 * GiB, tables: 88, seconds: 8 * 86400 / 10, slow: true, big: true, left_out: LEFT, free: 212 * GiB });
+      return r({ files: 14210, bytes: 1_842_000_000, tables: 42, seconds: 1500, slow: false, big: false, left_out: LEFT, free: 212 * GiB });
+    case "backup_start": {
+      const s = sites.find((x) => x.id === id)!;
+      BACKUPS = [backup({ id: 21, site_id: id, site_name: s.name, site_url: s.url, folder: `new-${id}`, state: "running", files: 0, tables: 0, rows: 0, bytes: 0, new_bytes: 0, started_at: now, ended_at: null, checked_at: null, notes: [] }), ...BACKUPS];
+      BUSY = [...BUSY, busyOf({ id: 21, site_id: id, done: 210_000_000 })];
+      changed();
+      return r(21);
+    }
+    case "backup_stop":
+      BUSY = BUSY.filter((b) => b.id !== id);
+      BACKUPS = BACKUPS.map((b) => (b.id === id && b.state === "running" ? { ...b, state: "stopped", ended_at: now } : b));
+      changed();
+      return r(null);
+    case "backup_check":
+      BUSY = [...BUSY, busyOf({ id, site_id: BACKUPS.find((b) => b.id === id)!.site_id, doing: "check", done: 1, total: 4 })];
+      changed();
+      return r(null);
+    case "backup_delete":
+      BACKUPS = BACKUPS.filter((b) => b.id !== id);
+      changed();
+      return r(null);
+    case "backup_recovery_key":
+      // Not a real one: the words around it are what is looked at.
+      return r("DEMO-0000-1111-2222-3333-4444-5555-6666-7777-8888-9999-AAAA-BBBB");
+    case "backup_key_saved":
+      KEY_SAVED = now;
+      changed();
+      return r(null);
+    case "backup_choose_folder":
+      BACKUP_FOLDER = "/run/media/anna/Backup disk/WP Sites HQ backups";
+      changed();
+      return r(true);
     case "sign_in_cancel":
       refuse();
       return r(null);

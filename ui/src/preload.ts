@@ -16,6 +16,7 @@ const LOAD = {
   ClassicMonks: () => import("./screens/ClassicMonks"),
   Monitoring: () => import("./screens/Monitoring"),
   Security: () => import("./screens/Security"),
+  Backups: () => import("./screens/Backups"),
   Clients: () => import("./screens/Clients"),
   Store: () => import("./screens/Store"),
   Reports: () => import("./screens/Reports"),
@@ -41,6 +42,7 @@ export const SCREENS = {
   ClassicMonks: screen(LOAD.ClassicMonks, "ClassicMonks"),
   Monitoring: screen(LOAD.Monitoring, "Monitoring"),
   Security: screen(LOAD.Security, "Security"),
+  Backups: screen(LOAD.Backups, "Backups"),
   Clients: screen(LOAD.Clients, "Clients"),
   Store: screen(LOAD.Store, "Store"),
   Reports: screen(LOAD.Reports, "Reports"),
@@ -78,7 +80,7 @@ export function preload(section: string, sites: Site[] = []) {
 }
 
 // The pages people go to next, most likely first; the rest follow.
-const NEXT = ["Sites", "Updates", "Plugins", "Content", "Media", "Users", "Comments", "Classic Monks", "Monitoring", "Security", "Clients", "Store", "Reports", "AI", "Settings", "Overview"];
+const NEXT = ["Sites", "Updates", "Plugins", "Content", "Media", "Users", "Comments", "Classic Monks", "Monitoring", "Security", "Backups", "Clients", "Store", "Reports", "AI", "Settings", "Overview"];
 
 /** After the first paint, loads the other pages' code one per idle moment. Returns a stop function. */
 export function prefetchIdle(current: string): () => void {

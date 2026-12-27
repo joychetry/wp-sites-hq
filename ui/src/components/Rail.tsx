@@ -8,7 +8,7 @@ const GROUPS = [
   ["", ["Overview"]],
   ["Your sites", ["Sites", "Updates", "Plugins", "Themes"]],
   ["Content", ["Content", "Media", "Users", "Comments"]],
-  ["Care", ["Classic Monks", "Monitoring", "Security"]],
+  ["Care", ["Classic Monks", "Monitoring", "Security", "Backups"]],
   ["Business", ["Clients", "Store", "Reports"]],
   ["App", ["AI", "Settings"]],
 ] as const;
@@ -29,6 +29,7 @@ export const NAV_ICONS: Record<(typeof SECTIONS)[number], GlyphName | null> = {
   "Classic Monks": null,
   Monitoring: "activity",
   Security: "shield",
+  Backups: "history",
   Clients: "briefcase",
   Store: "bag",
   Reports: "chart",

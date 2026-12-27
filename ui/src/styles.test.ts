@@ -95,7 +95,7 @@ describe("page system", () => {
     // Words like "Back to pages" right after a button opens, with no arrow before them (the `back` prop draws it in a disc).
     const lead = (s: string, at: number) => /\sback[\s>]/.test(s.slice(s.lastIndexOf("<", at - 1), at + 1));
     const bad = tsx.flatMap(([f, s]) =>
-      [...s.matchAll(/>(?=\s*(Back|Previous|Return|Go back|\{back\b))/g)]
+      [...s.matchAll(/>(?=\s*(Back(?! up)|Previous|Return|Go back|\{back\b))/g)]
         .filter((m) => opensButton(s, m.index + 1) && !lead(s, m.index))
         .map((m) => `${f}: ${s.slice(m.index, m.index + 40)}`),
     );
