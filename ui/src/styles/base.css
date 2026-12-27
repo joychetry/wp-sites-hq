@@ -702,7 +702,7 @@ fieldset.field legend { font-size: var(--fs-sm); color: var(--text); font-weight
 /* A callout that is also a link: the whole well is the button, "Review ->" at its end */
 .callout.go { width: 100%; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; border: 0; text-align: left; font: inherit; font-size: var(--fs-sm); }
 .callout.go:hover { background: var(--tint-2); }
-.golink { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--brand-text); font-weight: 600; }
+.golink { display: inline-flex; align-items: center; padding: 0; border: 0; background: none; font: inherit; cursor: pointer; gap: var(--sp-1); color: var(--brand-text); font-weight: 600; }
 .golink .glyph { width: 13px; height: 13px; }
 
 /* Motion off when the OS asks for less */

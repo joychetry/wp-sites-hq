@@ -2,9 +2,10 @@
 // Settings: how the app looks (remembered on this computer), where report numbers come from,
 // Search Console and AgentedSEO, and your site list in and out.
 import { FilePicker, Slider } from "../components/controls";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import "../styles/screens/settings.css";
 import { api, useAppUpdate, useAutostart, useRules, type AppSettings, type GscStatus, type Imported, type Rule, type Site, type SiteInventory } from "../api";
+import { Channels } from "../components/Channels";
 import { AutoNote, autoSites, stopIgnoring } from "../components/Held";
 import type { PlanRow } from "../components/JobSheet";
 import { draftOf, draftProblem, RuleFields } from "../components/RuleFields";
@@ -525,11 +526,20 @@ type Props = {
   /** Opens the Reports page: branding is set on a report. */
   onReports: () => void;
   onCheck: () => void;
+  /** Set by an alert about them: open with where alerts go in view. */
+  toChannels?: RefObject<boolean>;
 } & Partial<Rulers>;
 
-export function Settings({ theme, setTheme, density, setDensity, onReports, onCheck, sites = [], inventory = new Map(), onPlan = () => {} }: Props) {
+export function Settings({ theme, setTheme, density, setDensity, onReports, onCheck, toChannels, sites = [], inventory = new Map(), onPlan = () => {} }: Props) {
   const [pct, setPct] = useState(textSize);
   const rs = useReportSettings();
+  // Once the cards above it are there.
+  const ready = !!rs.s;
+  useEffect(() => {
+    if (!ready || !toChannels?.current) return;
+    toChannels.current = false;
+    document.getElementById("set-channels")?.scrollIntoView?.({ block: "start" });
+  }, [ready, toChannels]);
   return (
     <Page className="setpage">
       <div className="g2">
@@ -588,6 +598,9 @@ export function Settings({ theme, setTheme, density, setDensity, onReports, onCh
           <Reports onReports={onReports} />
           {rs.s && <DataSources {...rs} s={rs.s} />}
           {rs.s && <Notices {...rs} s={rs.s} />}
+          <Card icon="message" title="Alerts elsewhere" id="set-channels">
+            <Channels />
+          </Card>
           <Card icon="plug" title="Help" id="set-help">
             <p className="hint">When something doesn&rsquo;t work, check the folder, database, keychain and internet connection WP Sites HQ needs. It ends with a report you can copy.</p>
             <div className="row acts-row">

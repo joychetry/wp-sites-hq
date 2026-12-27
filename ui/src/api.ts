@@ -148,6 +148,32 @@ export type Cost = {
   every: Every;
   renews_on: string | null;
 };
+export type ChannelKind = "email" | "slack" | "discord";
+export type ChannelSettings = {
+  host: string;
+  port: number;
+  user: string;
+  from: string;
+  to: string[];
+  /** "Sent by WP Sites HQ on <this computer>" as the last line. */
+  sign: boolean;
+  /** Slack, Discord: the last letters of the address. */
+  ends: string;
+};
+/** What a save sends. `kinds` are alert kinds, or just "all". */
+export type ChannelEdit = { id: number | null; kind: ChannelKind; name: string; settings: ChannelSettings; kinds: string[] };
+/** A place alerts are sent to. Its password or webhook address never comes back from the core. */
+export type Channel = ChannelEdit & {
+  id: number;
+  on: boolean;
+  last_ok: number | null;
+  /** While off: why it stopped by itself. */
+  error: string;
+  /** Something waits, and is tried again then. */
+  next_at: number | null;
+  offline: boolean;
+};
+
 export type AppSettings = {
   report_name: string;
   report_footer: string;
@@ -754,6 +780,12 @@ export const api = {
   alerts: (past: boolean) => invoke<Alert[]>("alerts_list", { past }),
   alertsSeen: () => invoke<void>("alerts_seen"),
   hideAlert: (id: number, on: boolean) => invoke<void>("alert_hide", { id, on }),
+  channels: () => invoke<Channel[]>("channels_list"),
+  /** With `test` it is saved only when a test went out. No `secret` keeps the saved one. */
+  saveChannel: (channel: ChannelEdit, secret: string | null, test: boolean) => invoke<void>("channel_save", { channel, secret, test }),
+  testChannel: (id: number) => invoke<void>("channel_test", { id }),
+  setChannelOn: (id: number, on: boolean) => invoke<void>("channel_set_on", { id, on }),
+  deleteChannel: (id: number) => invoke<void>("channel_delete", { id }),
   /** Rejects with what to do when the system shows no notices. */
   testNotice: () => invoke<void>("notice_test"),
   /** Whether the system's notification settings can be opened from here; `open` opens them. */
@@ -886,6 +918,8 @@ function useLive<T>(load: () => Promise<T>, event: string) {
   }, [reload, event]);
   return { data, error, reload };
 }
+
+export const useChannels = () => useLive(api.channels, "channels-changed");
 
 const openAlerts = () => api.alerts(false);
 const pastAlerts = () => api.alerts(true);

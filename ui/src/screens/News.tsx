@@ -12,6 +12,7 @@ const NEWS = [
   ["Updates on your terms", "Ignore an update, let new versions wait some days, or let updates run only between the hours you choose.", "Settings"],
   ["Reports for clients, new from the ground up", "Your logo and colour, a summary in plain sentences, and a preview that shows the real pages.", "Reports"],
   ["Alerts in one list", "The bell at the top keeps what needs you until it is fixed. Each problem is told once with a desktop notice.", "Settings"],
+  ["Alerts by email, Slack or Discord", "Get the same alerts away from this computer. They leave from here, so only while it is on and WP Sites HQ runs.", "Settings"],
   ["Find out why a site won't connect", "Step by step, in the app, with a report you can copy. It has no passwords in it.", "Sites"],
   ["Starts with your computer, if you want", "Checks run in the background without a window. It is off until you turn it on.", "Settings"],
 ] as const;

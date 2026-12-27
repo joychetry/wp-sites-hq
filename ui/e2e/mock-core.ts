@@ -9,7 +9,7 @@ import { version } from "../package.json";
 import { ACF_FIELDS } from "./acf-fixture";
 import { vulnTitle } from "../src/format";
 import { inWindow } from "../src/fleet";
-import type { Action, ActivityRow, Alert, AppSettings, Held, Rule, UpdateWindow, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
+import type { Action, ActivityRow, Alert, AppSettings, Channel, ChannelEdit, Held, Rule, UpdateWindow, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
 
 const now = Math.floor(Date.now() / 1000);
 // Real tool names first, so the screens offer the actions a Classic Monks site has.
@@ -956,6 +956,30 @@ const PAST_ALERTS: Alert[] = !ALERTS.length
       { id: 901, kind: "down", site_id: 6, site: "Portfolio", severity: "danger", title: "Portfolio is back up", body: "It was down for 25 minutes.", opened_at: now - 7 * 3600, resolved_at: now - 6 * 3600, hidden: false, seen: true },
       { id: 902, kind: "vulnerability", site_id: 5, site: "Studio Blog", severity: "warning", title: "Contact Form 7 6.0.1 has a known vulnerability", body: "On Studio Blog. Fixed in 6.0.2.", opened_at: now - 9 * 86400, resolved_at: now - 4 * 86400, hidden: false, seen: true },
     ];
+// Where alerts go: one of each state with ?fixture=channels, and one that stopped with ?fixture=channel-stopped.
+const place = (id: number, kind: Channel["kind"], over: Partial<Channel> = {}): Channel => ({
+  id, kind, name: { email: "Email", slack: "Slack", discord: "Discord" }[kind], kinds: ["all"], on: true, last_ok: null, error: "", next_at: null, offline: false, ...over,
+  settings: { host: "", port: 0, user: "", from: "", to: [], sign: true, ends: kind === "email" ? "" : "x4Tq", ...(kind === "email" ? { host: "smtp.example.com", port: 587, user: "joe@example.com", from: "joe@example.com", to: ["joe@example.com"] } : {}), ...over.settings },
+});
+const STOPPED = place(2, "slack", { on: false, last_ok: now - 86400, error: "Slack doesn't know this address. Make a new one." });
+let CHANNELS: Channel[] =
+  fixture === "channels"
+    ? [
+        place(1, "email", { last_ok: now - 2 * 3600 - 60 }),
+        STOPPED,
+        place(3, "discord", { name: "Discord, night shift", error: "Discord didn't answer.", next_at: now + 1800 }),
+        place(4, "slack", { name: "Shop team", kinds: ["down"] }),
+        place(5, "email", { offline: true, settings: { ...place(5, "email").settings, to: ["ann.longname-in-the-support-team@bakery.example.com", "bob@example.com", "cleo@example.com"] } }),
+        place(6, "email", { last_ok: now - 90, error: "The mail server refused the address joe@exmaple.com. The others got it." }),
+        place(7, "discord", { on: false }),
+      ]
+    : fixture === "channel-stopped"
+      ? [STOPPED]
+      : [];
+if (fixture === "channel-stopped")
+  queueMicrotask(() => {
+    ALERTS = [{ id: 901, kind: "channel", site_id: null, site: null, severity: "warning", title: "Alerts to Slack have stopped", body: STOPPED.error, opened_at: now - 600, hidden: false, seen: false, resolved_at: null }, ...ALERTS];
+  });
 let autostart = fixture === "autostart";
 
 if (fixture.startsWith("ob-")) {
@@ -1306,6 +1330,27 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
     case "alert_hide":
       ALERTS = ALERTS.map((a) => (a.id === id ? { ...a, hidden: args.on as boolean } : a));
       changed();
+      return r(null);
+    case "channels_list":
+      if (fixture === "channels-loading") return new Promise<T>(() => {});
+      if (fixture === "channels-error") throw "The database is busy.";
+      return r(CHANNELS);
+    case "channel_save": {
+      const c = args.channel as ChannelEdit;
+      await new Promise((ok) => setTimeout(ok, 200));
+      if (args.test && /wrong/.test(String(args.secret))) throw c.kind === "email" ? "The server refused this user name and password. Gmail and some others need an app password." : "Slack doesn't know this address. Make a new one.";
+      const saved = place(c.id ?? CHANNELS.length + 1, c.kind, { ...c, id: c.id ?? CHANNELS.length + 1, name: c.name || c.kind, last_ok: args.test ? Math.floor(Date.now() / 1000) : null });
+      CHANNELS = c.id ? CHANNELS.map((x) => (x.id === c.id ? saved : x)) : [...CHANNELS, saved];
+      return r(null);
+    }
+    case "channel_test":
+      await new Promise((ok) => setTimeout(ok, 200));
+      return r(null);
+    case "channel_set_on":
+      CHANNELS = CHANNELS.map((c) => (c.id === id ? { ...c, on: args.on as boolean, error: "", next_at: null, offline: false } : c));
+      return r(null);
+    case "channel_delete":
+      CHANNELS = CHANNELS.filter((c) => c.id !== id);
       return r(null);
     case "notice_test":
       await new Promise((ok) => setTimeout(ok, 200));

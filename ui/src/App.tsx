@@ -303,9 +303,14 @@ export default function App({ open: opened }: { open?: Open }) {
   };
   const login = (s: Site) => api.login(s.id).catch((e) => setJobError(`Log in to ${s.name}: ${e}`));
   // An alert may be about a site outside the group shown: the page it opens must have it.
+  const toChannels = useRef(false);
   const actOn = (a: Alert) => {
     setAlerting(false);
     if (a.kind === "sign_in") return signInAgain(a.site_id!);
+    if (a.kind === "channel") {
+      toChannels.current = true;
+      return setSection("Settings");
+    }
     if (!scoped.some((s) => s.id === a.site_id)) guarded(() => setScope(""));
     if (a.kind === "broke") return openSite(a.site_id!);
     if (a.kind === "missed") return setSection("Updates");
@@ -564,7 +569,7 @@ export default function App({ open: opened }: { open?: Open }) {
   } else if (section === "AI") {
     body = <S.Ai tab={aiTab} sites={all} plans={plans ?? []} focusPlan={focusPlan} onWatch={(job) => setSheet({ title: job.title, jobId: job.id })} onApprovals={() => setSection("Classic Monks")} />;
   } else {
-    body = <S.Settings theme={choice} setTheme={setChoice} density={density} setDensity={setDensity} onReports={() => setSection("Reports")} onCheck={() => setConnecting({})} sites={all} inventory={inv} onPlan={(t, r) => plan(t, r, "confirm")} />;
+    body = <S.Settings toChannels={toChannels} theme={choice} setTheme={setChoice} density={density} setDensity={setDensity} onReports={() => setSection("Reports")} onCheck={() => setConnecting({})} sites={all} inventory={inv} onPlan={(t, r) => plan(t, r, "confirm")} />;
   }
 
   return (
