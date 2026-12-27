@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Alerts outside the app: by email through the person's own mail server, or to a Slack or
-//! Discord webhook of theirs. Straight from this computer, with nothing of ours in between.
+//! Alerts outside the app: by email through the person's own mail server, to a Slack or
+//! Discord webhook of theirs, or by their own Telegram bot. Straight from this computer, with nothing of ours in between.
 //!
 //! `plan` decides once for each step of an alert and each channel whether it goes there, and
 //! writes that down before anything is sent. `send_waiting` sends what is written down, and
@@ -26,6 +26,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use zeroize::Zeroizing;
+
+pub mod telegram;
 
 pub const SLACK: &str = "https://hooks.slack.com/services/";
 pub const DISCORD: [&str; 2] = [
@@ -75,6 +77,10 @@ pub struct Settings {
     pub sign: bool,
     /// Slack, Discord: the last letters of the address, to tell two apart.
     pub ends: String,
+    /// Telegram: the chat's ID or @name, what it is called, and the bot's name without the @.
+    pub chat: String,
+    pub chat_name: String,
+    pub bot: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -209,6 +215,7 @@ fn service(kind: &str) -> &'static str {
     match kind {
         "slack" => "Slack",
         "discord" => "Discord",
+        "telegram" => "Telegram",
         _ => "Email",
     }
 }
@@ -631,7 +638,7 @@ fn webhook(kind: &str, typed: &str, allowed: &[String]) -> Result<reqwest::Url, 
 
 /// Check and tidy what the window sent. Nothing in it is trusted.
 fn checked(mut e: Edit) -> Result<Edit, String> {
-    if !matches!(&*e.kind, "email" | "slack" | "discord") {
+    if !matches!(&*e.kind, "email" | "slack" | "discord" | "telegram") {
         return Err("WP Sites HQ can't send alerts there.".into());
     }
     e.name = tidy(&e.name, 40);
@@ -645,6 +652,10 @@ fn checked(mut e: Edit) -> Result<Edit, String> {
     if e.kinds.is_empty() {
         return Err("Choose at least one kind of alert.".into());
     }
+    if e.kind == "telegram" {
+        e.settings = telegram::checked(&e.settings)?;
+        return Ok(e);
+    }
     let sign = e.settings.sign;
     if e.kind != "email" {
         e.settings = Settings {
@@ -654,7 +665,7 @@ fn checked(mut e: Edit) -> Result<Edit, String> {
         return Ok(e);
     }
     let s = &mut e.settings;
-    s.ends = String::new();
+    (s.ends, s.chat, s.chat_name, s.bot) = Default::default();
     s.from = address(&s.from)?.to_string();
     let mut seen = HashSet::new();
     let mut to = Vec::new();
@@ -767,7 +778,8 @@ impl Core {
     }
 
     /// Save a channel. With `test` a test goes out first, and nothing is saved unless it
-    /// arrived. `secret` is the password or the webhook address; without one the saved one stays.
+    /// arrived. `secret` is the password, the webhook address or the bot's token; without one
+    /// the bot just checked is taken, or the saved one stays.
     pub async fn channel_save(
         &self,
         edit: Edit,
@@ -784,7 +796,15 @@ impl Core {
                     .ok_or_else(|| plain("That channel is gone."))?,
             ),
         };
-        let typed = secret.filter(|s| !s.trim().is_empty());
+        let mut typed = secret.filter(|s| !s.trim().is_empty());
+        let telegram = e.kind == "telegram";
+        if telegram
+            && typed.is_none()
+            && let Some((key, bot)) = self.telegram_key(e.id)
+        {
+            typed = Some(key);
+            e.settings.bot = bot;
+        }
         let new = typed.is_some();
         let mail = e.kind == "email";
         let mut secret = match (typed, &was) {
@@ -804,6 +824,7 @@ impl Core {
             }
             (None, None) if mail && e.settings.user.is_empty() => Zeroizing::default(),
             (None, None) if mail => return Err(plain("Type the password.")),
+            (None, None) if telegram => return Err(plain("Paste the bot's token.")),
             (None, None) => return Err(plain("Paste the webhook address.")),
         };
         if mail {
@@ -814,6 +835,8 @@ impl Core {
             if new && e.settings.host.ends_with("gmail.com") {
                 secret = Zeroizing::new(secret.split_whitespace().collect());
             }
+        } else if telegram {
+            secret = telegram::token(&secret).map_err(plain)?;
         } else {
             let url = webhook(&e.kind, &secret, self.webhooks(&e.kind)).map_err(plain)?;
             secret = Zeroizing::new(url.to_string());
@@ -821,7 +844,13 @@ impl Core {
         }
         if test {
             let refused = self
-                .send_note(&e.kind, &e.settings, &secret, &Note::test(), &mark_now())
+                .send_note(
+                    &e.kind,
+                    &mut e.settings,
+                    &secret,
+                    &Note::test(),
+                    &mark_now(),
+                )
                 .await
                 .map_err(|f| plain(f.why))?;
             if !refused.is_empty() {
@@ -882,6 +911,9 @@ impl Core {
             tx.commit()?;
             Ok(Ok(()))
         })??;
+        if telegram {
+            self.telegram_stop();
+        }
         self.channels_changed();
         self.evaluate_alerts();
         Ok(())
@@ -889,13 +921,13 @@ impl Core {
 
     /// Send a test to a saved channel.
     pub async fn channel_test(&self, id: i64) -> Result<(), SiteError> {
-        let w = self
+        let mut w = self
             .db(|c| find(c, id))?
             .ok_or_else(|| plain("That channel is gone."))?;
         let note = Note::test();
         let sent = match self.channel_secret(id) {
             Ok(secret) => {
-                self.send_note(&w.kind, &w.settings, &secret, &note, &mark_now())
+                self.send_note(&w.kind, &mut w.settings, &secret, &note, &mark_now())
                     .await
             }
             Err(f) => Err(f),
@@ -1007,11 +1039,11 @@ impl Core {
         while set.join_next().await.is_some() {}
     }
 
-    async fn send_round(&self, round: Round) {
-        let w = &round.channel;
+    async fn send_round(&self, mut round: Round) {
+        let w = &mut round.channel;
         let mut sent = match self.channel_secret(w.id) {
             Ok(secret) => {
-                self.send_note(&w.kind, &w.settings, &secret, &round.note, &round.mark)
+                self.send_note(&w.kind, &mut w.settings, &secret, &round.note, &round.mark)
                     .await
             }
             Err(f) => Err(f),
@@ -1039,7 +1071,7 @@ impl Core {
         }
     }
 
-    /// The password or webhook address of a channel.
+    /// The password, webhook address or bot token of a channel.
     fn channel_secret(&self, id: i64) -> Result<Zeroizing<String>, Failed> {
         match self.open_named::<String>(&secret_name(id)) {
             Ok(Some(s)) => Ok(Zeroizing::new(s)),
@@ -1062,7 +1094,7 @@ impl Core {
     async fn send_note(
         &self,
         kind: &str,
-        s: &Settings,
+        s: &mut Settings,
         secret: &str,
         note: &Note,
         mark: &str,
@@ -1086,6 +1118,10 @@ impl Core {
                     "mrkdwn": false, "unfurl_links": false, "unfurl_media": false,
                 });
                 self.to_webhook(kind, secret, body).await
+            }
+            "telegram" => {
+                let text = note.text(sign, telegram::quiet, telegram::MAX);
+                self.to_telegram(s, secret, text).await
             }
             _ => {
                 let body = serde_json::json!({
@@ -1111,28 +1147,7 @@ impl Core {
             // Without it Discord says yes before it knows.
             url.set_query(Some("wait=true"));
         }
-        let client = crate::net::client_builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| {
-                failed(
-                    How::Later,
-                    "This computer couldn't start a secure connection.",
-                )
-            })?;
-        // The error has the address in it: only what kind it is gets out.
-        let answer = client.post(url).json(&body).send().await.map_err(|e| {
-            if crate::net::tls_cause(&e).is_some() {
-                failed(
-                    How::Later,
-                    format!("The connection to {who} wasn't secure, so nothing was sent."),
-                )
-            } else if e.is_connect() {
-                failed(How::NoAnswer, format!("{who} didn't answer."))
-            } else {
-                failed(How::Later, format!("{who} didn't answer in time."))
-            }
-        })?;
+        let answer = post(who, url, &body).await?;
         let status = answer.status().as_u16();
         Err(match (kind, status) {
             (_, 200..=299) => return Ok(Vec::new()),
@@ -1365,6 +1380,36 @@ impl Core {
     }
 }
 
+/// Ask a service whose address is the secret. Redirects aren't followed, and the error has the
+/// address in it: only what kind it is gets out.
+async fn post(
+    who: &str,
+    url: reqwest::Url,
+    body: &serde_json::Value,
+) -> Result<reqwest::Response, Failed> {
+    let client = crate::net::client_builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| {
+            failed(
+                How::Later,
+                "This computer couldn't start a secure connection.",
+            )
+        })?;
+    client.post(url).json(body).send().await.map_err(|e| {
+        if crate::net::tls_cause(&e).is_some() {
+            failed(
+                How::Later,
+                format!("The connection to {who} wasn't secure, so nothing was sent."),
+            )
+        } else if e.is_connect() {
+            failed(How::NoAnswer, format!("{who} didn't answer."))
+        } else {
+            failed(How::Later, format!("{who} didn't answer in time."))
+        }
+    })
+}
+
 /// An email to write.
 struct Mail<'a> {
     to: &'a [String],
@@ -1520,6 +1565,7 @@ mod tests {
     use crate::security::Feeds;
     use base64::Engine as _;
     use jiff::{SignedDuration, Zoned};
+    use serde_json::json;
     use std::collections::VecDeque;
     use std::path::Path;
     use std::sync::Mutex;
@@ -1530,6 +1576,7 @@ mod tests {
     const PASSWORD: &str = "p4ss-Zebra-word";
     const TOKEN: &str = "T000/B000/s3cretTokenx4Tq";
     const HOOK: &str = "1234567/s3cret-Token_x4Tq";
+    const BOT: &str = "123456789:s3cret-Telegram_Token-AAAA";
 
     /// A mail server on this computer.
     #[derive(Default)]
@@ -1650,6 +1697,38 @@ mod tests {
         got: Vec<(String, serde_json::Value)>,
         next: VecDeque<(u16, &'static str, String)>,
         always: Option<u16>,
+        /// Telegram's own: what a method answers next, before the ones above.
+        bot: VecDeque<(&'static str, u16, serde_json::Value)>,
+    }
+
+    impl Web {
+        /// Telegram says why in the body. A no here repeats the token, as a proxy might.
+        fn telegram(&mut self, uri: &str) -> (u16, serde_json::Value) {
+            let method = uri.rsplit('/').next().unwrap();
+            if let Some(i) = self.bot.iter().position(|b| b.0 == method) {
+                let (_, status, says) = self.bot.remove(i).unwrap();
+                return (status, says);
+            }
+            let result = match method {
+                "getMe" => {
+                    json!({ "id": 7, "is_bot": true, "first_name": "Shop\nalerts", "username": "shop_alerts_bot" })
+                }
+                "getUpdates" => json!([]),
+                _ => {
+                    json!({ "message_id": 1, "chat": { "id": 4242, "type": "group", "title": "Shop team" } })
+                }
+            };
+            let (status, _, value) =
+                (self.next.pop_front()).unwrap_or((self.always.unwrap_or(200), "", String::new()));
+            let mut says = json!({ "ok": status == 200, "result": result });
+            if status != 200 {
+                says = json!({ "ok": false, "error_code": status, "description": format!("No: {uri}") });
+            }
+            if let Ok(secs) = value.parse::<f64>() {
+                says["parameters"] = json!({ "retry_after": secs.ceil() as i64 });
+            }
+            (status, says)
+        }
     }
 
     async fn web() -> (Arc<Mutex<Web>>, String) {
@@ -1662,10 +1741,14 @@ mod tests {
                 if let Ok(v) = serde_json::from_str(&body) {
                     s.got.push((uri.to_string(), v));
                 }
+                let code = |s| axum::http::StatusCode::from_u16(s).unwrap();
+                if uri.path().starts_with("/bot") {
+                    let (status, says) = s.telegram(&uri.to_string());
+                    return (code(status), [("x-none", String::new())], says.to_string());
+                }
                 let usual = (s.always.unwrap_or(200), "x-none", String::new());
                 let (status, name, value) = s.next.pop_front().unwrap_or(usual);
-                let status = axum::http::StatusCode::from_u16(status).unwrap();
-                (status, [(name, value)], "ok")
+                (code(status), [(name, value)], "ok".to_string())
             }
         });
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1701,6 +1784,7 @@ mod tests {
                     online: vec![url.clone()],
                     slack: vec![format!("{url}/services/")],
                     discord: vec![format!("{url}/api/webhooks/")],
+                    telegram: format!("{url}/bot"),
                     mail: Some(at),
                     ..Default::default()
                 },
@@ -1812,6 +1896,8 @@ mod tests {
                     user: "joe@example.com".into(),
                     from: "joe@example.com".into(),
                     to: vec!["ann@example.com".into(), "bob@example.com".into()],
+                    chat: "4242".into(),
+                    chat_name: "Shop team".into(),
                     ..Default::default()
                 },
                 kinds: kinds.iter().map(|k| k.to_string()).collect(),
@@ -1822,17 +1908,18 @@ mod tests {
             match kind {
                 "email" => PASSWORD.into(),
                 "slack" => format!("{}/services/{TOKEN}", self.url),
+                "telegram" => BOT.into(),
                 _ => format!("{}/api/webhooks/{HOOK}", self.url),
             }
         }
 
-        /// The texts Slack and Discord got since the last time.
+        /// The texts Slack, Discord and Telegram got since the last time.
         fn texts(&self) -> Vec<String> {
             let got = std::mem::take(&mut self.web.lock().unwrap().got);
             got.into_iter()
-                .map(|(_, v)| {
+                .filter_map(|(_, v)| {
                     let text = v["text"].as_str().or(v["content"].as_str());
-                    text.unwrap().to_string()
+                    text.map(String::from)
                 })
                 .collect()
         }
@@ -1893,7 +1980,7 @@ mod tests {
     async fn each_kind_in_each_channel_says_the_same() {
         let w = World::new().await;
         w.sites(1);
-        for kind in ["email", "slack", "discord"] {
+        for kind in ["email", "slack", "discord", "telegram"] {
             w.add(kind).await;
         }
         let free = "s1.example.org. Free certificates usually renew by themselves before this. Check it with the host.";
@@ -1951,7 +2038,7 @@ mod tests {
         {
             let id = w.now() + i64::try_from(says.len()).unwrap();
             w.alert(id, kind, "danger", title, text);
-            assert_eq!(w.sent().await.iter().map(|t| t.replace('\\', "")).collect::<Vec<_>>(), [says, says], "{kind}");
+            assert_eq!(w.sent().await.iter().map(|t| t.replace(['\\', '\u{2060}'], "")).collect::<Vec<_>>(), [says; 3], "{kind}");
             let mail = w.mail.lock().unwrap().mails.pop().unwrap();
             assert_eq!(body(&mail), says, "{kind}");
             assert!(w.mail.lock().unwrap().mails.is_empty());
@@ -2133,8 +2220,8 @@ mod tests {
     #[tokio::test]
     async fn too_many_messages_wait_as_long_as_the_service_says() {
         let w = World::new().await;
-        w.sites(2);
-        for kind in ["slack", "discord"] {
+        w.sites(3);
+        for kind in ["slack", "discord", "telegram"] {
             let id = w.add(kind).await;
             w.web
                 .lock()
@@ -2193,6 +2280,21 @@ mod tests {
                 "discord",
                 404,
                 "Discord doesn't know this address. Make a new one.",
+            ),
+            (
+                "telegram",
+                401,
+                "Telegram doesn't know this bot token. Copy the one @BotFather shows for the bot now.",
+            ),
+            (
+                "telegram",
+                404,
+                "Telegram doesn't know this bot token. Copy the one @BotFather shows for the bot now.",
+            ),
+            (
+                "telegram",
+                403,
+                "The bot can't write in this chat: it was blocked, removed or never started there. Start or add it again.",
             ),
         ] {
             let id = w.add(kind).await;
@@ -2543,7 +2645,7 @@ mod tests {
     #[tokio::test]
     async fn names_from_outside_stay_names() {
         let w = World::new().await;
-        for kind in ["email", "slack", "discord"] {
+        for kind in ["email", "slack", "discord", "telegram"] {
             w.add(kind).await;
         }
         let long = "y".repeat(10_000);
@@ -2557,6 +2659,7 @@ mod tests {
             "\u{200b}\n",
             "Staging 10.0.0.12",
             "192.168.1.5:8080",
+            "/stop@shop_bot #sale $USD evil.example/x",
         ];
         w.core
             .db(|c| {
@@ -2571,6 +2674,8 @@ mod tests {
             w.core.send_waiting().await;
         }
         let got = std::mem::take(&mut w.web.lock().unwrap().got);
+        let (telegram, got): (Vec<_>, Vec<_>) =
+            got.into_iter().partition(|g| g.0.starts_with("/bot"));
         let of = |field: &str| -> Vec<String> {
             let all = got.iter().filter_map(|g| g.1[field].as_str());
             all.map(|t| t.replace(" is down. The home page answered 503. Since 14:10.", ""))
@@ -2589,6 +2694,7 @@ mod tests {
                 "s7.example.org",
                 "Staging",
                 "A site without a name",
+                "/stop@shop_bot #sale $USD evil.example/x",
             ]
         );
         assert_eq!(of("content")[1], "\\<!channel\\> &");
@@ -2600,6 +2706,22 @@ mod tests {
             } else {
                 assert_eq!(v["mrkdwn"], false);
             }
+        }
+        assert_eq!(telegram.len(), names.len());
+        for (_, v) in &telegram {
+            assert!(v.get("parse_mode").is_none() && v.get("entities").is_none());
+            assert_eq!(v["link_preview_options"], json!({ "is_disabled": true }));
+            // What Telegram would make a name, command, tag or link of has nothing right behind it.
+            let text = v["text"].as_str().unwrap();
+            let mut signs = text.char_indices().filter(|(_, c)| "@/.#$".contains(*c));
+            assert!(
+                signs.all(|(i, _)| {
+                    let next = text[i + 1..].chars().next();
+                    next.is_none_or(|n| n == '\u{2060}' || n.is_whitespace())
+                }),
+                "{text}"
+            );
+            assert!(!text.contains(['\u{202e}', '\u{2066}', '\r']), "{text}");
         }
         let mails = std::mem::take(&mut w.mail.lock().unwrap().mails);
         assert_eq!(mails.len(), names.len());
@@ -2645,6 +2767,11 @@ mod tests {
             assert!(text.contains(" is down\\. ") || text.contains(" is down. "));
             assert!(text.ends_with("\n\nSent by WP Sites HQ on my\\*computer"));
             assert_eq!(text.contains(" more"), n > 2, "{n}");
+            let name = "@.🍞".repeat(100);
+            let text =
+                note(&told(n, &name), 0, &tz).text(Some("pc"), telegram::quiet, telegram::MAX);
+            assert!(text.encode_utf16().count() <= telegram::MAX);
+            assert!(text.ends_with("\n\nSent by WP Sites HQ on pc"));
         }
     }
 
@@ -2870,7 +2997,7 @@ mod tests {
         let w = World::new().await;
         w.sites(3);
         let mut words = Vec::new();
-        for kind in ["email", "slack", "discord"] {
+        for kind in ["email", "slack", "discord", "telegram"] {
             // Saved, and refused with an answer that repeats it.
             w.web.lock().unwrap().always = Some(404);
             w.mail.lock().unwrap().answers = vec![("AUTH", "535 no p4ss-Zebra-word\r\n")];
@@ -2890,6 +3017,23 @@ mod tests {
             let id = w.add(kind).await;
             words.push(format!("{:?}", w.core.channel_test(id).await));
         }
+        // The Telegram dialog: refused, checked, waiting, nobody there.
+        for always in [Some(401), None] {
+            w.web.lock().unwrap().always = always;
+            words.push(format!(
+                "{:?}",
+                w.core.telegram_start(Some(BOT.into()), None).await
+            ));
+            words.push(format!("{:?}", w.core.telegram_wait().await));
+        }
+        w.web.lock().unwrap().always = Some(404);
+        words.push(format!("{:?}", w.core.telegram_wait().await));
+        words.push(format!(
+            "{:?}",
+            w.core
+                .telegram_start(Some(format!("{BOT}/../x")), None)
+                .await
+        ));
         w.is_up(1, false);
         w.core.send_waiting().await;
         words.push(serde_json::to_string(&w.core.channels_list().unwrap()).unwrap());
@@ -3046,6 +3190,7 @@ mod tests {
         for (kind, want) in [
             ("email", "Type the password."),
             ("slack", "Paste the webhook address."),
+            ("telegram", "Paste the bot's token."),
         ] {
             let err = w
                 .core
@@ -3146,5 +3291,347 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    fn wrote(text: &str, chat: serde_json::Value) -> serde_json::Value {
+        json!({ "update_id": 5, "message": { "message_id": 9, "chat": chat, "text": text } })
+    }
+
+    fn code_of(link: &str) -> String {
+        link.rsplit_once('=').unwrap().1.into()
+    }
+
+    #[tokio::test]
+    async fn the_chat_is_the_one_the_code_came_from_and_nobody_elses() {
+        let w = World::new().await;
+        let says =
+            |all: serde_json::Value| ("getUpdates", 200, json!({ "ok": true, "result": all }));
+        let ann = json!({ "id": 77, "type": "private", "first_name": "Ann", "last_name": "Ba\u{202e}ker\n" });
+        let team = json!({ "id": -4242, "type": "group", "title": "Shop team" });
+        let bot = w
+            .core
+            .telegram_start(Some(format!(" {BOT}\n")), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            (&*bot.name, &*bot.bot, bot.blocked),
+            ("Shop alerts", "shop_alerts_bot", None)
+        );
+        let code = code_of(&bot.link);
+        assert_eq!(
+            bot.link,
+            format!("https://t.me/shop_alerts_bot?start={code}")
+        );
+        assert_eq!(
+            bot.group_link,
+            format!("https://t.me/shop_alerts_bot?startgroup={code}")
+        );
+        // Telegram: 1 to 64 of A-Z, a-z, 0-9, _ and -.
+        assert!((20..=64).contains(&code.len()));
+        assert!(
+            code.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        );
+
+        let eve = json!({ "id": 666, "type": "private", "first_name": "Eve" });
+        let channel = json!({ "id": -1009, "type": "channel", "title": "News" });
+        let noise = json!([
+            wrote("/start", eve.clone()),
+            wrote("/start wrong", eve.clone()),
+            wrote(&code, eve.clone()),
+            wrote(&format!("/start {code} x"), eve.clone()),
+            wrote(&format!("/start@other_bot {code}"), eve.clone()),
+            wrote(&format!("/start {code}"), channel),
+            json!({ "update_id": 6, "message": { "chat": eve, "photo": [] } }),
+        ]);
+        w.web.lock().unwrap().bot.push_back(says(noise));
+        assert_eq!(
+            w.core.telegram_wait().await.unwrap(),
+            telegram::Looked::TimedOut
+        );
+        // The same code still counts when it comes late, and one bad answer in between is no end.
+        w.web.lock().unwrap().bot.extend([
+            ("getUpdates", 502, json!(null)),
+            ("getUpdates", 409, json!({ "description": "Conflict: terminated by other getUpdates request; make sure" })),
+            says(json!([wrote(&format!("/start {code}"), ann)])),
+        ]);
+        let found = w.core.telegram_wait().await.unwrap();
+        assert_eq!(
+            found,
+            telegram::Looked::Found {
+                chat: "77".into(),
+                chat_name: "Ann Baker".into(),
+                group: false
+            }
+        );
+        // Used once.
+        assert_eq!(
+            w.core.telegram_wait().await.unwrap(),
+            telegram::Looked::Stopped
+        );
+        let again = w.core.telegram_start(None, None).await.unwrap();
+        let next = code_of(&again.group_link);
+        assert_ne!(next, code);
+        let to_group = wrote(&format!("/start@Shop_Alerts_Bot {next}"), team);
+        w.web.lock().unwrap().bot.push_back(says(json!([to_group])));
+        let found = w.core.telegram_wait().await.unwrap();
+        assert_eq!(
+            found,
+            telegram::Looked::Found {
+                chat: "-4242".into(),
+                chat_name: "Shop team".into(),
+                group: true
+            }
+        );
+        // Looking takes nothing from another program that uses the bot, and changes nothing there.
+        for (url, asked) in std::mem::take(&mut w.web.lock().unwrap().got) {
+            let method = url.strip_prefix(&format!("/bot{BOT}/")).unwrap();
+            match method {
+                "getMe" => {}
+                "getUpdates" => assert_eq!(asked, json!({ "limit": 100 })),
+                other => panic!("{other}"),
+            }
+        }
+        // Saved with the bot that was checked: the window has no token to send.
+        let mut e = w.edit("telegram", &["all"]);
+        e.settings.chat = "-4242".into();
+        w.core.channel_save(e, None, true).await.unwrap();
+        let c = &w.core.channels_list().unwrap()[0];
+        assert_eq!(
+            (&*c.settings.chat, &*c.settings.bot),
+            ("-4242", "shop_alerts_bot")
+        );
+        assert_eq!(c.settings.host, "");
+        let got = std::mem::take(&mut w.web.lock().unwrap().got);
+        assert_eq!(got[0].1["chat_id"], json!(-4242));
+        assert_eq!(
+            w.core.telegram_wait().await.unwrap(),
+            telegram::Looked::Stopped,
+            "forgotten"
+        );
+        // Another chat for it, with the saved token.
+        let id = c.id;
+        w.core.telegram_start(None, Some(id)).await.unwrap();
+        w.core.telegram_stop();
+        assert!(
+            w.core.telegram_start(None, None).await.is_err(),
+            "nothing typed"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_closed_dialog_stops_waiting() {
+        let w = World::new().await;
+        w.core.telegram_start(Some(BOT.into()), None).await.unwrap();
+        let core = w.core.clone();
+        let waits = tokio::spawn(async move { core.telegram_wait().await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        // A second wait takes over from the first.
+        let core = w.core.clone();
+        let second = tokio::spawn(async move { core.telegram_wait().await });
+        assert_eq!(waits.await.unwrap().unwrap(), telegram::Looked::Stopped);
+        w.core.telegram_stop();
+        assert_eq!(second.await.unwrap().unwrap(), telegram::Looked::Stopped);
+    }
+
+    #[tokio::test]
+    async fn a_bot_that_another_program_reads_is_left_alone() {
+        use telegram::{Blocked, Looked};
+        let w = World::new().await;
+        let hook = || {
+            let why = "Conflict: can't use getUpdates method while webhook is active; use deleteWebhook to delete the webhook first";
+            (
+                "getUpdates",
+                409,
+                json!({ "ok": false, "error_code": 409, "description": why }),
+            )
+        };
+        let full = || {
+            let many: Vec<_> = (0..100)
+                .map(|_| wrote("hi", json!({ "id": 1, "type": "private" })))
+                .collect();
+            ("getUpdates", 200, json!({ "ok": true, "result": many }))
+        };
+        for (says, why) in [(hook(), Blocked::Webhook), (full(), Blocked::Full)] {
+            w.web.lock().unwrap().bot.push_back(says.clone());
+            let bot = w.core.telegram_start(Some(BOT.into()), None).await.unwrap();
+            assert_eq!(bot.blocked, Some(why));
+            // Or only later.
+            w.web.lock().unwrap().bot.push_back(says);
+            assert_eq!(
+                w.core.telegram_wait().await.unwrap(),
+                Looked::Blocked { why }
+            );
+        }
+        let got = std::mem::take(&mut w.web.lock().unwrap().got);
+        assert!(!got.iter().any(|g| g.0.contains("ebhook")), "{got:?}");
+        // By hand it works, and Telegram says what the chat is called.
+        let mut e = w.edit("telegram", &["all"]);
+        e.settings.chat = " @shop_news ".into();
+        e.settings.chat_name = String::new();
+        w.core.channel_save(e, None, true).await.unwrap();
+        let c = &w.core.channels_list().unwrap()[0].settings;
+        assert_eq!((&*c.chat, &*c.chat_name), ("@shop_news", "Shop team"));
+    }
+
+    #[tokio::test]
+    async fn a_group_that_became_a_supergroup_is_followed_once() {
+        let w = World::new().await;
+        w.sites(3);
+        let (one, two) = (w.add("telegram").await, w.add("telegram").await);
+        let moved = |to: i64| {
+            let why = "Bad Request: group chat was upgraded to a supergroup chat";
+            (
+                "sendMessage",
+                400,
+                json!({ "ok": false, "description": why, "parameters": { "migrate_to_chat_id": to } }),
+            )
+        };
+        w.core.channel_set_on(two, false).unwrap();
+        w.web.lock().unwrap().bot.push_back(moved(-1001));
+        w.is_up(1, false);
+        let sent = w.sent().await;
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0], sent[1]);
+        assert_eq!(w.channel(one).settings.chat, "-1001");
+        assert_eq!(w.channel(two).settings.chat, "-1001", "the same group");
+        assert_eq!((w.channel(one).on, &*w.channel(one).error), (true, ""));
+        // Moved again and again: no loop.
+        w.web
+            .lock()
+            .unwrap()
+            .bot
+            .extend([moved(-1002), moved(-1003)]);
+        w.is_up(2, false);
+        assert_eq!(w.sent().await.len(), 2);
+        let c = w.channel(one);
+        assert_eq!((&*c.settings.chat, c.on), ("-1002", true));
+        assert_eq!(c.error, "Telegram didn't take the message (error 400).");
+        // A test before saving takes the new one too.
+        let mut e = w.edit("telegram", &["all"]);
+        e.settings.chat = "-55".into();
+        w.web.lock().unwrap().bot.push_back(moved(-1004));
+        w.core
+            .channel_save(e, Some(BOT.into()), true)
+            .await
+            .unwrap();
+        assert_eq!(w.core.channels_list().unwrap()[2].settings.chat, "-1004");
+    }
+
+    #[tokio::test]
+    async fn telegrams_reasons_are_told_in_plain_words() {
+        let w = World::new().await;
+        w.sites(4);
+        for (site, (why, on, want)) in [
+            ("Bad Request: chat not found", false, "Telegram can't find this chat for the bot. Choose the chat again, or check its ID."),
+            ("Bad Request: need administrator rights in the channel chat", true, "The bot isn't allowed to write in this chat. In a channel it must be an administrator."),
+            ("Bad Request: something new", true, "Telegram didn't take the message (error 400)."),
+        ].into_iter().enumerate() {
+            let id = w.add("telegram").await;
+            w.web.lock().unwrap().bot.push_back(("sendMessage", 400, json!({ "ok": false, "description": why })));
+            w.is_up(site as i64 + 1, false);
+            assert_eq!(w.sent().await.len(), 1);
+            let c = w.channel(id);
+            assert_eq!((c.on, &*c.error), (on, want));
+            assert_eq!(w.open("channel").len(), usize::from(!on));
+            w.core.channel_delete(id).unwrap();
+        }
+        // A redirect would carry the token to somebody else.
+        w.web.lock().unwrap().always = Some(307);
+        let e = w.edit("telegram", &["all"]);
+        let err = w
+            .core
+            .channel_save(e, Some(BOT.into()), true)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Telegram didn't take the message (error 307)."
+        );
+    }
+
+    #[tokio::test]
+    async fn telegram_out_of_reach_says_whose_fault_it_is() {
+        let mut w = World::new().await;
+        w.opts.feeds.telegram = "http://127.0.0.1:9/bot".into();
+        w = w.restart().await;
+        let err = w
+            .core
+            .telegram_start(Some(BOT.into()), None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), "Telegram didn't answer.");
+        w.opts.feeds.online = vec!["http://127.0.0.1:9".into()];
+        let w = w.restart().await;
+        let err = w
+            .core
+            .telegram_start(Some(BOT.into()), None)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "This computer is offline. Try again once it is online."
+        );
+    }
+
+    #[test]
+    fn only_a_token_becomes_part_of_an_address_and_only_a_chat_is_a_chat() {
+        assert_eq!(telegram::API, "https://api.telegram.org/bot");
+        // The example in Telegram's own documentation.
+        for ok in [
+            "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11",
+            " 123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11\n",
+            BOT,
+        ] {
+            assert_eq!(*telegram::token(ok).unwrap(), ok.trim());
+        }
+        let key = "ABC-DEF1234ghIkl-zyx57W2v1u123ew11";
+        for bad in [
+            "".to_string(),
+            "bot".into(),
+            key.into(),
+            format!(":{key}"),
+            format!("0123:{key}"),
+            format!("12a:{key}"),
+            "123456:short".into(),
+            format!("123456:{key}/../x"),
+            format!("123456:{key}?a=1"),
+            format!("123456:{key}#"),
+            format!("123456:{key}\n{key}"),
+            format!("123456:{key}%2e"),
+            format!("123456@evil.example:{key}"),
+            format!("123456:{}", "a".repeat(60)),
+            format!("bot123456:{key}"),
+            format!("123456:{key}é"),
+        ] {
+            let e = telegram::token(&bad).unwrap_err();
+            assert!(e.starts_with("This isn't a bot token."), "{bad}");
+        }
+        let chat = |c: &str| {
+            telegram::checked(&Settings {
+                chat: c.into(),
+                ..Default::default()
+            })
+        };
+        for ok in ["5", "-1001234567890", " @my_channel "] {
+            assert_eq!(chat(ok).unwrap().chat, ok.trim());
+        }
+        assert_eq!(chat(" ").unwrap_err(), "Choose the chat first.");
+        for bad in [
+            "0",
+            "abc",
+            "@",
+            "@a b",
+            "@x/y",
+            "https://t.me/x",
+            "1.5",
+            "99999999999999999999",
+            "@é_channel",
+        ] {
+            assert!(
+                chat(bad).unwrap_err().starts_with("A chat ID is a number"),
+                "{bad}"
+            );
+        }
     }
 }
