@@ -21,6 +21,7 @@ All notable changes to WP Sites HQ. The format follows
 - **What's new** on each update: what changed between your version and the offered one, in the maker's own words, from WordPress.org.
 - The app says when WordPress itself automatically updates a plugin or theme you hold back, and can turn that off for a plugin.
 - AI apps keep to the same rules and can't change them. `held` in their answers says which rule stops a change.
+- **AI apps can never back up or restore a site.** WP Sites HQ refuses every site tool called backup or restore when an AI app asks, and doesn't show them to it, whatever the site says about them. Bringing back an earlier version of a post still works as before.
 - **Alerts.** The bell at the top lists what needs you until it is fixed: a site that is down, a known vulnerability, a certificate or domain close to its end, a site that needs a new sign-in. Each has one button to the place that fixes it.
 - Each problem is told once with a desktop notice, and new ones found together share one. A site that keeps going down and up is told as that, not each time. A certificate is told at 14 days, 3 days and when it has ended; a domain at 30 days, 7 days and when it has ended. The first start after this update tells everything already open in one notice.
 - Settings has a **Notices** card: a switch for each kind, and a test notice that says when your system blocks them. "Don't remind me" hides one problem until it is fixed.
@@ -61,14 +62,24 @@ All notable changes to WP Sites HQ. The format follows
 
 ### Fixes
 - A site with an older WP Sites HQ plugin (0.2.0 or before) whose connection is switched off was told it has no plugin. It now says where the switch is.
-- WordPress counts as one problem on each site, however many vulnerabilities its version has, because one update deals with them. Security opens the row to the full list, with a link for each, and says what to do: the version your site is offered, and how many known vulnerabilities that one still has.
-- Reports for months scanned by an earlier version don't say WordPress was compared. Reports you already saved are not changed; make them again if WordPress matters in them.
+- On Security, the row for WordPress itself opens to the full list of its known vulnerabilities, with a link for each, and says what to do: the version your site is offered, and how many known vulnerabilities that one still has.
+- Reports for months scanned by an earlier version don't say WordPress was compared. Make a saved report again if WordPress matters in it.
 - A site is no longer called clear when part of its scan had no usable answer: a version the list doesn't know, an entry that doesn't say which versions it affects, or a site that doesn't give its WordPress version. Security names what is missing.
 - A vulnerability list or domain registry that was busy, or answered with nothing, could make a known problem or date disappear. What was last known now stays until there is a real answer.
 - The bar at the top broke into two rows in a window under about 1200 pixels wide.
 - Overview, Sites, the sidebar and Monitoring could disagree about whether a site was down. They now show the same check.
 - The number beside Monitoring in the sidebar counted sites outside the group being shown.
 - A site that went down before the app was closed was announced again at the next start.
+
+## [0.7.2] - 2026-12-27
+
+A security fix for everyone who connects AI apps such as Claude or Cursor. Please update, and update the WP Sites HQ plugin on your sites to 0.4.2 too.
+
+### Security
+- **On some sites an AI app could make a change without the approval you have to give.** All earlier versions have this. It takes another plugin on the site that offers its own tools to AI apps, and an administrator who allowed that plugin for the app's connection. That is off unless somebody turned it on. Now AI apps use the tools of other plugins only with their own sign-in, never the app's, so the site's approvals always apply. If you never connected an AI app, this did not affect you.
+
+### Changes
+- AI apps need AI agent access for a site to use tools of other plugins there, also to read, for example a shop's orders. Turn it on under AI > Agent access. The site then has to allow that plugin for the connection "WP Sites HQ (AI agents)". In Classic Monks that is AI > MCP Server > Connections > Edit > Other plugins. The WP Sites HQ plugin on its own has no setting for this yet, so AI apps can't use such tools there. The tools of WP Sites HQ and Classic Monks work as before, and so does everything you do in the app yourself.
 
 ## [0.7.1] - 2026-12-27
 

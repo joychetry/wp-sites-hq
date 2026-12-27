@@ -20,17 +20,17 @@ on your PATH.
 
 | | Allowed? |
 |---|---|
-| Read any site with Classic Monks | Yes |
+| Read any site with Classic Monks | Yes, with the tools of WP Sites HQ and Classic Monks |
+| Use a tool that another plugin adds, also to read | Only with the agents' own sign-in: you turned on agent access for that site, and the site allows that plugin for the connection "WP Sites HQ (AI agents)". In Classic Monks that is AI > MCP Server > Connections > Edit > Other plugins; allow it for the app's own connection "WP Sites HQ" too, or the app doesn't list the tool. The WP Sites HQ plugin on its own has no setting for this yet, so there agents can't use such tools |
 | Change one site | Only if you turned on agent access for that site (AI > Agent access), and the site asks you to approve each change. Not updates or rollbacks |
 | Update or roll back a plugin, a theme or WordPress, on one site or many | Only as a plan you confirm in the app. A single-site call is refused |
 | Change many sites | It can only propose a plan. The plan waits under AI > Plans to confirm and runs only when you click Confirm in the app. No tool can confirm it |
+| Back up or restore a site, or read its files and database | Never. Every tool called `backup-…` or `restore-…` is refused, and agents don't see them. The one exception is `restore-revision`, which brings back an earlier version of a post and counts as a change to one site |
 | A plan nobody confirms | Expires after 7 days, shows as Expired and never runs |
 
 Updates and rollbacks run only as plans because the app checks each site's pages
-before and after them, and puts a broken plugin or theme back. Up to version
-0.7.0 an agent could update one site with only that site's approval, past those
-checks. That way is gone. An AI app connected straight to a site, without WP
-Sites HQ, is still outside them.
+before and after them, and puts a broken plugin or theme back. They cover what
+goes through WP Sites HQ, not an AI app you connected straight to a site.
 
 Your update rules hold for agents too. `sites_list` and `site_describe` show them as
 `update_rules`; no tool can change them. In `plan_changes` and `plan_status`, `held`

@@ -792,6 +792,12 @@ pub(crate) fn for_agents(
         .map(|s| {
             let window = s.update_window.as_ref().unwrap_or(&app.update_window);
             let mut v = json!(s);
+            // agent_call refuses these, so agents don't see them either.
+            for list in ["abilities", "read_only"] {
+                if let Some(tools) = v["capabilities"][list].as_array_mut() {
+                    tools.retain(|t| !t.as_str().is_some_and(crate::agents::is_backup_tool));
+                }
+            }
             v["update_rules"] = json!({
                 "wait_days": s.update_wait.unwrap_or(app.update_wait),
                 "vulnerability_fixes_wait": app.update_wait_fixes,

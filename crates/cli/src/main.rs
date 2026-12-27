@@ -28,7 +28,7 @@ enum Command {
     /// Ask the core how it is. Starts one in the background if none runs.
     Status,
     /// Run one Classic Monks tool on a site, as an agent: tools that only read
-    /// work; changes are made in the app, where you confirm them.
+    /// work, except those of other plugins; changes are made in the app, where you confirm them.
     Run {
         /// The site's address, name or number.
         site: String,

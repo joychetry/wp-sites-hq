@@ -17,7 +17,6 @@ env:
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
   TAG: ${{ github.ref_name }}
-  NOTES: Installers for macOS, Windows and Linux. How to install and open them, see docs/install.md.
 
 jobs:
   draft:
@@ -26,12 +25,15 @@ jobs:
     outputs:
       id: ${{ steps.draft.outputs.id }}
     steps:
+      - uses: actions/checkout@v5
+      # The release page shows the tag's CHANGELOG section. No section, no release.
+      - run: scripts/release-page.sh "${TAG#v}" > "$RUNNER_TEMP/notes.md"
       # A normal release, not a pre-release: the updater reads
       # releases/latest, and GitHub's "latest" skips pre-releases.
       - id: draft
         run: |
           gh release view "$TAG" >/dev/null 2>&1 ||
-            gh release create "$TAG" --draft --verify-tag --title "WP Sites HQ $TAG" --notes "$NOTES"
+            gh release create "$TAG" --draft --verify-tag --title "WP Sites HQ $TAG" --notes-file "$RUNNER_TEMP/notes.md"
           echo "id=$(gh release view "$TAG" --json databaseId -q .databaseId)" >> "$GITHUB_OUTPUT"
 
   installers:
