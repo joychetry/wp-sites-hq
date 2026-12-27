@@ -394,6 +394,15 @@ pub fn of_list(list: &List) -> Vec<Note> {
             more: 0,
         });
     }
+    if list.odd_clock {
+        out.push(Note {
+            level: Level::Info,
+            title: "This computer's clock and the site's were more than a day apart".into(),
+            why: "The date of this backup may be wrong, so it isn't deleted by itself.".into(),
+            names: vec![],
+            more: 0,
+        });
+    }
     out
 }
 

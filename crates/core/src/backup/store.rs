@@ -5,9 +5,13 @@
 //!
 //! A pack is on the disk before the note about it, and a list before the database says there is a backup. Whatever no
 //! list and no run names is left over from a crash.
+//!
+//! A folder may come from another computer or a disk that was in other hands. Without the key nobody can make a list, so
+//! what is in one is as true as the site it came from; everything beside it (names, sizes, `about.json`, links in place
+//! of files) is anybody's word.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,7 +23,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use super::keys::{BackupKey, Kind, hex};
+use super::keys::{BackupKey, Kind, SEAL_LEN, hex};
+use super::place::{LOCK, Place};
 
 /// The most bytes of content in one piece.
 pub const PIECE: usize = 4 * 1024 * 1024;
@@ -33,7 +38,10 @@ const LIST_MAX: usize = 4 * 1024 * 1024 * 1024 - 1;
 /// Says a folder is the backup folder: an empty one may be where its disk belongs.
 const MARK: &str = "wp-sites-hq-backups.json";
 const ABOUT: &str = "about.json";
-const LOCK: &str = "in-use.lock";
+/// `about.json` says a few words.
+const ABOUT_MAX: u64 = 64 * 1024;
+/// More backups of one site than anybody has.
+const LISTS_MAX: usize = 5000;
 
 pub type Res<T> = Result<T, StoreError>;
 
@@ -46,7 +54,7 @@ pub enum StoreError {
     #[error("The disk with the backup folder is full.")]
     Full,
     #[error(
-        "Another WP Sites HQ is using these backups right now. Close it, or wait until it is done."
+        "Another WP Sites HQ is using these backups, or was until a moment ago. Wait until it is done, or try again in ten minutes."
     )]
     InUse,
     #[error("These backups were made with another key, so they can't be opened here.")]
@@ -57,6 +65,8 @@ pub enum StoreError {
     Damaged,
     #[error("Stopped.")]
     Stopped,
+    #[error("This folder has more in it than backups ever need, so it wasn't opened.")]
+    TooMany,
     #[error("The backup folder couldn't be read or written: {0}")]
     Io(io::Error),
 }
@@ -203,6 +213,12 @@ pub struct List {
     pub folders: Vec<FolderEntry>,
     pub tables: Vec<TableEntry>,
     pub missing: Vec<Missing>,
+    /// Why it was made: you, schedule or update.
+    pub why: String,
+    /// Bytes it added to the folder.
+    pub written: u64,
+    /// The site's clock and the computer's were more than a day apart.
+    pub odd_clock: bool,
 }
 
 impl List {
@@ -237,7 +253,7 @@ pub enum Record {
 // --- Folders and files
 
 /// Another program (a virus scanner, a sync client) may hold a file for a moment on Windows.
-fn patiently<T>(mut act: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+pub(super) fn patiently<T>(mut act: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let mut tries = 0;
     loop {
         match act() {
@@ -254,7 +270,7 @@ fn patiently<T>(mut act: impl FnMut() -> io::Result<T>) -> io::Result<T> {
 }
 
 /// A new name is only safe on the disk once its folder is.
-fn sync_dir(dir: &Path) -> io::Result<()> {
+pub(super) fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     match File::open(dir)?.sync_all() {
         // Some network folders can't.
@@ -271,10 +287,32 @@ fn beside(path: &Path) -> PathBuf {
     p.into()
 }
 
+/// How long a file is, if it is one: a link could lead anywhere, and reading a pipe never ends.
+pub(super) fn plain_file(path: &Path) -> io::Result<u64> {
+    let m = std::fs::symlink_metadata(path)?;
+    if m.is_file() {
+        Ok(m.len())
+    } else {
+        Err(io::Error::new(ErrorKind::InvalidData, "not a file"))
+    }
+}
+
+fn read_plain(path: &Path, most: u64) -> io::Result<Vec<u8>> {
+    if plain_file(path)? > most {
+        return Err(io::Error::new(ErrorKind::InvalidData, "too big"));
+    }
+    std::fs::read(path)
+}
+
 /// Whole or not at all.
-fn write_whole(path: &Path, bytes: &[u8]) -> Res<()> {
+pub(super) fn write_whole(path: &Path, bytes: &[u8]) -> Res<()> {
     let part = beside(path);
-    let mut f = patiently(|| File::create(&part))?;
+    // Left by a crash, or a link somebody put there.
+    remove(&part)?;
+    let mut f = patiently(|| {
+        let mut o = OpenOptions::new();
+        o.write(true).create_new(true).open(&part)
+    })?;
     if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
         drop(f);
         let _ = std::fs::remove_file(&part);
@@ -289,7 +327,7 @@ fn put_in_place(part: &Path, path: &Path) -> Res<()> {
     Ok(sync_dir(path.parent().expect("a file in a folder"))?)
 }
 
-fn remove(path: &Path) -> io::Result<()> {
+pub(super) fn remove(path: &Path) -> io::Result<()> {
     match patiently(|| std::fs::remove_file(path)) {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         r => r,
@@ -300,15 +338,24 @@ fn remove(path: &Path) -> io::Result<()> {
 pub fn make_root(root: &Path) -> Res<()> {
     std::fs::create_dir_all(root)?;
     if !root_ready(root) {
-        let text = json!({ "format": FORMAT, "about": "Encrypted backups made by WP Sites HQ. Keep this file." });
-        write_whole(&root.join(MARK), text.to_string().as_bytes())?;
+        mark_root(root)?;
     }
     Ok(())
 }
 
 /// Whether the backup folder is there, and not just the place where its disk belongs.
 pub fn root_ready(root: &Path) -> bool {
-    root.join(MARK).is_file()
+    plain_file(&root.join(MARK)).is_ok()
+}
+
+/// Its first file: with it the folder is the backup folder.
+pub(super) fn mark_root(root: &Path) -> Res<()> {
+    let text = json!({ "format": FORMAT, "about": "Encrypted backups made by WP Sites HQ. Keep this file." });
+    write_whole(&root.join(MARK), text.to_string().as_bytes())
+}
+
+pub(super) fn unmark_root(root: &Path) -> io::Result<()> {
+    remove(&root.join(MARK))
 }
 
 fn ready(root: &Path) -> Res<()> {
@@ -415,22 +462,64 @@ pub fn make_site(root: &Path, name: &str, id: i64, url: &str, key: &BackupKey) -
     Err(io::Error::other("too many folders with that name").into())
 }
 
-fn read_about(dir: &Path) -> Option<serde_json::Value> {
-    serde_json::from_slice(&std::fs::read(dir.join(ABOUT)).ok()?).ok()
+pub(super) fn read_about(dir: &Path) -> Option<serde_json::Value> {
+    if !std::fs::symlink_metadata(dir).ok()?.is_dir() {
+        return None;
+    }
+    serde_json::from_slice(&read_plain(&dir.join(ABOUT), ABOUT_MAX).ok()?).ok()
+}
+
+/// A site's folder that was used for this address before, wherever its name comes from.
+pub(super) fn is_of(dir: &Path, url: &str, key: &BackupKey) -> bool {
+    read_about(dir).is_some_and(|a| a["key"] == key.id() && a["url"] == url)
 }
 
 // --- Reading
 
-/// A site's folder, held by this one alone.
+/// A site's folder. Whoever changes something in it holds it alone.
 pub struct SiteStore {
     dir: PathBuf,
     key: Arc<BackupKey>,
     open: Option<(String, File)>,
-    lock: File,
+    /// `None`: only to look, and nothing at all is written.
+    place: Option<Place>,
+}
+
+fn keep_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join("backups").join(format!("{name}.keep"))
+}
+
+/// Mark a backup to stay, or take that back. Needs nobody out of the folder: the mark is a file of its own.
+pub fn keep_mark(dir: &Path, name: &str, on: bool) -> Res<()> {
+    if !root_ready(dir.parent().unwrap_or(dir)) || !dir.is_dir() {
+        return Err(StoreError::Gone(dir.display().to_string()));
+    }
+    if on {
+        write_whole(&keep_path(dir, name), b"")
+    } else {
+        Ok(remove(&keep_path(dir, name))?)
+    }
+}
+
+/// The lists in a site's folder, each of which was opened.
+pub struct Lists {
+    pub names: HashSet<String>,
+    /// Marked by a person to stay.
+    pub kept: HashSet<String>,
+    /// Deleted, by this app or another one on this folder.
+    pub gone: HashSet<String>,
 }
 
 impl SiteStore {
-    pub fn open(dir: &Path, key: Arc<BackupKey>) -> Res<Self> {
+    /// `me` is `place::name_of` this app.
+    pub fn open(dir: &Path, key: Arc<BackupKey>, me: &str) -> Res<Self> {
+        let mut s = Self::look(dir, key)?;
+        s.place = Some(Place::take(dir, me)?);
+        Ok(s)
+    }
+
+    /// Only to read, also from a folder that isn't this computer's.
+    pub fn look(dir: &Path, key: Arc<BackupKey>) -> Res<Self> {
         ready(dir.parent().unwrap_or(dir))?;
         let Some(about) = read_about(dir) else {
             return Err(StoreError::Gone(dir.display().to_string()));
@@ -441,32 +530,16 @@ impl SiteStore {
         if about["key"] != key.id() {
             return Err(StoreError::OtherKey);
         }
-        let lock = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(dir.join(LOCK))?;
-        // A run that was stopped may still be writing its last piece.
-        let mut tries = if cfg!(test) { 20 } else { 100 };
-        loop {
-            match lock.try_lock() {
-                Ok(()) => break,
-                Err(TryLockError::WouldBlock) if tries > 0 => {
-                    tries -= 1;
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                Err(TryLockError::WouldBlock) => return Err(StoreError::InUse),
-                // Some network folders have no locks: names are random, so two there leave each other's files alone.
-                Err(TryLockError::Error(e)) if e.kind() == ErrorKind::Unsupported => break,
-                Err(TryLockError::Error(e)) => return Err(e.into()),
-            }
-        }
         Ok(Self {
             dir: dir.to_owned(),
             key,
             open: None,
-            lock,
+            place: None,
         })
+    }
+
+    fn sure(&self) -> Res<()> {
+        self.place.as_ref().ok_or(StoreError::InUse)?.sure()
     }
 
     fn list_path(&self, name: &str) -> PathBuf {
@@ -477,14 +550,26 @@ impl SiteStore {
         self.dir.join("backups").join(format!("{name}.progress"))
     }
 
+    /// Beside a list: a person wants to keep this backup.
+    fn keep_path(&self, name: &str) -> PathBuf {
+        keep_path(&self.dir, name)
+    }
+
+    /// In place of a list: it was deleted on purpose, for another app that still knows of it.
+    fn gone_path(&self, name: &str) -> PathBuf {
+        self.dir.join("backups").join(format!("{name}.gone"))
+    }
+
     fn pack_path(&self, name: &str) -> PathBuf {
         self.dir.join("packs").join(format!("{name}.pack"))
     }
 
     pub fn read_list(&self, name: &str) -> Res<List> {
-        let sealed = match std::fs::read(self.list_path(name)) {
+        let sealed = match read_plain(&self.list_path(name), LIST_MAX as u64) {
             Ok(b) => b,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Err(StoreError::Damaged),
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => {
+                return Err(StoreError::Damaged);
+            }
             Err(e) => return Err(e.into()),
         };
         let plain = self
@@ -495,20 +580,28 @@ impl SiteStore {
         if list.format > FORMAT {
             return Err(StoreError::Newer);
         }
+        // They become paths.
+        if !list.packs.iter().all(|p| is_name(p)) {
+            return Err(StoreError::Damaged);
+        }
         Ok(list)
     }
 
     /// The content of a piece, which is certain to be what was stored.
     pub fn piece(&mut self, packs: &[String], kind: Kind, p: &Piece) -> Res<Vec<u8>> {
         let name = packs.get(p.pack as usize).ok_or(StoreError::Damaged)?;
+        if p.size as usize > PIECE || p.len as usize > PIECE + SEAL_LEN {
+            return Err(StoreError::Damaged);
+        }
         if self.open.as_ref().is_none_or(|(n, _)| n != name) {
             let path = self.pack_path(name);
-            let file = match File::open(&path) {
-                Err(e) if e.kind() == ErrorKind::NotFound => File::open(beside(&path)),
+            let open = |p: &Path| plain_file(p).and_then(|_| File::open(p));
+            let file = match open(&path) {
+                Err(e) if e.kind() == ErrorKind::NotFound => open(&beside(&path)),
                 r => r,
             };
             let file = file.map_err(|e| match e.kind() {
-                ErrorKind::NotFound => StoreError::Damaged,
+                ErrorKind::NotFound | ErrorKind::InvalidData => StoreError::Damaged,
                 _ => e.into(),
             })?;
             self.open = Some((name.clone(), file));
@@ -557,7 +650,7 @@ impl SiteStore {
                 let size = *sizes
                     .entry(p.pack)
                     .or_insert_with(|| self.pack_size(name).unwrap_or(0));
-                if size < p.at + u64::from(p.len) {
+                if size < p.at.saturating_add(u64::from(p.len)) {
                     bad.insert(p.hash);
                 }
                 continue;
@@ -587,8 +680,27 @@ impl SiteStore {
 
     fn pack_size(&self, name: &str) -> Option<u64> {
         let path = self.pack_path(name);
-        let m = std::fs::metadata(&path).or_else(|_| std::fs::metadata(beside(&path)));
-        m.ok().map(|m| m.len())
+        plain_file(&path)
+            .or_else(|_| plain_file(&beside(&path)))
+            .ok()
+    }
+
+    /// The names of all lists there are, opened or not.
+    pub fn lists(&self) -> Res<Vec<String>> {
+        let all = self.names(".list")?;
+        if all.len() > LISTS_MAX {
+            return Err(StoreError::TooMany);
+        }
+        Ok(all)
+    }
+
+    pub fn is_kept(&self, name: &str) -> bool {
+        self.keep_path(name).exists()
+    }
+
+    /// It was deleted, by another app on this folder.
+    pub fn is_gone(&self, name: &str) -> bool {
+        self.gone_path(name).exists() && !self.list_path(name).exists()
     }
 
     /// The names in `backups/` that end with this.
@@ -607,7 +719,7 @@ impl SiteStore {
 
     /// A run's notes that are whole, and where they end.
     fn read_progress(&self, name: &str) -> Res<(Vec<Vec<Record>>, u64)> {
-        let bytes = match std::fs::read(self.progress_path(name)) {
+        let bytes = match read_plain(&self.progress_path(name), u64::MAX) {
             Ok(b) => b,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok((vec![], 0)),
             Err(e) => return Err(e.into()),
@@ -629,21 +741,44 @@ impl SiteStore {
         Ok((out, at as u64))
     }
 
-    /// Show every list to `each`, then clear what a crash left: unfinished files, and packs no list and no run names.
-    /// One list that doesn't open keeps every pack, as nobody knows which are its.
-    fn survey(&self, mut each: impl FnMut(&str, List)) -> Res<()> {
-        let mut used: HashSet<String> = HashSet::new();
+    /// Show every list to `each`, delete the ones `go` picks, then clear what a crash left: unfinished files, and packs no
+    /// list and no run names. Returns what `go` picked. One list that doesn't open, and nothing is deleted at all:
+    /// nobody knows which packs are its, nor whether it is the last good one.
+    fn survey(
+        &self,
+        mut each: impl FnMut(&str, List),
+        go: impl FnOnce(&Lists) -> Vec<String>,
+    ) -> Res<Vec<String>> {
+        let mut packs: HashMap<String, Vec<String>> = HashMap::new();
         let mut sure = true;
         for name in self.names(".list")? {
             match self.read_list(&name) {
                 Ok(list) => {
-                    used.extend(list.packs.iter().cloned());
+                    packs.insert(name.clone(), list.packs.clone());
                     each(&name, list);
                 }
                 Err(StoreError::Damaged | StoreError::Newer) => sure = false,
                 Err(e) => return Err(e),
             }
         }
+        if !sure {
+            return Ok(vec![]);
+        }
+        let some = |end| Ok::<_, StoreError>(self.names(end)?.into_iter().collect());
+        let lists = Lists {
+            names: packs.keys().cloned().collect(),
+            kept: some(".keep")?,
+            gone: some(".gone")?,
+        };
+        let picked = go(&lists);
+        // Another one may have come while this one slept, so this is asked before each.
+        self.sure()?;
+        for name in &picked {
+            self.sure()?;
+            self.forget(name)?;
+            packs.remove(name);
+        }
+        let mut used: HashSet<String> = packs.into_values().flatten().collect();
         for name in self.names(".progress")? {
             for r in self.read_progress(&name)?.0.into_iter().flatten() {
                 if let Record::Pack(p) | Record::Use(p) = r {
@@ -654,9 +789,6 @@ impl SiteStore {
         for name in self.names(".list.part")? {
             let _ = remove(&beside(&self.list_path(&name)));
         }
-        if !sure {
-            return Ok(());
-        }
         for e in std::fs::read_dir(self.dir.join("packs"))? {
             let e = e?;
             let name = e.file_name();
@@ -666,33 +798,65 @@ impl SiteStore {
                 .or_else(|| name.strip_suffix(".pack.part"));
             // One that can't go now goes next time.
             if pack.is_some_and(|p| is_name(p) && !used.contains(p)) {
+                self.sure()?;
                 let _ = remove(&e.path());
             }
         }
-        Ok(())
+        Ok(picked)
     }
 
     pub fn tidy(&self) -> Res<()> {
-        self.survey(|_, _| {})
+        self.survey(|_, _| {}, |_| vec![]).map(drop)
+    }
+
+    /// Delete the backups `go` picks from all there are, and the packs nothing else uses.
+    pub fn thin(&self, go: impl FnOnce(&Lists) -> Vec<String>) -> Res<Vec<String>> {
+        self.survey(|_, _| {}, go)
+    }
+
+    /// Take a list away. The mark in its place comes first: a list that is only missing means something is wrong.
+    fn forget(&self, name: &str) -> Res<()> {
+        // Without room even for that the list goes all the same: then another app deletes nothing.
+        let _ = write_whole(&self.gone_path(name), b"");
+        remove(&self.list_path(name))?;
+        Ok(remove(&self.keep_path(name))?)
     }
 
     /// Delete a backup, or what an unfinished one has, then the packs nothing else uses.
     pub fn delete(self, name: &str) -> Res<()> {
-        remove(&self.list_path(name))?;
+        self.sure()?;
+        if self.list_path(name).exists() {
+            self.forget(name)?;
+        }
         remove(&self.progress_path(name))?;
         self.tidy()?;
         if self.names(".list")?.is_empty() && self.names(".progress")?.is_empty() {
-            let Self { dir, lock, .. } = self;
+            self.sure()?;
+            for end in ["gone", "keep"] {
+                for name in self.names(&format!(".{end}"))? {
+                    remove(&self.dir.join("backups").join(format!("{name}.{end}")))?;
+                }
+            }
+            let Self { dir, place, .. } = self;
             // Nothing of the site is left, unless somebody put a file of their own in here.
             let _ = std::fs::remove_dir(dir.join("packs"));
             if std::fs::remove_dir(dir.join("backups")).is_ok() {
                 let _ = remove(&dir.join(ABOUT));
             }
-            drop(lock);
+            drop(place);
             let _ = remove(&dir.join(LOCK));
             let _ = std::fs::remove_dir(&dir);
         }
         Ok(())
+    }
+
+    /// The unfinished backups of an app that isn't coming back.
+    pub fn drop_unfinished(&self) -> Res<()> {
+        self.sure()?;
+        for name in self.names(".progress")? {
+            remove(&self.progress_path(&name))?;
+        }
+        self.tidy()
     }
 }
 
@@ -854,7 +1018,7 @@ impl Writer {
             learn(&w.packs, Kind::Rows, p, &names);
         }
         let (mut before, mut before_packs) = (HashMap::new(), vec![]);
-        w.store.survey(|list_name, list| {
+        let learn_all = |list_name: &str, list: List| {
             let names = shared(&list.packs);
             for (kind, p) in list.pieces() {
                 learn(&list.packs, kind, p, &names);
@@ -864,7 +1028,8 @@ impl Writer {
                 before = list.files.into_iter().map(named).collect();
                 before_packs = list.packs;
             }
-        })?;
+        };
+        w.store.survey(learn_all, |_| vec![])?;
         (w.known, w.before, w.before_packs) = (known, before, before_packs);
         Ok(w)
     }
@@ -1098,6 +1263,7 @@ impl Writer {
         list.format = FORMAT;
         list.packs = self.packs.clone();
         let own = self.own.clone();
+        list.written = own.iter().filter_map(|p| self.store.pack_size(p)).sum();
         let only = (!full).then_some(&own);
         if !self.store.check_list(&list, only, go)?.is_empty() {
             return Err(StoreError::Damaged);
@@ -1110,23 +1276,35 @@ impl Writer {
         #[cfg(test)]
         self.take_room(sealed.len() as u64)?;
         let path = self.store.list_path(&self.name);
+        self.store.sure()?;
         write_whole(&path, &sealed)?;
-        if std::fs::read(&path)? != sealed {
+        let whole = || {
+            if std::fs::read(&path)? != sealed {
+                return Err(StoreError::Damaged);
+            }
+            // Whoever thought this one was gone took packs no list named until now.
+            self.store.sure()?;
+            if self.packs.iter().any(|p| self.store.pack_size(p).is_none()) {
+                return Err(StoreError::Damaged);
+            }
+            Ok(())
+        };
+        if let Err(e) = whole() {
             let _ = remove(&path);
-            return Err(StoreError::Damaged);
+            return Err(e);
         }
-        let packs = own.iter().filter_map(|p| self.store.pack_size(p));
         Ok(Finished {
-            written: packs.sum::<u64>() + sealed.len() as u64,
+            written: list.written + sealed.len() as u64,
             all_read: full,
         })
     }
 
-    /// The notes are done with: the database knows about the backup, or it has to begin from nothing.
-    pub fn settle(self) -> Res<()> {
+    /// The notes are done with: the database knows about the backup, or it has to begin from nothing. What they alone
+    /// named is still there until the next `tidy` or `thin`.
+    pub fn settle(self) -> Res<SiteStore> {
         let path = self.store.progress_path(&self.name);
         drop(self.notes);
         remove(&path)?;
-        self.store.tidy()
+        Ok(self.store)
     }
 }

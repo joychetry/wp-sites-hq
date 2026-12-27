@@ -559,6 +559,11 @@ impl Run {
 
     pub(super) async fn go(mut self) {
         let (core, id, site) = (self.core().clone(), self.ask.id, self.ask.site_id);
+        let what = match core.backup_row(id).map(|b| b.why).as_deref() {
+            Ok("schedule") => "Made a backup on its schedule",
+            Ok("update") => "Made a backup before an update",
+            _ => "Made a backup",
+        };
         let end = match self.attempt(false).await {
             // Something in the folder changed since it was written. What this run wrote is thrown away, and what older
             // backups hold is read before it is used again.
@@ -573,18 +578,14 @@ impl Run {
         let (state, message, outcome) = match end {
             Err(End::Killed) => return,
             Ok("complete") => {
-                core.record(Actor::Human, Some(site), "Made a backup", Outcome::Done, "");
+                core.record(Actor::Human, Some(site), what, Outcome::Done, "");
+                core.backup_over(site, "complete");
                 return;
             }
             Ok(_) => {
                 let detail = "It isn't complete: Backups says what is missing.";
-                core.record(
-                    Actor::Human,
-                    Some(site),
-                    "Made a backup",
-                    Outcome::Failed,
-                    detail,
-                );
+                core.record(Actor::Human, Some(site), what, Outcome::Failed, detail);
+                core.backup_over(site, "incomplete");
                 return;
             }
             Err(End::Stopped) => ("stopped", String::new(), None),
@@ -593,8 +594,9 @@ impl Run {
         };
         let _ = core.backup_ended(id, state, &message);
         if let Some(outcome) = outcome {
-            core.record(Actor::Human, Some(site), "Made a backup", outcome, &message);
+            core.record(Actor::Human, Some(site), what, outcome, &message);
         }
+        core.backup_over(site, state);
     }
 
     /// An error of the disk, told apart from a disk that isn't there any more.
@@ -654,7 +656,7 @@ impl Run {
         };
         // Two sites at a time, and never while something changes this one.
         let say = |m: &str| core.backup_at(id, |b| b.message = m.into());
-        say("Two other backups are running. This one is next.");
+        say("Two other backups are running. This one waits for its turn.");
         let _turn = tokio::select! {
             _ = stopped() => return Err(End::Stopped),
             t = core.backups.turns.acquire() => t.expect("never closed"),
@@ -669,8 +671,18 @@ impl Run {
         self.step("start", 0);
         let start = Start::ask(&mut self.ask).await?;
 
-        let dir = store::make_site(&self.root, &site.name, site_id, &site.url, &self.key)
-            .map_err(|e| self.broke(e))?;
+        // The folder this site has here already, whatever it was called when that was made.
+        let used = core.db(|c| {
+            let sql = "site_id = ?1 AND site_url = ?2 AND folder <> ''";
+            select(c, sql, params![site_id, site.url])
+        })?;
+        let used = used.into_iter().map(|b| PathBuf::from(b.folder));
+        let mut used = used.filter(|d| d.parent() == Some(&*self.root));
+        let dir = match used.find(|d| store::is_of(d, &site.url, &self.key)) {
+            Some(d) => d,
+            None => store::make_site(&self.root, &site.name, site_id, &site.url, &self.key)
+                .map_err(|e| self.broke(e))?,
+        };
         let folder = dir.display().to_string();
         core.db(|c| {
             c.execute(
@@ -685,7 +697,8 @@ impl Run {
         })?;
         let previous = before.iter().find(|b| b.state == "complete" && !b.damaged);
         let careful = careful || before.iter().any(|b| b.damaged);
-        let open = || SiteStore::open(&dir, self.key.clone());
+        let me = core.backup_me()?;
+        let open = || SiteStore::open(&dir, self.key.clone(), &me);
         let begin = |s| {
             Writer::begin(
                 s,
@@ -715,12 +728,15 @@ impl Run {
         // The database names files that came while it was read.
         self.step("again", 0);
         let second = self.ask.list(&start.roots).await?;
+        // The site's own clock, which only ever keeps this app from deleting something.
+        let odd = (second.since - core.now()).abs() > super::DAY;
         let want = self.wanted(&mut w, &second);
         self.done = 0;
         self.step("again", want.iter().map(Want::left).sum());
         self.read_files(&mut w, want, &second).await?;
 
-        let list = self.list(&w, &site, start, second);
+        let mut list = self.list(&w, &site, start, second);
+        list.odd_clock = odd;
         self.finish(w, list, &before, id).await
     }
 
@@ -1069,6 +1085,8 @@ impl Run {
         let row = core.backup_row(id)?;
         let now = core.now();
         (list.started_at, list.ended_at) = (row.started_at, now);
+        list.why = row.why.clone();
+        let odd = list.odd_clock;
         let notes = notes::of_list(&list);
         let whole = notes.first().is_none_or(|n| n.level != Level::Bad);
         let counts = (
@@ -1090,7 +1108,7 @@ impl Run {
         let made = match w.finish(list, full, &go) {
             Ok(m) => m,
             Err(StoreError::Damaged) => {
-                let _ = w.settle();
+                let _ = w.settle().and_then(|s| s.tidy());
                 return Err(End::Damaged);
             }
             Err(e) => return Err(self.broke(e)),
@@ -1100,7 +1118,7 @@ impl Run {
         core.db(|c| {
             c.execute(
                 "UPDATE backups SET state = ?2, files = ?3, tables = ?4, rows = ?5, bytes = ?6, new_bytes = ?7, ended_at = ?8,
-                        checked_at = ?9, notes = ?10, message = '', damaged = 0 WHERE id = ?1",
+                        checked_at = ?9, notes = ?10, message = '', damaged = 0, odd_clock = ?11 WHERE id = ?1",
                 params![
                     id,
                     state,
@@ -1112,12 +1130,19 @@ impl Run {
                     now,
                     if made.all_read { Some(now) } else { read },
                     serde_json::to_string(&notes).expect("plain data"),
+                    odd,
                 ],
             )
         })?;
         self.could_die()?;
         // It is made; what is left over goes next time if it can't now.
-        let _ = w.settle();
+        if let Ok(store) = w.settle() {
+            let _ = if whole && !odd {
+                core.let_go(&store, id)
+            } else {
+                store.tidy()
+            };
+        }
         core.backups_changed();
         Ok(state)
     }

@@ -1778,6 +1778,12 @@ impl Core {
             .clone()
     }
 
+    /// A job changes this site now.
+    pub(crate) fn job_runs_on(&self, site: i64) -> bool {
+        let running = self.running.lock().unwrap();
+        running.values().any(|r| r.sites.contains(&site))
+    }
+
     pub(crate) fn mark(&self, item: i64, state: ItemState, message: &str) {
         let _ = self.db(|c| set_item(c, item, state, message));
         let _ = self.changed.send(Changed::Jobs);

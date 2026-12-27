@@ -16,7 +16,8 @@ pub const TOOLS: [&str; 4] = [
     "backup-read-files",
     "backup-read-rows",
 ];
-pub const NOW: i64 = 1_800_000_000;
+/// 2027-03-01 10:00 UTC, as this computer's clock says in the tests.
+pub const NOW: i64 = 1_803_895_200;
 
 #[derive(Clone)]
 pub struct File {

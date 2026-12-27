@@ -88,7 +88,7 @@ fn all(_: u64) -> bool {
 /// A finished backup of these files.
 fn backup(p: &Place, dir: &Path, name: &str, files: &[(&str, Vec<u8>)]) -> Finished {
     let mut w = Writer::begin(
-        SiteStore::open(dir, p.key.clone()).unwrap(),
+        SiteStore::open(dir, p.key.clone(), "me").unwrap(),
         name,
         None,
         false,
@@ -107,7 +107,7 @@ fn made(p: &Place) -> PathBuf {
 }
 
 fn contents(p: &Place, dir: &Path, name: &str) -> Res<Vec<(String, Vec<u8>)>> {
-    let mut s = SiteStore::open(dir, p.key.clone())?;
+    let mut s = SiteStore::open(dir, p.key.clone(), "me")?;
     let list = s.read_list(name)?;
     let mut out = vec![];
     for f in &list.files {
@@ -159,7 +159,7 @@ fn any_flipped_byte_is_found() {
                 path.display()
             );
             // Checking says so too, and stops at nothing.
-            let mut s = SiteStore::open(&dir, p.key.clone()).unwrap();
+            let mut s = SiteStore::open(&dir, p.key.clone(), "me").unwrap();
             assert!(
                 s.check(A, None, &all).map_or(true, |bad| !bad.is_empty()),
                 "{} byte {i}",
@@ -241,7 +241,7 @@ fn another_key_opens_nothing_and_deletes_nothing() {
     let before = walk(&dir).len();
     p.key = Arc::new(BackupKey::new());
     assert!(matches!(
-        SiteStore::open(&dir, p.key.clone()),
+        SiteStore::open(&dir, p.key.clone(), "me"),
         Err(StoreError::OtherKey)
     ));
     // Even if somebody makes the plain file say it is the right one.
@@ -253,7 +253,7 @@ fn another_key_opens_nothing_and_deletes_nothing() {
     )
     .unwrap();
     assert!(contents(&p, &dir, A).is_err());
-    SiteStore::open(&dir, p.key.clone())
+    SiteStore::open(&dir, p.key.clone(), "me")
         .unwrap()
         .tidy()
         .unwrap();
@@ -295,7 +295,7 @@ fn the_same_content_is_kept_once_and_deleting_keeps_what_is_used() {
     );
     assert!(second.written < 1500, "{}", second.written);
     assert_eq!(packs(&dir).len(), 2);
-    SiteStore::open(&dir, p.key.clone())
+    SiteStore::open(&dir, p.key.clone(), "me")
         .unwrap()
         .delete(A)
         .unwrap();
@@ -305,7 +305,7 @@ fn the_same_content_is_kept_once_and_deleting_keeps_what_is_used() {
         "the first pack still holds what the second backup uses"
     );
     assert_eq!(contents(&p, &dir, B).unwrap()[1].1, big);
-    SiteStore::open(&dir, p.key.clone())
+    SiteStore::open(&dir, p.key.clone(), "me")
         .unwrap()
         .delete(B)
         .unwrap();
@@ -319,7 +319,7 @@ fn a_run_cut_anywhere_goes_on_with_what_is_whole() {
     let files: Vec<(String, Vec<u8>)> = (0..12)
         .map(|i| (format!("f{i:02}"), noise(i, 700 * i as usize)))
         .collect();
-    let open = || SiteStore::open(&dir, p.key.clone()).unwrap();
+    let open = || SiteStore::open(&dir, p.key.clone(), "me").unwrap();
     let mut w = Writer::begin(open(), A, None, false).unwrap();
     for (path, data) in &files[..8] {
         add(&mut w, path, data, 1000).unwrap();
@@ -377,7 +377,7 @@ fn a_full_disk_stops_it_and_the_older_backup_stays_good() {
     backup(&p, &dir, A, &[("one", noise(1, 5000))]);
     for room in [0, 10, 3000, 60_000] {
         let mut w = Writer::begin(
-            SiteStore::open(&dir, p.key.clone()).unwrap(),
+            SiteStore::open(&dir, p.key.clone(), "me").unwrap(),
             B,
             None,
             false,
@@ -392,7 +392,7 @@ fn a_full_disk_stops_it_and_the_older_backup_stays_good() {
     }
     // With room again it goes on.
     let mut w = Writer::begin(
-        SiteStore::open(&dir, p.key.clone()).unwrap(),
+        SiteStore::open(&dir, p.key.clone(), "me").unwrap(),
         B,
         None,
         false,
@@ -412,7 +412,7 @@ fn a_folder_that_is_gone_is_never_made_again() {
     let p = place();
     let dir = made(&p);
     let mut w = Writer::begin(
-        SiteStore::open(&dir, p.key.clone()).unwrap(),
+        SiteStore::open(&dir, p.key.clone(), "me").unwrap(),
         A,
         None,
         false,
@@ -424,7 +424,7 @@ fn a_folder_that_is_gone_is_never_made_again() {
     std::fs::rename(&p.root, &away).unwrap();
     for _ in 0..2 {
         assert!(matches!(
-            SiteStore::open(&dir, p.key.clone()),
+            SiteStore::open(&dir, p.key.clone(), "me"),
             Err(StoreError::Gone(_))
         ));
         assert!(matches!(
@@ -438,7 +438,7 @@ fn a_folder_that_is_gone_is_never_made_again() {
     std::fs::remove_dir(&p.root).unwrap();
     std::fs::rename(&away, &p.root).unwrap();
     let w = Writer::begin(
-        SiteStore::open(&dir, p.key.clone()).unwrap(),
+        SiteStore::open(&dir, p.key.clone(), "me").unwrap(),
         A,
         None,
         false,
@@ -451,13 +451,13 @@ fn a_folder_that_is_gone_is_never_made_again() {
 fn one_folder_has_one_writer() {
     let p = place();
     let dir = made(&p);
-    let first = SiteStore::open(&dir, p.key.clone()).unwrap();
+    let first = SiteStore::open(&dir, p.key.clone(), "me").unwrap();
     assert!(matches!(
-        SiteStore::open(&dir, p.key.clone()),
+        SiteStore::open(&dir, p.key.clone(), "me"),
         Err(StoreError::InUse)
     ));
     drop(first);
-    SiteStore::open(&dir, p.key.clone()).unwrap();
+    SiteStore::open(&dir, p.key.clone(), "me").unwrap();
 }
 
 #[test]
@@ -475,7 +475,7 @@ fn leftovers_go_and_nothing_else() {
     }
     let theirs = dir.join("packs").join("my notes.txt");
     std::fs::write(&theirs, b"x").unwrap();
-    SiteStore::open(&dir, p.key.clone())
+    SiteStore::open(&dir, p.key.clone(), "me")
         .unwrap()
         .tidy()
         .unwrap();
@@ -516,4 +516,133 @@ fn a_very_long_folder_works() {
     assert!(dir.as_os_str().len() > 400);
     backup(&p, &dir, A, &[("one", noise(1, 500))]);
     assert!(contents(&p, &dir, A).is_ok());
+}
+
+/// Only the signs keep them apart, as on a network folder without file locks.
+#[test]
+fn without_file_locks_there_is_still_one_at_a_time() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let p = place();
+    let dir = made(&p);
+    super::place::NO_LOCKS.lock().unwrap().insert(dir.clone());
+    let first = SiteStore::open(&dir, p.key.clone(), "one").unwrap();
+    let second = SiteStore::open(&dir, p.key.clone(), "two");
+    assert!(matches!(second, Err(StoreError::InUse)));
+    // The one that waited didn't get in the way of the one that is there.
+    first.tidy().unwrap();
+    drop(first);
+    let (inside, turns) = (AtomicU32::new(0), AtomicU32::new(0));
+    std::thread::scope(|s| {
+        for me in ["one", "two", "three"] {
+            let (p, dir, inside, turns) = (&p, &dir, &inside, &turns);
+            s.spawn(move || {
+                for _ in 0..15 {
+                    let Ok(held) = SiteStore::open(dir, p.key.clone(), me) else {
+                        continue;
+                    };
+                    assert_eq!(inside.fetch_add(1, Ordering::SeqCst), 0, "two at once");
+                    std::thread::sleep(std::time::Duration::from_millis(3));
+                    inside.fetch_sub(1, Ordering::SeqCst);
+                    turns.fetch_add(1, Ordering::SeqCst);
+                    drop(held);
+                }
+            });
+        }
+    });
+    assert!(turns.into_inner() > 10);
+    let left = std::fs::read_dir(&dir).unwrap().flatten();
+    let signs = left.filter(|e| e.file_name().to_string_lossy().starts_with("here-"));
+    assert_eq!(signs.count(), 0);
+}
+
+#[test]
+fn a_sign_of_an_app_that_is_gone_is_waited_out() {
+    let p = place();
+    let dir = made(&p);
+    std::fs::write(dir.join("here-crashed"), "x 7").unwrap();
+    let open = |me| SiteStore::open(&dir, p.key.clone(), me);
+    assert!(matches!(open("me"), Err(StoreError::InUse)));
+    std::thread::sleep(std::time::Duration::from_millis(1600));
+    open("me").unwrap();
+    assert!(!dir.join("here-crashed").exists());
+    // Its own is known at once.
+    std::fs::write(dir.join("here-me"), "x 7").unwrap();
+    open("me").unwrap();
+}
+
+/// It slept so long that the other one took its place: its packs may be gone, so it must not say there is a backup.
+#[test]
+fn one_that_was_asleep_finds_out_and_leaves_the_others_alone() {
+    let p = place();
+    let dir = made(&p);
+    super::place::NO_LOCKS.lock().unwrap().insert(dir.clone());
+    let open = |me| SiteStore::open(&dir, p.key.clone(), me).unwrap();
+    let mut slept = Writer::begin(open("one"), A, None, false).unwrap();
+    // A pack begun and not noted: the other one can't know whose it is.
+    slept.put(Kind::File, &noise(1, 5000)).unwrap();
+    std::fs::remove_file(dir.join("here-one")).unwrap();
+    let mut w = Writer::begin(open("two"), B, None, false).unwrap();
+    add(&mut w, "two", &noise(2, 5000), PIECE).unwrap();
+    let r = slept.finish(list_of(&slept), true, &all);
+    assert!(matches!(r, Err(_)), "{r:?}");
+    assert!(!dir.join("backups").join(format!("{A}.list")).exists());
+    assert!(slept.settle().unwrap().tidy().is_err(), "deletes nothing");
+    w.finish(list_of(&w), true, &all).unwrap();
+    drop(w.settle().unwrap());
+    assert_eq!(contents(&p, &dir, B).unwrap()[0].1, noise(2, 5000));
+}
+
+#[test]
+fn nothing_goes_unless_every_list_opens() {
+    let p = place();
+    let dir = made(&p);
+    backup(&p, &dir, A, &[("one", noise(1, 5000))]);
+    backup(&p, &dir, B, &[("two", noise(2, 5000))]);
+    let list = dir.join("backups").join(format!("{B}.list"));
+    let good = std::fs::read(&list).unwrap();
+    std::fs::write(&list, &good[1..]).unwrap();
+    let open = || SiteStore::open(&dir, p.key.clone(), "me").unwrap();
+    let gone = open().thin(|_| panic!("nobody is asked")).unwrap();
+    assert!(gone.is_empty());
+    assert_eq!(packs(&dir).len(), 2);
+    std::fs::write(&list, &good).unwrap();
+    keep_mark(&dir, B, true).unwrap();
+    let gone = open().thin(|l| {
+        assert!(l.kept.contains(B) && !l.kept.contains(A) && l.names.len() == 2);
+        vec![A.into()]
+    });
+    assert_eq!(gone.unwrap(), [A]);
+    assert!(open().is_gone(A) && !open().is_gone(B));
+    assert_eq!(packs(&dir).len(), 1);
+    assert_eq!(contents(&p, &dir, B).unwrap()[0].1, noise(2, 5000));
+}
+
+#[cfg(unix)]
+#[test]
+fn links_are_not_followed() {
+    use std::os::unix::fs::symlink;
+    let p = place();
+    let dir = made(&p);
+    backup(&p, &dir, A, &[("one", noise(1, 5000))]);
+    let mine = p._tmp.path().join("mine");
+    std::fs::write(&mine, "my own file").unwrap();
+    // Where the app writes next.
+    symlink(&mine, dir.join("backups").join(format!("{A}.keep.part"))).unwrap();
+    keep_mark(&dir, A, true).unwrap();
+    assert_eq!(std::fs::read(&mine).unwrap(), b"my own file");
+    for f in [
+        packs(&dir).remove(0),
+        dir.join("backups").join(format!("{A}.list")),
+    ] {
+        let real = p._tmp.path().join("real");
+        std::fs::rename(&f, &real).unwrap();
+        symlink(&real, &f).unwrap();
+        assert!(matches!(contents(&p, &dir, A), Err(StoreError::Damaged)));
+        std::fs::remove_file(&f).unwrap();
+        std::fs::rename(&real, &f).unwrap();
+    }
+    assert!(contents(&p, &dir, A).is_ok());
+    let linked = p.root.join("linked");
+    symlink(&dir, &linked).unwrap();
+    assert!(SiteStore::look(&linked, p.key.clone()).is_err());
 }

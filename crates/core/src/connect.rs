@@ -1348,6 +1348,7 @@ impl Core {
         tokio::spawn(async move {
             while let Some(core) = queue.upgrade() {
                 core.run_queue();
+                core.run_backup_schedule();
                 core.a_wait_ended();
                 drop(core);
                 tokio::time::sleep(crate::fleet::QUEUE_EVERY).await;

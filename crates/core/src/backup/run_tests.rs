@@ -11,12 +11,12 @@ use super::*;
 use crate::testsite::TestSite;
 use crate::{CredentialStore, Options};
 
-struct Setup {
-    home: tempfile::TempDir,
-    keychain: Arc<CredentialStore>,
-    site: TestSite,
-    clock: (crate::rules::Clock, Arc<Mutex<jiff::Zoned>>),
-    id: i64,
+pub(super) struct Setup {
+    pub(super) home: tempfile::TempDir,
+    pub(super) keychain: Arc<CredentialStore>,
+    pub(super) site: TestSite,
+    pub(super) clock: (crate::rules::Clock, Arc<Mutex<jiff::Zoned>>),
+    pub(super) id: i64,
 }
 
 fn browser(url: &str) -> std::io::Result<()> {
@@ -26,7 +26,7 @@ fn browser(url: &str) -> std::io::Result<()> {
 }
 
 impl Setup {
-    async fn new() -> (Self, Arc<Core>) {
+    pub(super) async fn new() -> (Self, Arc<Core>) {
         let site = TestSite::start().await;
         site.state().backup = Some(fake::Site::default());
         let mut s = Self {
@@ -41,7 +41,7 @@ impl Setup {
         (s, core)
     }
 
-    async fn start(&self) -> Arc<Core> {
+    pub(super) async fn start(&self) -> Arc<Core> {
         let opts = Options {
             keychain: Ok(self.keychain.clone()),
             clock: self.clock.0.clone(),
@@ -54,11 +54,11 @@ impl Setup {
         Core::start(self.home.path(), opts).await.unwrap()
     }
 
-    fn fake(&self, f: impl FnOnce(&mut fake::Site)) {
+    pub(super) fn fake(&self, f: impl FnOnce(&mut fake::Site)) {
         f(self.site.state().backup.as_mut().unwrap());
     }
 
-    fn before(
+    pub(super) fn before(
         &self,
         f: impl FnMut(&mut fake::Site, &str, &serde_json::Value) -> Trick + Send + 'static,
     ) {
@@ -68,14 +68,15 @@ impl Setup {
         });
     }
 
-    fn later(&self, days: i64) {
+    pub(super) fn later(&self, days: i64) {
         use jiff::ToSpan;
         let mut now = self.clock.1.lock().unwrap();
         *now = now.checked_add((days * 24).hours()).unwrap();
+        self.fake(|f| f.now += days * 86_400);
     }
 }
 
-async fn idle(core: &Core) {
+pub(super) async fn idle(core: &Core) {
     for _ in 0..3000 {
         if core.backups.busy.lock().unwrap().is_empty() {
             return;
@@ -93,13 +94,13 @@ async fn idle(core: &Core) {
     );
 }
 
-async fn made(core: &Arc<Core>, site: i64) -> Backup {
+pub(super) async fn made(core: &Arc<Core>, site: i64) -> Backup {
     let id = core.back_up(site).unwrap();
     idle(core).await;
     core.backup_row(id).unwrap()
 }
 
-type Contents = (
+pub(super) type Contents = (
     BTreeMap<String, (Vec<u8>, i64, u32)>,
     BTreeMap<String, (String, String, u64)>,
 );
@@ -111,7 +112,7 @@ fn list_of(core: &Core, b: &Backup) -> (SiteStore, List) {
 }
 
 /// Every file and table as it comes out of the backup again.
-fn contents(core: &Core, b: &Backup) -> Contents {
+pub(super) fn contents(core: &Core, b: &Backup) -> Contents {
     let (mut store, list) = list_of(core, b);
     let mut read = |kind, pieces: &[store::Piece]| {
         let all = pieces
@@ -136,7 +137,7 @@ fn contents(core: &Core, b: &Backup) -> Contents {
     (files, tables.collect())
 }
 
-fn on_site(s: &Setup) -> Contents {
+pub(super) fn on_site(s: &Setup) -> Contents {
     let st = s.site.state();
     let site = st.backup.as_ref().unwrap();
     let files = site
@@ -176,7 +177,6 @@ async fn a_backup_holds_the_site_and_the_next_one_only_what_changed() {
 
     s.fake(|f| {
         f.calls.clear();
-        f.now += 86_400;
         f.write("wp-content/uploads/new.jpg", vec![7; 100]);
         f.now += 10;
         f.files.remove("empty.txt");
@@ -799,7 +799,7 @@ async fn the_key_is_made_once_and_kept() {
     // It opens what is on the disk by itself.
     let b = core.backup_row(1).unwrap();
     let other = Arc::new(BackupKey::from_recovery(&key).unwrap());
-    SiteStore::open(std::path::Path::new(&b.folder), other)
+    SiteStore::open(std::path::Path::new(&b.folder), other, "me")
         .unwrap()
         .read_list(&b.list)
         .unwrap();

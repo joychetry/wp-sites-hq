@@ -1427,7 +1427,7 @@ fn rebuild(folder: &str, key: &str, out: &Path) -> Res<()> {
         .map(|e| e.path())
         .find(|p| p.join("about.json").is_file())
         .ok_or("no site in that folder")?;
-    let mut store = SiteStore::open(&site, key)?;
+    let mut store = SiteStore::look(&site, key)?;
     let mut list = None;
     for f in std::fs::read_dir(site.join("backups"))?.flatten() {
         let name = f.file_name().to_string_lossy().into_owned();

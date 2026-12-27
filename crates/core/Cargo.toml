@@ -41,9 +41,9 @@ tokio-rustls = "0.26"
 
 # Keychain stores, one per OS, features pinned. keyring-core has no fallback
 # store: a missing store is an error, never a silent in-memory mock.
-# How much room a disk has, which std can't say. In the lock file already.
+# How much room a disk has, and what this computer is called, which std can't say. In the lock file already.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "system"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
