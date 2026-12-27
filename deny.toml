@@ -40,3 +40,7 @@ unknown-git = "deny"
 # Reported, not failing: many come from Tauri's GTK 3 stack, which has no
 # maintained replacement yet. Read them before each release.
 unmaintained = "workspace"
+# Only this one, and only until tauri-plugin-notification takes zbus 6: remove it then.
+ignore = [
+    { id = "RUSTSEC-2026-0724", reason = "Linux only: a program already running as the same person can cut the app off from D-Bus (notifications, keychain) until it restarts. Nothing leaks. No zbus 5 has the fix, and tauri-plugin-notification 2.8.1 needs zbus 5." },
+]
