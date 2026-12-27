@@ -328,6 +328,52 @@ async fn stopping_keeps_what_is_there_and_a_day_later_the_tables_start_over() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_large_file_goes_on_in_the_middle_unless_it_changed() {
+    let (s, core) = Setup::new().await;
+    let big = "wp-content/uploads/film.mp4";
+    let offsets = |s: &Setup| {
+        let mut all = vec![];
+        s.fake(|f| {
+            for (_, args) in f.calls.iter().filter(|c| c.0 == "backup-read-files") {
+                let items = args["items"].as_array().unwrap().iter();
+                all.extend(
+                    items
+                        .filter(|i| i["path"] == big)
+                        .map(|i| i["offset"].as_u64().unwrap()),
+                );
+            }
+        });
+        all
+    };
+    for (id, changed) in [(1, false), (2, true)] {
+        let c = Arc::downgrade(&core);
+        s.before(move |_, tool, args| {
+            let middle = |i: &serde_json::Value| i["path"] == big && i["offset"].as_u64() > Some(0);
+            if tool == "backup-read-files" && args["items"].as_array().unwrap().iter().any(middle) {
+                c.upgrade().unwrap().stop_backup(id);
+            }
+            Trick::None
+        });
+        s.fake(|f| {
+            f.write(big, vec![id as u8; 20_000]);
+            f.now += 100;
+        });
+        assert_eq!(made(&core, s.id).await.state, "stopped");
+        s.before(|_, _, _| Trick::None);
+        if changed {
+            s.fake(|f| {
+                f.write(big, vec![9; 20_000]);
+                f.now += 100;
+            });
+        }
+        let b = made(&core, s.id).await;
+        assert_eq!((b.id, b.state.as_str()), (id, "complete"));
+        assert_eq!(offsets(&s)[0] == 0, changed, "{:?}", offsets(&s));
+        assert_eq!(contents(&core, &b), on_site(&s));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn bad_answers_are_asked_for_again() {
     let (s, core) = Setup::new().await;
     let mut n = 0;

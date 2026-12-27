@@ -390,7 +390,8 @@ impl Core {
             let start = Start::ask(&mut ask).await?;
             let list = ask.list(&start.roots).await?;
             // One answer of ordinary files tells how fast the site hands them out.
-            let mut want: VecDeque<Want> = list.files.iter().cloned().map(Want::new).collect();
+            let mut want: VecDeque<Want> =
+                list.files.iter().map(|f| Want::new(f.clone(), 0)).collect();
             want.make_contiguous()
                 .sort_by_key(|w| std::cmp::Reverse(w.f.size.min(PIECE as u64)));
             let began = Instant::now();
@@ -470,13 +471,18 @@ struct Want {
 }
 
 impl Want {
-    fn new(f: FileEntry) -> Self {
+    /// `at`: what is here of it already.
+    fn new(f: FileEntry, at: u64) -> Self {
         Self {
             f,
-            at: 0,
+            at,
             tries: 0,
             moving: false,
         }
+    }
+
+    fn left(&self) -> u64 {
+        self.f.size.saturating_sub(self.at)
     }
 }
 
@@ -484,7 +490,7 @@ impl Want {
 fn items(want: &VecDeque<Want>, size: u64) -> (Vec<u64>, Value) {
     let (mut left, mut lengths, mut items) = (size, vec![], vec![]);
     for w in want.iter().take(500) {
-        let rest = w.f.size.saturating_sub(w.at);
+        let rest = w.left();
         if rest > left && !items.is_empty() {
             break;
         }
@@ -701,7 +707,7 @@ impl Run {
         let first = self.ask.list(&start.roots).await?;
         let want = self.wanted(&mut w, &first);
         self.room_for(&w, &want, &start)?;
-        let bytes = want.iter().map(|x| x.f.size).sum::<u64>() + start.bytes();
+        let bytes = want.iter().map(Want::left).sum::<u64>() + start.bytes();
         self.step("files", bytes);
         self.read_files(&mut w, want, &first).await?;
         self.core().backup_at(id, |b| b.doing = "rows");
@@ -711,7 +717,7 @@ impl Run {
         let second = self.ask.list(&start.roots).await?;
         let want = self.wanted(&mut w, &second);
         self.done = 0;
-        self.step("again", want.iter().map(|x| x.f.size).sum());
+        self.step("again", want.iter().map(Want::left).sum());
         self.read_files(&mut w, want, &second).await?;
 
         let list = self.list(&w, &site, start, second);
@@ -722,9 +728,7 @@ impl Run {
     fn wanted(&self, w: &mut Writer, l: &Listing) -> VecDeque<Want> {
         l.files
             .iter()
-            .filter(|f| !w.unchanged(f))
-            .cloned()
-            .map(Want::new)
+            .filter_map(|f| (!w.unchanged(f)).then(|| Want::new(f.clone(), w.begun(f))))
             .collect()
     }
 
@@ -739,7 +743,7 @@ impl Run {
             })
             .filter_map(|t| t["bytes"].as_u64())
             .sum();
-        let need = want.iter().map(|x| x.f.size).sum::<u64>() + tables + store::RESERVE;
+        let need = want.iter().map(Want::left).sum::<u64>() + tables + store::RESERVE;
         match store::free(&self.root) {
             Some(free) if free < need => failed(format!(
                 "The disk with the backup folder has {} free. This backup needs up to {}.",

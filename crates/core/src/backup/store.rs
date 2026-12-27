@@ -977,6 +977,15 @@ impl Writer {
         true
     }
 
+    /// How much of a file is here from before a stop, if the site still has it with the same size and times.
+    pub fn begun(&self, file: &FileEntry) -> u64 {
+        self.files
+            .get(&(file.root.clone(), file.path.clone()))
+            .filter(|f| !f.done && !f.fresh && !f.moving)
+            .filter(|f| (f.size, f.mtime, f.ctime) == (file.size, file.mtime, file.ctime))
+            .map_or(0, |f| f.pieces.iter().map(|p| u64::from(p.size)).sum())
+    }
+
     /// Store content, unless the site's folder has it already.
     pub fn put(&mut self, kind: Kind, data: &[u8]) -> Res<Piece> {
         debug_assert!(!data.is_empty() && data.len() <= PIECE);
