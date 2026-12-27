@@ -3,14 +3,15 @@
 // nothing outside this window can.
 import "../styles/screens/backups.css";
 import { useEffect, useRef, useState } from "react";
-import { api, noTools, useBackups, type Backup, type BackupLook, type BackupNote, type BackupPlan, type Backups as All, type Site } from "../api";
-import { bySite, clock, finished, keepWords, lastGood, NEEDS_PLUGIN, OFFLINE_BACKUPS, onDisk, planWords, RESTORE_LATER, running, said, WEEKDAYS, when, type SiteBackups } from "../backups";
+import { api, noTools, useBackups, useRestores, type Backup, type BackupLook, type BackupNote, type BackupPlan, type Backups as All, type Restore, type Site } from "../api";
+import { bySite, clock, finished, keepWords, lastGood, NEEDS_PLUGIN, OFFLINE_BACKUPS, onDisk, openRestore, planWords, restoreSaid, running, said, WEEKDAYS, when, type SiteBackups } from "../backups";
 import { AskToDelete, OpenBackupFolder } from "../components/BackupFolder";
 import { Select } from "../components/controls";
 import { Empty, Progress, Skeleton, toast } from "../components/feedback";
 import { fileSize } from "../components/MediaPicker";
 import { Page } from "../components/page";
 import { RecoveryKey, RecoveryKeySheet } from "../components/RecoveryKey";
+import { RestoreBackup } from "../components/Restore";
 import { Sheet } from "../components/Sheet";
 import { SiteTile } from "../components/SiteTile";
 import { AddSiteButton, Button, Glyph, Status } from "../components/ui";
@@ -36,6 +37,8 @@ type Props = {
 
 export function Backups({ sites, everySite = true, open, onAdd }: Props) {
   const { data, error, reload } = useBackups();
+  const restores = useRestores().data;
+  const [restoring, setRestoring] = useState<{ backup: Backup; site: Site } | null>(null);
   const [first, setFirst] = useState<{ site: Site | null } | null>(null);
   const [opened, setOpened] = useState<string | null>(open == null ? null : `s${open}`);
   const [key, setKey] = useState(false);
@@ -123,21 +126,23 @@ export function Backups({ sites, everySite = true, open, onAdd }: Props) {
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <Row key={r.key} row={r} plan={data.plans.find((p) => p.site_id === r.site?.id)} ready={data.ready && !moves(data)} onStart={start} onOpen={() => setOpened(r.key)} />
+                  <Row key={r.key} row={r} restore={openRestore(restores, r.site?.id)} plan={data.plans.find((p) => p.site_id === r.site?.id)} ready={data.ready && !moves(data)} onStart={start} onOpen={() => setOpened(r.key)} />
                 ))}
               </tbody>
             </table>
             <p className="card-foot legend-foot" id="backups-legend">
               <span>
-                <b>Checked</b> means everything in the backup was read back from the disk. Size is the site&rsquo;s, before it is packed. Backups run while WP Sites HQ is open or in the tray. One that was missed is made once, when it is back.{" "}
-                {RESTORE_LATER}
+                <b>Checked</b> means everything in the backup was read back from the disk. Size is the site&rsquo;s, before it is packed. Backups run while WP Sites HQ is open or in the tray. One that was missed is made once, when it is back.
               </span>
             </p>
           </section>
         </>
       )}
       {first && <FirstBackup site={first.site} sites={can} data={data} onChoose={chooseFolder} onClose={() => setFirst(null)} />}
-      {sheet && <OneSite row={sheet} data={data} onStart={start} onClose={() => setOpened(null)} />}
+      {sheet && !restoring && (
+        <OneSite row={sheet} data={data} restore={openRestore(restores, sheet.site?.id)} onStart={start} onRestore={(backup) => setRestoring({ backup, site: sheet.site! })} onClose={() => setOpened(null)} />
+      )}
+      {restoring && <RestoreBackup backup={restoring.backup} site={restoring.site} onClose={() => setRestoring(null)} />}
       {key && <RecoveryKeySheet saved={data.key_saved_at != null} onClose={() => setKey(false)} />}
       {other && <OpenBackupFolder onClose={() => setOther(false)} />}
     </Page>
@@ -249,8 +254,21 @@ function Stats({ rows, data }: { rows: SiteBackups[]; data: All }) {
 }
 
 /** What runs, or how the newest backup ended. The full line is in its tip. */
-function State({ row }: { row: SiteBackups }) {
+function State({ row, restore }: { row: SiteBackups; restore?: Restore }) {
   const newest = row.all[0];
+  if (restore) {
+    const r = restoreSaid(restore);
+    return (
+      <>
+        <Status pill tone={r.tone === "info" ? "unknown" : r.tone}>
+          {r.tone === "info" ? "Restoring" : restore.state === "ready" ? "Restored" : "Restore not finished"}
+        </Status>
+        <span className="sub cut" data-tip={r.detail}>
+          {r.detail}
+        </span>
+      </>
+    );
+  }
   if (row.busy) {
     const r = running(row.busy);
     return (
@@ -289,7 +307,7 @@ function State({ row }: { row: SiteBackups }) {
 /** "Back up now", or what goes on from the last try. */
 const startWord = (all: Backup[]) => (all[0]?.state === "failed" ? "Try again" : all[0]?.state === "stopped" ? "Go on" : "Back up now");
 
-function Row({ row: r, plan, ready, onStart, onOpen }: { row: SiteBackups; plan?: BackupPlan; ready: boolean; onStart: (s: Site) => void; onOpen: () => void }) {
+function Row({ row: r, restore, plan, ready, onStart, onOpen }: { row: SiteBackups; restore?: Restore; plan?: BackupPlan; ready: boolean; onStart: (s: Site) => void; onOpen: () => void }) {
   const why = blocked(r.site);
   const last = r.all.find(finished);
   const word = startWord(r.all);
@@ -310,7 +328,7 @@ function Row({ row: r, plan, ready, onStart, onOpen }: { row: SiteBackups; plan?
         {r.site && !(why && !plan) && <span className="sub">{plan ? planWords(plan) : "No schedule"}</span>}
       </td>
       <td>{last ? fileSize(last.bytes) : <span className="dim">Not known</span>}</td>
-      <td>{why && !r.all.length ? <span className="dim">{why}</span> : <State row={r} />}</td>
+      <td>{why && !r.all.length ? <span className="dim">{why}</span> : <State row={r} restore={restore} />}</td>
       <td className="act">
         <span className="row nowrap">
           {r.busy ? (
@@ -319,7 +337,7 @@ function Row({ row: r, plan, ready, onStart, onOpen }: { row: SiteBackups; plan?
             </Button>
           ) : (
             !why && (
-              <Button small disabled={!ready} aria-label={`${word}: ${r.name}`} onClick={() => onStart(r.site!)}>
+              <Button small disabled={!ready || !!restore} aria-label={`${word}: ${r.name}`} onClick={() => onStart(r.site!)}>
                 {word}
               </Button>
             )
@@ -361,7 +379,9 @@ function Notes({ notes }: { notes: BackupNote[] }) {
 
 const WHY = { you: "You started it", schedule: "On its schedule", update: "Before an update" };
 
-function OneSite({ row: r, data, onStart, onClose }: { row: SiteBackups; data: All; onStart: (s: Site) => void; onClose: () => void }) {
+type OneSiteProps = { row: SiteBackups; data: All; restore?: Restore; onStart: (s: Site) => void; onRestore: (b: Backup) => void; onClose: () => void };
+
+function OneSite({ row: r, data, restore, onStart, onRestore, onClose }: OneSiteProps) {
   const why = blocked(r.site);
   const list = useRef<HTMLUListElement>(null);
   // The row that was deleted takes its button with it: focus goes to the one in its place.
@@ -383,7 +403,7 @@ function OneSite({ row: r, data, onStart, onClose }: { row: SiteBackups; data: A
         <>
           <span className="sum">{why ?? (moves(data) ? "The backups are being moved." : data.ready ? "" : "The backup folder isn't there.")}</span>
           {!why && (
-            <Button kind="primary" disabled={!data.ready || !!r.busy || moves(data)} onClick={() => onStart(r.site!)}>
+            <Button kind="primary" disabled={!data.ready || !!r.busy || !!restore || moves(data)} onClick={() => onStart(r.site!)}>
               {startWord(r.all)}
             </Button>
           )}
@@ -405,15 +425,19 @@ function OneSite({ row: r, data, onStart, onClose }: { row: SiteBackups; data: A
             {r.busy!.doing !== "check" && <p className="dim-2">You can close this, or stop it: what is here stays, and the next one goes on with it.</p>}
           </section>
         )}
-        <p className="callout">
-          <Glyph name="info" />
-          <span>{RESTORE_LATER}</span>
-        </p>
+        {restore && (
+          <p className="callout">
+            <Glyph name="info" />
+            <span>
+              <b>{restoreSaid(restore).title}</b> Backups of this site wait until the restore is finished.
+            </span>
+          </p>
+        )}
         <ul ref={list} className="bk-list" aria-label={`Backups of ${r.name}`}>
           {r.all
             .filter((b) => b.id !== r.busy?.id || r.busy.doing === "check")
             .map((b, i) => (
-              <One key={b.id} b={b} all={r.all} busy={!!r.busy} ready={data.ready && !moves(data)} onLeave={() => (left.current = i)} />
+              <One key={b.id} b={b} all={r.all} busy={!!r.busy || !!restore} onRestore={why ? undefined : () => onRestore(b)} ready={data.ready && !moves(data)} onLeave={() => (left.current = i)} />
             ))}
         </ul>
       </div>
@@ -497,7 +521,7 @@ function Schedule({ site, data, why }: { site: Site; data: All; why: string | nu
   );
 }
 
-function One({ b, all, busy, ready, onLeave }: { b: Backup; all: Backup[]; busy: boolean; ready: boolean; onLeave: () => void }) {
+function One({ b, all, busy, ready, onRestore, onLeave }: { b: Backup; all: Backup[]; busy: boolean; ready: boolean; onRestore?: () => void; onLeave: () => void }) {
   const [inside, setInside] = useState(false);
   const [sure, setSure] = useState(false);
   const [going, setGoing] = useState(false);
@@ -554,6 +578,11 @@ function One({ b, all, busy, ready, onLeave }: { b: Backup; all: Backup[]; busy:
         </div>
       ) : (
         <div className="row">
+          {onRestore && b.state === "complete" && !b.damaged && (
+            <Button small disabled={busy || !ready} aria-label={`Restore the backup from ${at}`} onClick={onRestore}>
+              Restore
+            </Button>
+          )}
           {finished(b) && (
             <>
               <Button small aria-expanded={inside} aria-label={`What’s in it: the backup from ${at}`} onClick={() => setInside(!inside)}>

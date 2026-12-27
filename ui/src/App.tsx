@@ -16,6 +16,7 @@ import { attention, endings, heldOf, leaveGuard, nowOffline, OFFLINE, planTitle,
 import { preload, prefetchIdle, SCREENS as S } from "./preload";
 import { JobSheet, type PlanRow, type SheetState } from "./components/JobSheet";
 import { ConnectionCheck, type CheckUse } from "./components/ConnectionCheck";
+import { RestoreStrip } from "./components/Restore";
 import { AlertsSheet } from "./components/AlertsSheet";
 import { added, ImportSites } from "./components/ImportSites";
 import { FirstVisit } from "./components/Setup";
@@ -674,6 +675,7 @@ export default function App({ open: opened }: { open?: Open }) {
             </Button>
           </div>
         )}
+        {live && <RestoreStrip />}
         <main className="body" id="content" tabIndex={-1}>
           <header className="phead">
             <div className={section === "Classic Monks" ? "marked" : undefined}>

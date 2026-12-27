@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the Backups page, a site's panel and Settings say about backups, in one place.
-import type { Backup, BackupBusy, BackupFirst, BackupKeep, BackupPlan, Backups, Site, Tone } from "./api";
+import type { Backup, BackupBusy, BackupFirst, BackupKeep, BackupPlan, Backups, Gained, Restore, Site, Tone } from "./api";
 import { day, time, toDate } from "./format";
 
 /** Said by the core while it waits (crates/core/src/backup/run.rs). */
 export const OFFLINE_BACKUPS = "This computer is offline. Backups go on when it's back.";
-export const RESTORE_LATER = "Restoring comes with the next update.";
 export const NEEDS_PLUGIN = "Backups need the WP Sites HQ plugin on the site.";
 
 /** One site's backups, newest first. A removed site has no `site`, only what its backups say of it. */
@@ -41,7 +40,7 @@ export const clock = (hour: number) => `${String(hour).padStart(2, "0")}:00`;
 /** "Every day at 02:00", "Mondays at 02:00". */
 export const planWords = (p: BackupPlan | undefined) => (!p || p.every === "off" ? "Off" : `${p.every === "day" ? "Every day" : `${WEEKDAYS[p.weekday - 1]}s`} at ${clock(p.hour)}`);
 
-const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
+const n = (k: number, one: string, many = `${one}s`) => `${k.toLocaleString("en")} ${k === 1 ? one : many}`;
 export const keepWords = (k: BackupKeep) =>
   `All of the last ${n(k.days, "day")}${k.weeks ? `, then one a week for ${n(k.weeks, "week")}` : ""}${k.months ? `${k.weeks ? " and" : ", then"} one a month for ${n(k.months, "month")}` : ""}`;
 
@@ -112,4 +111,54 @@ export function running(b: BackupBusy): { word: string; detail: string; pct: num
     case "move":
       return { word: `Moving${n}`, detail: "Copying the backups to the other folder and reading them back", pct };
   }
+}
+
+const BEFORE_SWITCH = ["begin", "look", "compare", "send", "load"];
+/** The site is as it was. */
+export const untouched = (r: Restore) => BEFORE_SWITCH.includes(r.step);
+export const openRestore = (all: Restore[] | null, site: number | undefined) => all?.find((r) => r.site_id === site && r.ended_at == null);
+
+/** "3 orders, 12 comments and 1 user", or "" for nothing. */
+export function gainedWords(g: Gained): string {
+  const all = [g.orders && n(g.orders, "order"), g.comments && n(g.comments, "comment"), g.posts && n(g.posts, "post or page", "posts and pages"), g.users && n(g.users, "user")].filter(Boolean) as string[];
+  return all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}` : (all[0] ?? "");
+}
+
+/** Where a restore is, for the strip, the list and its dialog. */
+export function restoreSaid(r: Restore): { tone: Tone | "info"; title: string; detail: string; pct: number | null } {
+  const b = r.busy;
+  const name = r.site_name;
+  const pct = b && b.total > 0 ? Math.min(99, Math.floor((b.done / b.total) * 100)) : null;
+  if (b || r.state === "running") {
+    const back = r.step === "undo" || (r.step === "discard" && r.switched_at != null);
+    const title = back ? `Putting ${name} back as it was.` : r.step === "keep" ? `Keeping the restored ${name}.` : r.step === "discard" ? `Discarding the restore of ${name}.` : `Restoring ${name}.`;
+    const detail = b?.message || (untouched(r) ? "Your site is still running normally." : r.step === "switch" || r.step === "undo" ? "Visitors see a short maintenance page." : r.step === "check" ? "The site is back. Its home page is being checked." : "What isn't needed any more is deleted from the site.");
+    return { tone: "info", title, detail, pct };
+  }
+  switch (r.state) {
+    case "ready":
+      return { tone: r.message ? "warning" : "ok", title: `${name} is restored. Have a look at it.`, detail: r.message || `You can undo it until ${until(r.until)}.`, pct: null };
+    case "stopped": {
+      const why = r.message ? `${r.message} ` : "";
+      if (untouched(r)) return { tone: "warning", title: `The restore of ${name} stopped.`, detail: `${why}The site is as it was, and visitors noticed nothing.`, pct: null };
+      if (r.step === "switch") return { tone: "danger", title: `The restore of ${name} stopped halfway.`, detail: `${why}Visitors may see a maintenance page. Finish it, or put everything back.`, pct: null };
+      if (r.step === "undo") return { tone: "danger", title: `Putting ${name} back stopped halfway.`, detail: `${why}Visitors may see a maintenance page. Continue, and it goes on where it was.`, pct: null };
+      return { tone: "warning", title: `The restore of ${name} isn't finished.`, detail: why + (r.step === "check" ? "The site is restored, but it wasn't checked yet." : "The site itself is done. Continue, to delete what isn't needed any more."), pct: null };
+    }
+    case "kept":
+      return { tone: "ok", title: `${name} stays as it was restored.`, detail: r.message, pct: null };
+    case "undone":
+      return { tone: "ok", title: `${name} is back as it was before the restore.`, detail: r.message, pct: null };
+    case "discarded":
+      return { tone: "ok", title: `The restore of ${name} was discarded. The site is as it was.`, detail: r.message, pct: null };
+    default:
+      return { tone: "danger", title: `${name} wasn't restored.`, detail: r.message, pct: null };
+  }
+}
+
+/** "14:10 today", "14:10 tomorrow". */
+export function until(unix: number, now = new Date()): string {
+  const d = toDate(unix)!;
+  const same = new Date(now).setHours(0, 0, 0, 0) === new Date(d).setHours(0, 0, 0, 0);
+  return `${time(d)} ${same ? "today" : "tomorrow"}`;
 }

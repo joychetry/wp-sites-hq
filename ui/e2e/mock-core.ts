@@ -9,7 +9,7 @@ import { version } from "../package.json";
 import { ACF_FIELDS } from "./acf-fixture";
 import { vulnTitle } from "../src/format";
 import { inWindow } from "../src/fleet";
-import type { Action, Backup, BackupBusy, BackupNote, Backups, ActivityRow, Alert, AppSettings, BackupFirst, BackupKeep, BackupPlan, Channel, ChannelEdit, OpenedBackups, Held, Rule, UpdateWindow, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
+import type { Action, Backup, BackupBusy, BackupNote, Backups, ActivityRow, Alert, AppSettings, BackupFirst, BackupKeep, BackupPlan, Channel, ChannelEdit, OpenedBackups, Restore, Held, Rule, UpdateWindow, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
 
 const now = Math.floor(Date.now() / 1000);
 // Real tool names first, so the screens offer the actions a Classic Monks site has.
@@ -1072,6 +1072,35 @@ const backupsNow = (): Backups => ({
   folder: BACKUP_FOLDER, ready: BK !== "gone", can_choose: !BACKUPS.length, free: BK === "gone" ? null : 212 * GiB, has_key: BACKUPS.length > 0, key_saved_at: KEY_SAVED,
   backups: BACKUPS, busy: BUSY, used: BK === "gone" ? {} : Object.fromEntries([...new Set(BACKUPS.map((b) => b.folder))].map((f) => [f, f.startsWith("mc-a") ? 1.4 * GiB : 0.3 * GiB])),
 });
+// A restore (crates/core/src/backup/restore.rs), its words as the core says them. ?fixture=rs-<state>: one of Corner Bakery that is
+// there already, but rs-refused (the site can't), rs-blind (it couldn't count), rs-nothing (nothing new) and rs-failed (one that is begun).
+const RS = fixture.startsWith("rs-") ? fixture.slice(3) : "";
+const restoreOf = (over: Partial<Restore>): Restore => ({
+  id: 3, backup_id: 5, backup_at: now - 86400 * 3, site_id: 2, site_name: "Corner Bakery", site_url: "https://corner-bakery-and-cafe-downtown.local", what: "everything",
+  step: "send", state: "running", until: now + 86400 - 600, started_at: now - 900, switched_at: null, ended_at: null, message: "", busy: null, ...over,
+});
+const at = (doing: Restore["step"], done = 0, total = 0, message = ""): Partial<Restore> => ({ step: doing, state: "running", busy: { doing, done, total, message, stopping: false } });
+const RS_STATES: Record<string, Partial<Restore>> = {
+  look: at("look"),
+  compare: at("compare", 700, 1600),
+  send: at("send", 42e6, 1e8),
+  waits: at("send", 42e6, 1e8, "The site didn't answer. Trying again in 20 seconds."),
+  load: at("load", 71e6, 1e8),
+  switch: { ...at("switch", 120, 640) },
+  check: { ...at("check"), switched_at: now - 5 },
+  ready: { step: "check", state: "ready", switched_at: now - 600 },
+  "ready-files": { step: "check", state: "ready", what: "files", switched_at: now - 600 },
+  warned: { step: "check", state: "ready", switched_at: now - 600, message: "The home page doesn't load as it should: HTTP 500 from the server. Undo the restore if that isn't how it was." },
+  stopped: { step: "send", state: "stopped", message: "The site didn't answer for ten minutes." },
+  halfway: { step: "switch", state: "stopped", message: "WP Sites HQ was closed." },
+  undo: { ...at("undo", 80, 640), switched_at: now - 600 },
+  "undo-stopped": { step: "undo", state: "stopped", switched_at: now - 600, message: "WP Sites HQ was closed." },
+};
+let RESTORES: Restore[] = RS_STATES[RS] ? [restoreOf(RS_STATES[RS])] : [];
+const restoreTo = (id: number, over: Partial<Restore>) => {
+  RESTORES = RESTORES.map((r) => (r.id === id ? { ...r, busy: null, message: "", ...over } : r));
+  changed();
+};
 const edit = (id: number, over: Partial<Site>) => {
   sites = sites.map((s) => (s.id === id ? { ...s, ...over } : s));
   changed();
@@ -1359,6 +1388,39 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       BACKUPS = BACKUPS.filter((b) => b.id !== id);
       changed();
       return r(null);
+    case "restore_list":
+      return r(JSON.parse(JSON.stringify(RESTORES)));
+    case "restore_look": {
+      if (RS === "refused") throw "This site's plugin can't restore yet. Update WP Sites HQ on the site.";
+      const b = BACKUPS.find((x) => x.id === id)!;
+      const gained = RS === "blind" ? null : RS === "nothing" ? { posts: 0, comments: 0, orders: 0, users: 0 } : { posts: 2, comments: 12, orders: 3, users: 1 };
+      return r({ backup_id: b.id, site_name: b.site_name, at: b.started_at, files: b.files, tables: b.tables, gained });
+    }
+    case "restore_start": {
+      const b = BACKUPS.find((x) => x.id === id)!;
+      const s = sites.find((x) => x.id === b.site_id)!;
+      const over: Partial<Restore> = RS === "failed" ? { step: "discard", state: "failed", ended_at: now, message: "The site's disk has 310 MB free. This restore needs up to 2.1 GB. Nothing was changed on the site." } : at("look");
+      RESTORES = [restoreOf({ id: 4, backup_id: b.id, backup_at: b.started_at, site_id: s.id, site_name: s.name, site_url: s.url, what: args.what as Restore["what"], ...over })];
+      changed();
+      return r(4);
+    }
+    case "restore_stop":
+      restoreTo(id, { state: "stopped" });
+      return r(null);
+    case "restore_continue":
+      restoreTo(id, { state: "ready", step: "check", switched_at: now });
+      return r(null);
+    case "restore_undo":
+      restoreTo(id, { state: "undone", step: "discard", ended_at: now });
+      return r(null);
+    case "restore_keep":
+      restoreTo(id, { state: "kept", step: "keep", ended_at: now });
+      return r(null);
+    case "restore_discard":
+      restoreTo(id, { state: "discarded", step: "discard", ended_at: now });
+      return r(null);
+    case "restore_gained":
+      return r({ posts: 0, comments: 1, orders: 2, users: 0 });
     case "backup_recovery_key":
       // Not a real one: the words around it are what is looked at.
       return r("DEMO-0000-1111-2222-3333-4444-5555-6666-7777-8888-9999-AAAA-BBBB");

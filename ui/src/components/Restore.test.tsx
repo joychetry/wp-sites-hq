@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { invoke } from "@tauri-apps/api/core";
+import type { Backup, Gained, Restore } from "../api";
+import { gainedWords, restoreSaid, until } from "../backups";
+import { Backups } from "../screens/Backups";
+import { site } from "../test-fixtures";
+import { RestoreStrip } from "./Restore";
+
+const listeners: Record<string, (() => void)[]> = {};
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn((e: string, f: () => void) => ((listeners[e] ??= []).push(f), Promise.resolve(() => {}))) }));
+const mockInvoke = vi.mocked(invoke);
+
+const NOW = Math.floor(Date.now() / 1000);
+const SHOP = site({ id: 1, name: "Shop", url: "https://shop.test" });
+const backup = (over: Partial<Backup> = {}): Backup => ({
+  id: 5, site_id: 1, site_name: "Shop", site_url: "https://shop.test", folder: "shop", why: "you", state: "complete", files: 10, tables: 3, rows: 40, bytes: 2048, new_bytes: 1024,
+  started_at: NOW - 60, ended_at: NOW - 30, checked_at: NOW - 30, damaged: false, keep: false, odd_clock: false, notes: [], message: "", ...over,
+});
+const restore = (over: Partial<Restore> = {}): Restore => ({
+  id: 3, backup_id: 5, backup_at: NOW - 60, site_id: 1, site_name: "Shop", site_url: "https://shop.test", what: "everything", step: "send", state: "running", until: NOW + 86000, started_at: NOW,
+  switched_at: null, ended_at: null, message: "", busy: null, ...over,
+});
+const busy = (doing: string, over = {}) => ({ doing, done: 42, total: 100, message: "", stopping: false, ...over });
+const GAINED: Gained = { posts: 0, comments: 12, orders: 3, users: 0 };
+
+let restores: Restore[];
+let backups: Backup[];
+let answers: Record<string, unknown>;
+let refuse: Record<string, string>;
+beforeEach(() => {
+  restores = [];
+  backups = [backup()];
+  answers = {};
+  refuse = {};
+  mockInvoke.mockImplementation(async (cmd: string) => {
+    if (refuse[cmd]) throw refuse[cmd];
+    if (cmd in answers) return answers[cmd];
+    if (cmd === "restore_list") return restores;
+    if (cmd === "restore_look") return { backup_id: 5, site_name: "Shop", at: NOW - 60, files: 10, tables: 3, gained: GAINED };
+    if (cmd === "restore_start") return 3;
+    if (cmd === "backups_list")
+      return { folder: "/b", ready: true, can_choose: false, free: 5e9, has_key: true, key_saved_at: 1, backups, busy: [], plans: [], keep: { days: 7, weeks: 4, months: 3, updates: 7 }, first: "day", message: "", used: {} };
+    return null;
+  });
+});
+afterEach(() => mockInvoke.mockReset());
+const calls = (cmd: string) => mockInvoke.mock.calls.filter((c) => c[0] === cmd).map((c) => c[1]);
+const now = (r: Restore[]) => act(async () => ((restores = r), listeners["backups-changed"].forEach((f) => f())));
+const page = (sites = [SHOP]) =>
+  render(
+    <>
+      <RestoreStrip />
+      <Backups sites={sites} open={1} onAdd={() => {}} />
+    </>,
+  );
+const ask = async () => {
+  page();
+  fireEvent.click(await screen.findByRole("button", { name: /^Restore the backup/ }));
+  return screen.findByRole("dialog", { name: "Restore Shop" });
+};
+const strip = async (r: Restore) => {
+  restores = [r];
+  render(<RestoreStrip />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open the restore of Shop" }));
+  return screen.findByRole("dialog", { name: "Restore Shop" });
+};
+const press = (el: HTMLElement, name: string) => fireEvent.click(within(el).getByRole("button", { name }));
+
+test("what the site got since is counted before anything is sent, and Keep it is said to lose it", async () => {
+  const d = await ask();
+  expect(await within(d).findByText(/3 orders and 12 comments since then/)).toBeInTheDocument();
+  expect(d).toHaveTextContent("With Keep it they are lost for good.");
+  expect(calls("restore_start")).toEqual([]);
+  fireEvent.click(within(d).getByRole("radio", { name: /^Only the files/ }));
+  expect(d).toHaveTextContent("Newer posts, orders and comments stay.");
+  fireEvent.click(within(d).getByRole("radio", { name: /^Only the database/ }));
+  expect(within(d).queryByRole("checkbox")).toBeNull();
+});
+
+test("nothing starts without the site's own name", async () => {
+  const d = await ask();
+  await within(d).findByText(/since then/);
+  press(d, "Next");
+  const go = within(d).getByRole("button", { name: "Restore Shop" });
+  const name = within(d).getByRole("textbox", { name: "Type Shop to go on" });
+  expect(go).toBeDisabled();
+  fireEvent.change(name, { target: { value: "shop" } });
+  fireEvent.submit(name.closest("form")!);
+  expect(go).toBeDisabled();
+  expect(calls("restore_start")).toEqual([]);
+  fireEvent.change(name, { target: { value: "Shop" } });
+  fireEvent.click(go);
+  await waitFor(() => expect(calls("restore_start")).toEqual([{ id: 5, what: "everything", config: false, name: "Shop" }]));
+  await now([restore({ step: "look", busy: busy("look", { total: 0 }) })]);
+  expect(await screen.findByRole("list", { name: "Steps" })).toBeInTheDocument();
+});
+
+test("a site that can't be restored says why and starts nothing", async () => {
+  refuse.restore_look = "This site's plugin can't restore yet. Update WP Sites HQ on the site.";
+  const d = await ask();
+  expect(await within(d).findByRole("alert")).toHaveTextContent("can't restore yet");
+  expect(within(d).getByRole("button", { name: "Next" })).toBeDisabled();
+});
+
+test("only a complete backup of a site that is here offers it", async () => {
+  backups = [backup({ id: 1, state: "incomplete" }), backup({ id: 2, damaged: true }), backup({ id: 3, state: "failed" })];
+  page();
+  await screen.findByRole("dialog", { name: "Shop" });
+  expect(screen.queryByRole("button", { name: /^Restore the backup/ })).toBeNull();
+});
+
+test("while one is open nothing else of the site can be pressed", async () => {
+  restores = [restore({ state: "ready", step: "check" })];
+  page();
+  const d = await screen.findByRole("dialog", { name: "Shop" });
+  await within(d).findByText(/wait until the restore is finished/);
+  expect(within(d).getByRole("button", { name: /^Restore the backup/ })).toBeDisabled();
+  expect(within(d).getByRole("button", { name: /^Delete the backup/ })).toBeDisabled();
+  expect(within(d).getByRole("button", { name: "Back up now" })).toBeDisabled();
+});
+
+test("the site runs normally until the switch, and only then can't it be stopped", async () => {
+  const d = await strip(restore({ busy: busy("send") }));
+  expect(within(d).getByRole("status")).toHaveTextContent("Your site is still running normally.");
+  press(d, "Stop");
+  expect(calls("restore_stop")).toEqual([{ id: 3 }]);
+  await now([restore({ step: "switch", busy: busy("switch") })]);
+  expect(within(d).getByRole("status")).toHaveTextContent("Visitors see a short maintenance page.");
+  expect(within(d).queryByRole("button", { name: "Stop" })).toBeNull();
+});
+
+test.each([
+  ["send", "Discard", "restore_discard"],
+  ["switch", "Put everything back", "restore_undo"],
+] as const)("stopped in %s: Continue or %s", async (step, other, cmd) => {
+  const d = await strip(restore({ step, state: "stopped", message: "WP Sites HQ was closed." }));
+  expect(d).toHaveTextContent("WP Sites HQ was closed.");
+  press(d, "Continue");
+  press(d, other);
+  expect(calls("restore_continue")).toEqual([{ id: 3 }]);
+  // Pressed once: the other way waits for the answer.
+  expect(calls(cmd)).toEqual([]);
+  await now([restore({ step, state: "running", busy: busy(step) })]);
+  await now([restore({ step, state: "stopped" })]);
+  press(d, other);
+  expect(calls(cmd)).toEqual([{ id: 3 }]);
+});
+
+test("Undo names what is lost, Keep it asks once more, and each says how it ended", async () => {
+  answers.restore_gained = { posts: 1, comments: 0, orders: 2, users: 0 };
+  const ready = restore({ step: "check", state: "ready", switched_at: NOW });
+  const d = await strip(ready);
+  press(d, "Undo the restore");
+  expect(await within(d).findByText("New since the restore, and gone for good: 2 orders and 1 post or page.")).toBeInTheDocument();
+  expect(calls("restore_undo")).toEqual([]);
+  press(d, "Back");
+  press(d, "Keep it");
+  expect(calls("restore_keep")).toEqual([]);
+  press(d, "Keep the restored site");
+  expect(calls("restore_keep")).toEqual([{ id: 3 }]);
+  await now([{ ...ready, state: "kept", ended_at: NOW }]);
+  expect(await screen.findByText("Shop stays as it was restored.")).toBeInTheDocument();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("what couldn't be counted is said, not hidden", async () => {
+  refuse.restore_gained = "The site didn't answer.";
+  const d = await strip(restore({ step: "check", state: "ready" }));
+  press(d, "Undo the restore");
+  expect(await within(d).findByText(/couldn’t count what is new/)).toBeInTheDocument();
+});
+
+test("one that fails says why, in its dialog or else as a message", async () => {
+  const d = await strip(restore({ busy: busy("look") }));
+  await now([restore({ state: "failed", ended_at: NOW, message: "The site's disk is full. Nothing was changed on the site." })]);
+  expect(within(d).getByRole("alert")).toHaveTextContent("Shop wasn't restored. The site's disk is full.");
+  expect(screen.getAllByText(/disk is full/)).toHaveLength(1);
+  fireEvent.click(within(d).getAllByRole("button", { name: "Close" }).pop()!);
+  await now([restore({ id: 4, busy: busy("look") })]);
+  await now([restore({ id: 4, state: "failed", ended_at: NOW, message: "The site can't write to its own folders." })]);
+  expect(await screen.findByText(/can't write to its own folders/)).toBeInTheDocument();
+});
+
+test("ended ones from before the start are not said again", async () => {
+  restores = [restore({ state: "failed", ended_at: NOW - 50, message: "Old." })];
+  render(<RestoreStrip />);
+  await waitFor(() => expect(calls("restore_list")).toHaveLength(1));
+  expect(screen.queryByText(/Old\./)).toBeNull();
+});
+
+test("words", () => {
+  expect(gainedWords({ posts: 1, comments: 2, orders: null, users: 1 })).toBe("2 comments, 1 post or page and 1 user");
+  expect(gainedWords({ posts: 0, comments: 0, orders: 0, users: 0 })).toBe("");
+  expect(until(new Date(2027, 0, 5, 14, 10).getTime() / 1000, new Date(2027, 0, 4, 15))).toBe("14:10 tomorrow");
+  for (const step of ["begin", "look", "compare", "send", "load"] as const) expect(restoreSaid(restore({ step, state: "stopped" })).detail).toContain("The site is as it was");
+  expect(restoreSaid(restore({ step: "undo", state: "stopped" })).tone).toBe("danger");
+});

@@ -176,7 +176,6 @@ test("one site: what is in a backup, check it, and delete it after a second yes"
   data = { ...base, backups: [backup({ notes: [{ level: "miss", title: "Links to other places", why: "Not followed.", names: ["wp-content/x"], more: 12 }] }), backup({ id: 2, started_at: NOW - 90000 })] };
   page({ open: 1 });
   const dialog = await screen.findByRole("dialog", { name: "Shop" });
-  expect(within(dialog).getByText("Restoring comes with the next update.")).toBeInTheDocument();
   fireEvent.click(within(dialog).getAllByRole("button", { name: /^What’s in it/ })[0]);
   expect(within(dialog).getByText("3 tables, 40 rows")).toBeInTheDocument();
   expect(within(dialog).getByText("wp-content/x and 12 more")).toBeInTheDocument();

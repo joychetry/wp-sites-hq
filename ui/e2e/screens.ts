@@ -46,6 +46,21 @@ const updateAll = async (page: Page, run = false) => {
   if (run) await page.getByRole("button", { name: /^Update \d+ now/ }).click();
 };
 /** The first backup of all, at what it would hold. */
+/** The restore dialog of Corner Bakery's backup, asking what. */
+const restoreBackup = async (page: Page) => {
+  await backupsOf("Corner Bakery")(page);
+  await page.getByRole("button", { name: /^Restore the backup/ }).click();
+  await page.getByRole("dialog", { name: "Restore Corner Bakery" }).waitFor();
+};
+const restoreNamed = async (page: Page) => {
+  await restoreBackup(page);
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("textbox", { name: /^Type/ }).fill("Corner Bakery");
+};
+const openRestore = async (page: Page) => {
+  await page.getByRole("button", { name: "Open the restore of Corner Bakery" }).click();
+  await page.getByRole("dialog", { name: "Restore Corner Bakery" }).waitFor();
+};
 const firstBackup = (answers = true) => async (page: Page) => {
   await nav("Backups")(page);
   await page.getByRole("button", { name: "Back up a site" }).click();
@@ -576,6 +591,19 @@ export const SCREENS: Screen[] = [
     await choose(page.getByRole("combobox", { name: "Back up a site before it is updated" }), { value: "always" });
     await page.getByText("Also sites that were never backed up.").scrollIntoViewIfNeeded();
   } },
+  { name: "restore-what", open: (page) => restoreBackup(page).then(() => page.getByText(/^: 3 orders|3 orders/).first().waitFor()) },
+  { name: "restore-what-files", open: (page) => restoreBackup(page).then(() => page.getByRole("radio", { name: /^Only the files/ }).check()) },
+  { name: "restore-what-blind", fixture: "rs-blind", open: (page) => restoreBackup(page).then(() => page.getByText("couldn't count them").waitFor()) },
+  { name: "restore-what-nothing", fixture: "rs-nothing", open: (page) => restoreBackup(page).then(() => page.getByText("has no new posts").waitFor()) },
+  { name: "restore-refused", fixture: "rs-refused", open: (page) => restoreBackup(page).then(() => page.getByRole("alert").waitFor()) },
+  { name: "restore-name", open: restoreNamed },
+  { name: "restore-failed", fixture: "rs-failed", open: (page) => restoreNamed(page).then(() => page.getByRole("button", { name: "Restore Corner Bakery" }).click()).then(() => page.getByRole("alert").waitFor()) },
+  ...["look", "compare", "send", "waits", "load", "switch", "check", "ready", "ready-files", "warned", "stopped", "halfway", "undo", "undo-stopped"].map((f): Screen => ({ name: `restore-${f}`, fixture: `rs-${f}`, open: openRestore })),
+  { name: "restore-undo-ask", fixture: "rs-ready", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Undo the restore" }).click()).then(() => page.getByText("2 orders and 1 comment").waitFor()) },
+  { name: "restore-keep-ask", fixture: "rs-ready", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Keep it" }).click()) },
+  { name: "restore-strip", fixture: "rs-halfway" },
+  { name: "restore-strip-send", fixture: "rs-send", open: nav("Backups") },
+  { name: "restore-site", fixture: "rs-ready", open: backupsOf("Corner Bakery") },
   { name: "backups-other-locked", fixture: "bk-other", open: otherFolder() },
   { name: "backups-other-wrong", fixture: "bk-other", open: otherFolder("WRONG") },
   { name: "backups-other-part", fixture: "bk-other", open: otherFolder("DEMO") },

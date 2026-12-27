@@ -1,0 +1,38 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* A restore: the strip over every page, and its dialog. */
+.rs-strip { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-5); background: var(--panel); border-bottom: 1px solid var(--line); font-size: var(--fs-sm); line-height: 1.4; }
+.rs-strip p { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
+.rs-strip b { color: var(--text); font-weight: 600; }
+.rs-strip > .glyph { width: 18px; height: 18px; }
+.rs-strip > .btn { grid-column: 4; }
+.rs-strip.ok { background: var(--tint); }
+.rs-strip.ok p, .rs-strip.warning p, .rs-strip.danger p { color: var(--text); }
+.rs-strip.ok > .glyph { color: var(--brand-text); }
+.rs-strip.warning { background: var(--warn-bg); }
+.rs-strip.warning > .glyph { color: var(--warn); }
+.rs-strip.danger { background: var(--danger-bg); }
+.rs-strip.danger > .glyph { color: var(--danger); }
+.rs-pct { font: 500 var(--fs-sm)/1 var(--mono); color: var(--text-2); }
+
+.rs { display: grid; gap: var(--sp-4); }
+.rs p { margin: 0; }
+.rs .dim-2 { color: var(--text-2); }
+.rs .dim-2 b { color: var(--text); }
+.rs-name { font-family: var(--mono); overflow-wrap: anywhere; }
+.rs-what { display: grid; border: 0; margin: 0; padding: 0; }
+.rs-what legend { padding: 0 0 var(--sp-1); font-size: var(--fs-sm); font-weight: 600; }
+.rs-what label, .rs-config { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: var(--sp-3); padding: var(--sp-3) 0; cursor: pointer; }
+.rs-what label { border-top: 1px solid var(--line); }
+.rs-config { border-top: 1px solid var(--line); }
+.rs-what small, .rs-config small { display: block; margin-top: 2px; font-size: var(--fs-sm); color: var(--text-2); }
+.rs b { font-weight: 600; }
+.rs-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+.rs-steps li { display: flex; align-items: center; gap: var(--sp-3); min-height: 24px; color: var(--text-3); }
+.rs-steps i { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line-2); }
+.rs-steps i .glyph { width: 12px; height: 12px; }
+.rs-steps .done { color: var(--text-2); }
+.rs-steps .done i { background: var(--tint); border-color: var(--tint); color: var(--brand-text); }
+.rs-steps [aria-current] { color: var(--text); font-weight: 600; }
+.rs-steps [aria-current] i { border: 6px solid var(--green); }
+.rs-steps .rs-pct { margin-left: auto; }
+.rs-sure { display: grid; gap: var(--sp-3); padding: var(--sp-4); border-radius: var(--radius); background: var(--danger-bg); }
