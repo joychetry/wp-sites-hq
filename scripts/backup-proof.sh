@@ -9,6 +9,7 @@
 # The plugin's tests/mcp/ci.sh makes the site and stops it; this removes it. CM_MARIADB: the folder with bin/mariadbd (/usr).
 # PROOF_MB: what the uploads hold that packing can't make smaller (300). KILLS: how often the app is killed (10).
 # Linux only: the full disk is a small one in memory, in a namespace of its own. The keychain is left alone.
+# shellcheck disable=SC1091,SC2016 # the plugin's files are elsewhere, and PHP and another bash are quoted on purpose
 set -u
 if [[ -z ${PROOF_INSIDE:-} ]]; then
     : "${PLUGIN:?the checkout of the plugin}" "${ACCEPTANCE:?the built acceptance example}"
@@ -36,7 +37,7 @@ short='{state, files, tables, rows, mb: (.bytes/1048576|floor), new_mb: (.new_by
 
 # --- A site with something in it
 fixtures
-wpe 'foreach (range(1, 60) as $i) { $p = wp_insert_post(["post_title" => "Proof 🎉 $i", "post_content" => str_repeat("日本 \"q\" \\\\ é\n", 400), "post_status" => "publish"]); add_post_meta($p, "_proof", ["a" => "ü", "n" => $i]); wp_insert_comment(["comment_post_ID" => $p, "comment_content" => "c’est $i"]); }' >/dev/null
+wpe 'foreach (range(1, 60) as $i) { $p = wp_insert_post(["post_title" => "Proof 🎉 $i", "post_content" => str_repeat("日本 \"q\" \\\\ é\n", 400), "post_status" => "publish"]); add_post_meta($p, "_proof", ["a" => "ü", "n" => $i]); wp_insert_comment(["comment_post_ID" => $p, "comment_content" => "c\u{2019}est $i"]); }' >/dev/null
 sql "CREATE TABLE wp_proof_log (id bigint unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY, at datetime NOT NULL, body text) AS SELECT seq id, '2026-01-02 03:04:05' + INTERVAL seq SECOND at, REPEAT(MD5(seq), 40) body FROM seq_1_to_60000"
 mkdir -p "$U/deep/er" "$CONTENT/cache"
 MB=${PROOF_MB:-300}
@@ -118,6 +119,7 @@ for i in $(seq "${KILLS:-10}"); do
     grep -q began "$PROOF_DIR/run" || { cat "$PROOF_DIR/run"; check 'it starts again after a kill' no yes; break; }
     sleep "$wait"
     pid=$(pgrep -P "$job" -f "$ACCEPTANCE" || echo "$job")
+    # shellcheck disable=SC2086 # may be several
     kill -KILL $pid 2>/dev/null && KILLED=$((KILLED + 1))
     wait "$job" 2>/dev/null
     grep -q '"state"' "$PROOF_DIR/run" && { echo "  it was done before kill $i"; break; }
