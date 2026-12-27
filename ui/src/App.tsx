@@ -221,7 +221,7 @@ export default function App() {
   const approvals = scoped.reduce((n, s) => n + (Number(s.capabilities.pending_approvals) || 0), 0);
   // The summary looks at uptime; open problems join it, so it never calls a site healthy next to a known vulnerability.
   const open = [
-    vulnerable && `${vulnerable === 1 ? "One plugin needs" : `${vulnerable} plugins need`} a fix.`,
+    vulnerable && `${vulnerable === 1 ? "One security problem needs" : `${vulnerable} security problems need`} a fix.`,
     approvals + livePlans && `${approvals + livePlans === 1 ? "One decision waits" : `${approvals + livePlans} decisions wait`} on you.`,
   ].filter(Boolean);
   const sentence = [open.length ? lead.replace(/ healthy\.$/, " up.") : lead, rest, ...open].filter(Boolean).join(" ");

@@ -338,7 +338,7 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
             ]}
           />
         </Stat>
-        <Stat label="Vulnerable plugins" icon="shield" tone="danger" n={plugins} unit={plugins ? (plugins === 1 ? "needs a fix" : "need a fix") : "none known"}>
+        <Stat label="Vulnerable software" icon="shield" tone="danger" n={plugins} unit={plugins ? (plugins === 1 ? "needs a fix" : "need a fix") : "none known"}>
           <p className="stat-note">
             {vulns.length === 0
               ? "The last scan found none."
@@ -408,7 +408,7 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
                   }
                 >
                   {vulns.length === 1
-                    ? `On ${vulns[0].site}.${vulns[0].fixed_in ? ` Fixed in ${vulns[0].fixed_in}.` : " No fix yet."}`
+                    ? `On ${vulns[0].site}.${vulns[0].fixed_in ? ` Fixed in ${vulns[0].fixed_in}.` : vulns[0].kind === "wordpress" ? " Update WordPress." : " No fix yet."}`
                     : `On ${plural(new Set(vulns.map((v) => v.site)).size, "site")}. Security shows each one and its fix.`}
                 </Fix>
               )}

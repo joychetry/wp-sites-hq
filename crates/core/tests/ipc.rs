@@ -130,6 +130,19 @@ async fn app_takes_over_from_a_headless_core() {
     assert_eq!(status["headless"], false);
 }
 
+/// Windows frees the pipe a moment after the lock: the next core waits for it.
+#[tokio::test]
+async fn a_core_starts_right_after_the_last_one_stopped() {
+    let home = tempfile::tempdir().unwrap();
+    for _ in 0..10 {
+        let core = Core::start(home.path(), Options::default()).await.unwrap();
+        let client = raw_connect(&core.home).await;
+        ipc::call(home.path(), "status", json!(null)).await.unwrap();
+        drop(client);
+        drop(core);
+    }
+}
+
 #[tokio::test]
 async fn an_open_app_is_never_stopped_over_the_socket() {
     let home = tempfile::tempdir().unwrap();

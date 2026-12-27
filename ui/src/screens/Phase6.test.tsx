@@ -64,7 +64,7 @@ describe("Security", () => {
     expect(screen.getByRole("region", { name: "Security at a glance" })).toHaveTextContent("Sites clear0 of 2");
     expect(within(vulns).getByText("High")).toBeInTheDocument();
     expect(within(vulns).getByText("Not rated")).toBeInTheDocument();
-    expect(within(vulns).getByText("No fix yet")).toBeInTheDocument();
+    expect(within(vulns).getByText("Not known")).toBeInTheDocument();
     fireEvent.click(within(vulns).getByRole("button", { name: "Update to 10.3.0 on Alpha" }));
     expect(onPlan).toHaveBeenCalledWith("Update WooCommerce on Alpha", [
       expect.objectContaining({ from: "10.2.0", to: "10.3.0", change: { site_id: 1, action: { do: "update_plugin", plugin: WOO } } }),
@@ -86,6 +86,30 @@ describe("Security", () => {
     expect(fixOf(v, A, inv("10.2.5"))).toBeNull();
     expect(fixOf(v, A, inv(null))).toBeNull();
     expect(fixOf(report.vulnerabilities[1], A, inv("10.3.0"))).toBeNull();
+  });
+
+  test("WordPress itself is one problem, with the update that settles it when there is one", () => {
+    const wp: SecurityReport["vulnerabilities"][number] = { kind: "wordpress", id: "", name: "WordPress", installed: "7.1.3", title: "WordPress 7.1.3 has 46 known vulnerabilities", severity: null, fixed_in: "7.2", link: null };
+    const has = (update: string | null) => {
+      const i = inv("10.3.0");
+      return { ...i, inventory: { ...i.inventory, wordpress: "7.1.3", wordpress_update: update } };
+    };
+    const onPlan = vi.fn();
+    const only = (v: typeof wp) => ({ ...report, vulnerabilities: [v] });
+    const { unmount } = render(<Security sites={[A]} reports={[only(wp)]} inventory={new Map([[1, has("7.2")]])} onPlan={onPlan} />);
+    expect(screen.getByRole("heading", { name: "WordPress itself is vulnerable" })).toBeInTheDocument();
+    expect(screen.getByText("WordPress 7.1.3 has 46 known vulnerabilities.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /vulnerable plugin/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Update to 7.2 on Alpha" }));
+    expect(onPlan).toHaveBeenCalledWith("Update WordPress on Alpha", [
+      expect.objectContaining({ from: "7.1.3", to: "7.2", change: { site_id: 1, action: { do: "update_core" } } }),
+    ]);
+    unmount();
+    // The version offered has some too, or none is offered: no button, and no claim that there is no fix.
+    render(<Security sites={[A]} reports={[only({ ...wp, fixed_in: null })]} inventory={new Map([[1, has("7.1.4")]])} onPlan={onPlan} />);
+    expect(screen.queryByRole("button", { name: /^Update to/ })).toBeNull();
+    expect(screen.queryByText("No fix yet")).toBeNull();
+    expect(screen.getByText("Update WordPress to the newest version the site offers, then scan again")).toBeInTheDocument();
   });
 
   test("all clear, and scanning now", async () => {

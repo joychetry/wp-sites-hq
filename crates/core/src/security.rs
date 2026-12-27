@@ -236,6 +236,38 @@ fn vulnerabilities(kind: &str, item: &Item, data: &Value) -> Vec<Vulnerability> 
         .collect()
 }
 
+/// WordPress itself, as one problem however many the feed lists, since one update settles
+/// them. The feed is asked about one version and gives no range, so an entry without one is
+/// about that version. `None`: the answer can't be read, which is not the same as clear.
+fn wordpress(version: &str, data: &Value) -> Option<Option<Vulnerability>> {
+    let empty = Vec::new();
+    let list = match data.get("vulnerability")? {
+        Value::Null => &empty,
+        Value::Array(list) => list,
+        _ => return None,
+    };
+    let hits: Vec<&Value> = list
+        .iter()
+        .filter(|v| v["operator"].is_null() || affected(version, &v["operator"]))
+        .collect();
+    let ratings = ["critical", "high", "medium", "low"];
+    let found: Vec<String> = hits.iter().filter_map(|v| severity(&v["impact"])).collect();
+    let worst = ratings.iter().find(|r| found.iter().any(|f| f == *r));
+    Some((!hits.is_empty()).then(|| Vulnerability {
+        kind: "wordpress".into(),
+        id: String::new(),
+        name: "WordPress".into(),
+        installed: version.into(),
+        title: match hits.len() {
+            1 => format!("WordPress {version} has 1 known vulnerability"),
+            n => format!("WordPress {version} has {n} known vulnerabilities"),
+        },
+        severity: worst.map(|r| r.to_string()),
+        fixed_in: None,
+        link: None,
+    }))
+}
+
 /// A WordPress.org plugin that was closed, or not updated for two years.
 fn abandoned(item: &Item, data: &Value, now: i64) -> Option<Abandoned> {
     data["name"].as_str()?;
@@ -349,12 +381,12 @@ impl Core {
 
     async fn look_up(&self, inv: &Inventory, report: &mut Report) {
         let mut missed = 0;
-        let wordpress = inv.wordpress.as_ref().map(|v| Item {
+        let itself = inv.wordpress.as_ref().map(|v| Item {
             name: "WordPress".into(),
             version: v.clone(),
             ..Default::default()
         });
-        let items = wordpress
+        let items = itself
             .iter()
             .map(|w| ("wordpress", w))
             .chain(inv.plugins.iter().map(|p| ("plugin", p)))
@@ -365,6 +397,20 @@ impl Core {
                 _ => format!("{kind}/{}", slug(&item.id)),
             };
             match self.feed(&path).await {
+                Ok(data) if kind == "wordpress" => match wordpress(&item.version, &data) {
+                    Some(Some(mut v)) => {
+                        // The version the site is offered settles it only when that has none.
+                        if let Some(offered) = &inv.wordpress_update
+                            && let Ok(data) = self.feed(&format!("core/{offered}")).await
+                            && wordpress(offered, &data) == Some(None)
+                        {
+                            v.fixed_in = Some(offered.clone());
+                        }
+                        report.vulnerabilities.push(v);
+                    }
+                    Some(None) => {}
+                    None => missed += 1,
+                },
                 Ok(data) => {
                     report
                         .vulnerabilities
@@ -553,6 +599,123 @@ mod tests {
             vulnerabilities("plugin", &item("x", "1"), &json!({ "vulnerability": null }))
                 .is_empty()
         );
+    }
+
+    /// As WPVulnerability answers for `core/<version>`: one `uuid`, no range, often no rating.
+    fn core_answer(version: &str) -> Value {
+        let entry = |id: &str, name: &str, impact: Value| {
+            json!({ "uuid": "u", "name": version, "description": null, "impact": impact,
+                "source": [{ "id": id, "name": name, "link": format!("https://x.test/{id}") }] })
+        };
+        let list = match version {
+            "7.1.3" => json!([
+                entry(
+                    "a",
+                    "WordPress Core 6.6.0 - 7.1.3 - Stored Cross-Site Scripting",
+                    json!([])
+                ),
+                entry(
+                    "b",
+                    "WordPress Core 4.1.0 - 7.1.4 - Unauthenticated SQL Injection",
+                    json!([])
+                ),
+                entry("c", "CVE-2026-1", json!({ "cvss": { "severity": "h" } })),
+            ]),
+            "7.1.4" => {
+                json!([entry(
+                    "b",
+                    "WordPress Core 4.1.0 - 7.1.4 - Unauthenticated SQL Injection",
+                    json!([])
+                )])
+            }
+            _ => Value::Null,
+        };
+        json!({ "core": version, "link": null, "vulnerability": list })
+    }
+
+    #[test]
+    fn wordpress_is_one_problem_and_an_unreadable_answer_is_not_clear() {
+        let old = wordpress("7.1.3", &core_answer("7.1.3")).unwrap().unwrap();
+        assert_eq!(old.title, "WordPress 7.1.3 has 3 known vulnerabilities");
+        assert_eq!(
+            (old.kind.as_str(), old.severity.as_deref()),
+            ("wordpress", Some("high"))
+        );
+        let one = wordpress("7.1.4", &core_answer("7.1.4")).unwrap().unwrap();
+        assert_eq!(one.title, "WordPress 7.1.4 has 1 known vulnerability");
+        assert_eq!(one.severity, None, "no rating is made up");
+        assert_eq!(wordpress("7.2", &core_answer("7.2")), Some(None));
+        // A range, should the list ever give one, is still followed.
+        let ranged = json!({ "vulnerability": [{ "name": "x", "source": [],
+            "operator": { "max_version": "7.0", "max_operator": "lt", "unfixed": "0" } }] });
+        assert_eq!(wordpress("7.1.3", &ranged), Some(None));
+        for bad in [
+            json!({}),
+            json!({ "vulnerability": "none" }),
+            json!({ "vulnerability": 0 }),
+        ] {
+            assert_eq!(wordpress("7.1.3", &bad), None, "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_scan_finds_a_vulnerable_wordpress_and_the_update_that_settles_it() {
+        let app = axum::Router::new().route(
+            "/{kind}/{slug}/",
+            axum::routing::get(|Path((kind, slug)): Path<(String, String)>| async move {
+                let data = match kind.as_str() {
+                    "core" => core_answer(&slug),
+                    _ => json!({ "name": null, "vulnerability": null }),
+                };
+                axum::Json(json!({ "error": 0, "data": data }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let feed = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let home = tempfile::tempdir().unwrap();
+        let opts = Options {
+            feeds: Feeds {
+                vulnerabilities: feed,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let core = Core::start(home.path(), opts).await.unwrap();
+        for (runs, offered, title, fixed_in) in [
+            (
+                "7.1.3",
+                Some("7.2"),
+                Some("WordPress 7.1.3 has 3 known vulnerabilities"),
+                Some("7.2"),
+            ),
+            (
+                "7.1.3",
+                Some("7.1.4"),
+                Some("WordPress 7.1.3 has 3 known vulnerabilities"),
+                None,
+            ),
+            (
+                "7.1.4",
+                None,
+                Some("WordPress 7.1.4 has 1 known vulnerability"),
+                None,
+            ),
+            ("7.2", None, None, None),
+        ] {
+            let inv = Inventory {
+                wordpress: Some(runs.into()),
+                wordpress_update: offered.map(String::from),
+                ..Default::default()
+            };
+            let mut r = Report::default();
+            core.look_up(&inv, &mut r).await;
+            let v = r.vulnerabilities.first();
+            assert_eq!(r.vulnerabilities.len(), usize::from(title.is_some()));
+            assert_eq!(v.map(|v| v.title.as_str()), title);
+            assert_eq!(v.and_then(|v| v.fixed_in.as_deref()), fixed_in);
+            assert!(r.notes.is_empty(), "{:?}", r.notes);
+        }
     }
 
     #[test]
