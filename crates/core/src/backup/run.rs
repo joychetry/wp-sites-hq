@@ -512,8 +512,8 @@ struct Rest {
 pub(super) struct Run {
     ask: Asking,
     list_name: String,
-    /// More than a day old: the tables start over.
-    over: bool,
+    /// The tables here are this run's own, however long they take, and not what one before it left.
+    own_tables: bool,
     key: Arc<BackupKey>,
     root: PathBuf,
     /// Why a file the site lists isn't here.
@@ -526,16 +526,11 @@ pub(super) struct Run {
 }
 
 impl Run {
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one caller, right above in mod.rs"
-    )]
     pub(super) fn new(
         core: Arc<Core>,
         id: i64,
         site_id: i64,
         list_name: String,
-        over: bool,
         key: Arc<BackupKey>,
         root: PathBuf,
         stop: watch::Receiver<bool>,
@@ -543,7 +538,7 @@ impl Run {
         Self {
             ask: Asking::new(core, id, site_id, stop),
             list_name,
-            over,
+            own_tables: false,
             key,
             root,
             lost: HashMap::new(),
@@ -712,9 +707,6 @@ impl Run {
         {
             w.room = core.backups.test.lock().unwrap().room;
         }
-        if std::mem::take(&mut self.over) {
-            self.save(&mut w, vec![Record::NoTable(None)])?;
-        }
 
         self.step("list", 0);
         let first = self.ask.list(&start.roots).await?;
@@ -724,6 +716,7 @@ impl Run {
         self.step("files", bytes);
         self.read_files(&mut w, want, &first).await?;
         self.core().backup_at(id, |b| b.doing = "rows");
+        self.start_over_if_old(&mut w, &start).await?;
         self.read_tables(&mut w, &start).await?;
         // The database names files that came while it was read.
         self.step("again", 0);
@@ -889,6 +882,25 @@ impl Run {
             .failed("The site's answers didn't have what was asked for.")?;
         self.ask.shrink();
         self.ask.sleep(wait_for(self.idle)).await
+    }
+
+    /// Tables a run before this one began too long ago would be of another time of day than the rest. Asked once, right
+    /// before the tables go on, as the files may have taken long. By the site's clock alone, which dates the tables too.
+    async fn start_over_if_old(&mut self, w: &mut Writer, start: &Start) -> Go<()> {
+        if std::mem::replace(&mut self.own_tables, true) {
+            return Ok(());
+        }
+        let Some(from) = w.tables.values().map(|t| t.from).min() else {
+            return Ok(());
+        };
+        let args = |_| json!({ "root": start.roots[0], "after": null, "limit": 1 });
+        let (page, _) = self.ask.call("backup-list-files", args).await?;
+        let now = page["time"].as_i64().unwrap_or(0);
+        // Also when the clock was set back since.
+        if !(0..=super::TABLES_GO_ON_FOR).contains(&(now - from)) {
+            self.save(w, vec![Record::NoTable(None)])?;
+        }
+        Ok(())
     }
 
     async fn read_tables(&mut self, w: &mut Writer, start: &Start) -> Go<()> {

@@ -78,10 +78,50 @@ impl Setup {
     }
 
     pub(super) fn later(&self, days: i64) {
+        self.pass(days * 86_400);
+    }
+
+    fn pass(&self, seconds: i64) {
         use jiff::ToSpan;
         let mut now = self.clock.1.lock().unwrap();
-        *now = now.checked_add((days * 24).hours()).unwrap();
-        self.fake(|f| f.now += days * 86_400);
+        *now = now.checked_add(seconds.seconds()).unwrap();
+        self.fake(|f| f.now += seconds);
+    }
+
+    /// The next backup is stopped at the `n`th question for rows, and each question takes the site so many `seconds`.
+    fn stop_at(&self, core: &Arc<Core>, n: usize, seconds: i64) {
+        let (c, site) = (Arc::downgrade(core), self.id);
+        self.before(move |f, tool, _| {
+            if tool == "backup-read-rows" {
+                f.now += seconds;
+                if f.count(tool) == n {
+                    let core = c.upgrade().unwrap();
+                    let id = core
+                        .backups
+                        .busy
+                        .lock()
+                        .unwrap()
+                        .values()
+                        .find(|b| b.site_id == Some(site))
+                        .unwrap()
+                        .id;
+                    core.stop_backup(id);
+                }
+            }
+            Trick::None
+        });
+    }
+
+    /// How many tables each question for rows asked for from their start.
+    fn begun(&self) -> Vec<usize> {
+        let mut all = vec![];
+        self.fake(|f| {
+            for (_, args) in f.calls.iter().filter(|c| c.0 == "backup-read-rows") {
+                let tables = args["tables"].as_array().unwrap().iter();
+                all.push(tables.filter(|t| t["after"].is_null()).count());
+            }
+        });
+        all
     }
 }
 
@@ -294,46 +334,93 @@ async fn killed_once_anywhere_it_still_equals_an_unbroken_one() {
     assert!(at > 30, "{at}");
 }
 
+/// Every row of the site says when it was written, so a mix of two times shows.
+fn write_rows(s: &Setup, time: &str) {
+    s.fake(|f| {
+        for (name, t) in &mut f.tables {
+            for (i, row) in t.rows.iter_mut().enumerate() {
+                *row = format!("INSERT INTO `{name}` VALUES ({i},'row {i} of the {time}');\n");
+            }
+        }
+    });
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn stopping_keeps_what_is_there_and_a_day_later_the_tables_start_over() {
+async fn stopping_keeps_what_is_there_and_a_quarter_of_an_hour_later_the_tables_start_over() {
+    // The tables begin 5 minutes into the run, which is stopped 10 minutes after that: the limit counts from their start.
+    for (id, wait, over) in [(1, 300, false), (2, 301, true), (3, -601, true)] {
+        let (s, core) = Setup::new().await;
+        write_rows(&s, "morning");
+        s.stop_at(&core, 3, 300);
+        let b = made(&core, s.id).await;
+        assert_eq!((b.id, b.state.as_str()), (1, "stopped"), "{id}");
+        assert!(core.check_backup(1).is_err(), "nothing to check yet");
+        let morning = on_site(&s);
+        write_rows(&s, "evening");
+        s.pass(wait);
+        s.before(|_, _, _| Trick::None);
+        let b = made(&core, s.id).await;
+        assert_eq!((b.id, b.state.as_str()), (1, "complete"), "{id}");
+        let (files, tables) = contents(&core, &b);
+        assert_eq!(files, on_site(&s).0, "{id}");
+        s.fake(|f| assert_eq!(f.count("backup-read-files"), 0, "{id}: no file twice"));
+        assert_eq!(s.begun()[0] == 11, over, "{id}: {:?}", s.begun());
+        if over {
+            assert_eq!(tables, on_site(&s).1, "{id}: all of one time");
+        } else {
+            assert_eq!(
+                tables["wp_users"], morning.1["wp_users"],
+                "{id}: it went on"
+            );
+        }
+    }
+}
+
+/// The limit is for what a run before left. The files of the run that goes on count, its own tables don't.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_that_take_long_age_the_tables_before_them() {
     let (s, core) = Setup::new().await;
-    let c = Arc::downgrade(&core);
-    s.before(move |f, tool, _| {
-        if tool == "backup-read-rows" && f.count(tool) == 3 {
-            c.upgrade().unwrap().stop_backup(1);
-        }
-        Trick::None
-    });
-    let b = made(&core, s.id).await;
-    assert_eq!((b.id, b.state.as_str()), (1, "stopped"));
-    assert!(core.check_backup(1).is_err(), "nothing to check yet");
-    // The same day: no file twice, and the tables go on.
-    s.before(|_, _, _| Trick::None);
-    let b = made(&core, s.id).await;
-    assert_eq!((b.id, b.state.as_str()), (1, "complete"));
-    assert_eq!(contents(&core, &b), on_site(&s));
-    s.fake(|f| {
-        assert_eq!(f.count("backup-read-files"), 0);
-        let first = f.calls.iter().find(|c| c.0 == "backup-read-rows").unwrap();
-        assert!(first.1["tables"].as_array().unwrap().len() < 11);
-    });
-    // Two days: rows of then and now don't mix.
-    let c = Arc::downgrade(&core);
-    s.before(move |f, tool, _| {
-        if tool == "backup-read-rows" && f.count(tool) == 3 {
-            c.upgrade().unwrap().stop_backup(2);
-        }
-        Trick::None
-    });
+    s.stop_at(&core, 3, 0);
     assert_eq!(made(&core, s.id).await.state, "stopped");
-    s.later(2);
-    s.before(|_, _, _| Trick::None);
-    let b = made(&core, s.id).await;
-    assert_eq!((b.id, b.state.as_str()), (2, "complete"));
-    s.fake(|f| {
-        let first = f.calls.iter().find(|c| c.0 == "backup-read-rows").unwrap();
-        assert_eq!(first.1["tables"].as_array().unwrap().len(), 11);
+    s.fake(|f| f.write("wp-content/uploads/new.jpg", vec![7; 100]));
+    s.before(|f, tool, _| {
+        if tool == "backup-read-files" {
+            f.now += 1000;
+        }
+        Trick::None
     });
+    assert_eq!(made(&core, s.id).await.state, "complete");
+    assert_eq!(s.begun()[0], 11);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_database_stopped_again_and_again_still_ends_and_takes_no_more_room() {
+    let (whole, core) = Setup::new().await;
+    let unbroken = made(&core, whole.id).await;
+    let (s, core) = Setup::new().await;
+    // Each answer takes longer than the limit, and so does each stop.
+    for n in [6, 2, 4, 3] {
+        s.stop_at(&core, n, 1000);
+        assert_eq!(made(&core, s.id).await.state, "stopped");
+        assert_eq!(s.begun()[0], 11);
+    }
+    s.stop_at(&core, usize::MAX, 1000);
+    let b = made(&core, s.id).await;
+    assert_eq!((b.id, b.state.as_str()), (1, "complete"), "{}", b.message);
+    assert_eq!(contents(&core, &b), on_site(&s));
+    let begun = s.begun();
+    assert_eq!(
+        begun.iter().filter(|n| **n == 11).count(),
+        1,
+        "over once, then on to the end: {begun:?}"
+    );
+    // The notes and packs of five runs, but no row twice.
+    let packs = |b: &Backup| -> u64 {
+        let dir = std::path::Path::new(&b.folder).join("packs");
+        let all = std::fs::read_dir(dir).unwrap();
+        all.map(|e| e.unwrap().metadata().unwrap().len()).sum()
+    };
+    assert_eq!(packs(&b), packs(&unbroken));
 }
 
 #[tokio::test(flavor = "multi_thread")]

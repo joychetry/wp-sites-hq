@@ -1000,7 +1000,12 @@ impl Writer {
             #[cfg(test)]
             room: None,
         };
+        // Also of tables that were started over since: the same rows aren't stored twice.
+        let mut rows: Vec<Piece> = vec![];
         for r in frames.into_iter().flatten() {
+            if let Record::Rows { table, .. } = &r {
+                rows.extend(&table.pieces);
+            }
             w.apply(r);
         }
         let mut known = HashMap::new();
@@ -1024,7 +1029,7 @@ impl Writer {
         for p in w.files.values().flat_map(|f| &f.pieces) {
             learn(&w.packs, Kind::File, p, &names);
         }
-        for p in w.tables.values().flat_map(|t| &t.pieces) {
+        for p in &rows {
             learn(&w.packs, Kind::Rows, p, &names);
         }
         let (mut before, mut before_packs) = (HashMap::new(), vec![]);

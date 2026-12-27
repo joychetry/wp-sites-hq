@@ -50,8 +50,10 @@ const SETTINGS: &str = "backups";
 const DAY: i64 = 86_400;
 /// Everything in a site's newest backup is read back this often.
 const READ_ALL_EVERY: i64 = 30 * DAY;
-/// An unfinished backup older than this starts over, with the content it has.
+/// An unfinished backup older than this counts as one of the day it goes on.
 const GOES_ON_FOR: i64 = DAY;
+/// Going on after a stop, the database starts over when its first table was begun longer ago than this.
+const TABLES_GO_ON_FOR: i64 = 15 * 60;
 const MOVES: &str = "The backup folder is being moved. Wait until that is done.";
 const NO_BACKUP: &str = "Not run: the backup before it ";
 const NEEDS_PLUGIN: &str = "Backups need the WP Sites HQ plugin on the site.";
@@ -565,7 +567,7 @@ impl Core {
         })?;
         // One in a folder that isn't used any more can't go on.
         old.retain(|b| b.folder.is_empty() || Path::new(&b.folder).parent() == Some(&*root));
-        let (id, name, over) = match old.into_iter().next() {
+        let (id, name) = match old.into_iter().next() {
             Some(b) => {
                 // Also when the clock was set back since.
                 let over = !(0..=GOES_ON_FOR).contains(&(now - b.started_at));
@@ -577,7 +579,7 @@ impl Core {
                         params![b.id, site.name, site.url, over, now, why],
                     )
                 })?;
-                (b.id, b.list, over)
+                (b.id, b.list)
             }
             None => {
                 let name = store::random_name();
@@ -589,7 +591,7 @@ impl Core {
                     )?;
                     Ok(c.last_insert_rowid())
                 })?;
-                (id, name, false)
+                (id, name)
             }
         };
         let (stop, stopped) = watch::channel(false);
@@ -600,7 +602,7 @@ impl Core {
         self.backups_changed();
         let core = self.clone();
         self.on_its_own_thread(id, async move {
-            run::Run::new(core, id, site_id, name, over, key, root, stopped)
+            run::Run::new(core, id, site_id, name, key, root, stopped)
                 .go()
                 .await;
         });
