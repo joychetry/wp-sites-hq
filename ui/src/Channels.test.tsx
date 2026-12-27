@@ -96,6 +96,18 @@ test("a known mail provider fills the server in, and what was typed by hand stay
   expect(screen.getByLabelText("Server")).toHaveValue("mail.example.com");
 });
 
+test("Microsoft's end of password sign-in is said before anything is sent", async () => {
+  await show([]);
+  click("Add email");
+  type("From", "joe@hotmail.com");
+  expect(screen.getByLabelText("Server")).toHaveValue("smtp-mail.outlook.com");
+  expect(screen.getByText(/Outlook.com no longer lets apps like this one sign in with a password/)).toBeInTheDocument();
+  type("From", "joe@example.com");
+  expect(screen.queryByText(/Outlook.com/)).toBeNull();
+  type("Server", "SMTP.office365.com ");
+  expect(screen.getByText(/works only if whoever runs yours still allows it/)).toBeInTheDocument();
+});
+
 test("email is saved after its test, with all kinds as all", async () => {
   const calls = await show([]);
   click("Add email");

@@ -45,8 +45,10 @@ const PROVIDERS: [RegExp, Provider][] = [
   [/^(icloud|me|mac)\.com$/, { host: "smtp.mail.me.com", port: 587, note: "Apple needs an app-specific password here, not your normal one." }],
   [/^(yahoo\.[a-z.]+|ymail\.com)$/, { host: "smtp.mail.yahoo.com", port: 465, note: "Yahoo needs an app password here, not your normal one." }],
   [/^fastmail\.(com|fm)$/, { host: "smtp.fastmail.com", port: 465, note: "Fastmail needs an app password here, not your normal one." }],
-  [/^(outlook|hotmail|live|msn)\.com$/, { host: "smtp-mail.outlook.com", port: 587, note: "Microsoft no longer takes a password for most mail accounts. If the test is refused, use another mail server." }],
+  [/^(outlook|hotmail|live|msn)\.com$/, { host: "smtp-mail.outlook.com", port: 587, note: "Outlook.com no longer lets apps like this one sign in with a password. Use another mail server, Slack or Discord." }],
 ];
+// A business address doesn't show whose server it is; the server's name does.
+const MICROSOFT_365: Provider = { host: "smtp.office365.com", port: 587, note: "Microsoft 365 is ending password sign-in for sending mail. It works only if whoever runs yours still allows it." };
 const providerOf = (from: string) => {
   const domain = from.split("@")[1]?.trim().toLowerCase() ?? "";
   return PROVIDERS.find(([is]) => is.test(domain))?.[1];
@@ -202,7 +204,7 @@ function Form({ of, onClose, onSaved }: { of: Channel | ChannelKind; onClose: ()
     says.current?.scrollIntoView?.({ block: "nearest" });
   }, [error]);
 
-  const provider = mail ? providerOf(s.from) : undefined;
+  const provider = !mail ? undefined : s.host.trim().toLowerCase() === MICROSOFT_365.host ? MICROSOFT_365 : providerOf(s.from);
   // The server and user name follow the address until someone types their own.
   const from = (v: string) => {
     const before = providerOf(s.from);
