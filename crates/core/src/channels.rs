@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Alerts outside the app: by email through the person's own mail server, or to a Slack or
 //! Discord webhook of theirs. Straight from this computer, with nothing of ours in between.
 //!
