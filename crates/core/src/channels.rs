@@ -2935,7 +2935,17 @@ mod tests {
                 if f.file_type().unwrap().is_dir() {
                     folders.push(f.path());
                 } else if f.file_type().unwrap().is_file() {
-                    let bytes = std::fs::read(f.path()).unwrap();
+                    let bytes = match std::fs::read(f.path()) {
+                        Ok(b) => b,
+                        // Windows keeps others out of the bytes the core has locked (error 33). These
+                        // two hold no text of ours, and the other systems do read them here.
+                        Err(e) if cfg!(windows) && e.raw_os_error() == Some(33) => {
+                            let name = f.file_name().to_string_lossy().into_owned();
+                            assert!(name == "core.lock" || name.ends_with("-shm"), "{name}: {e}");
+                            continue;
+                        }
+                        Err(e) => panic!("{:?}: {e}", f.path()),
+                    };
                     for s in secrets {
                         let found = bytes.windows(s.len()).any(|b| b == s.as_bytes());
                         assert!(!found, "{s} in {:?}", f.path());
