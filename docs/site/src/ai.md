@@ -20,7 +20,8 @@ on your PATH.
 
 | | Allowed? |
 |---|---|
-| Read any site with Classic Monks | Yes |
+| Read any site with Classic Monks | Yes, with the tools of WP Sites HQ and Classic Monks |
+| Use a tool that another plugin adds, also to read | Only with the agents' own sign-in: you turned on agent access for that site, and the site allows that plugin for the connection "WP Sites HQ (AI agents)". Classic Monks has that setting in its list of connections; the WP Sites HQ plugin alone has none yet, so there agents can't use such tools |
 | Change one site | Only if you turned on agent access for that site (AI > Agent access), and the site asks you to approve each change. Not updates or rollbacks |
 | Update or roll back a plugin, a theme or WordPress, on one site or many | Only as a plan you confirm in the app. A single-site call is refused |
 | Change many sites | It can only propose a plan. The plan waits under AI > Plans to confirm and runs only when you click Confirm in the app. No tool can confirm it |
