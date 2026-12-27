@@ -6,7 +6,6 @@
 //! flags or environment variables.
 
 use std::collections::HashMap;
-use std::error::Error as _;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -508,6 +507,10 @@ fn explain(err: &reqwest::Error) -> &'static str {
 
 /// Walk the error chain to the rustls error, if there is one.
 fn rustls_error(err: &reqwest::Error) -> Option<&rustls::Error> {
+    tls_cause(err)
+}
+
+pub(crate) fn tls_cause(err: &dyn std::error::Error) -> Option<&rustls::Error> {
     let mut cur: Option<&(dyn std::error::Error + 'static)> = err.source();
     while let Some(e) = cur {
         if let Some(tls) = e.downcast_ref::<rustls::Error>() {

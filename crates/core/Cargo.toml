@@ -17,6 +17,8 @@ getrandom = "0.3"
 # Update windows are in this computer's time zone, daylight saving included.
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tz-fat", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 keyring-core = "1"
+# Alerts by email. The TLS features are what reqwest already brings, so there is one TLS stack.
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "hostname", "tokio1-rustls", "rustls-platform-verifier", "aws-lc-rs"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "charset", "system-proxy", "json", "form", "query"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false }
