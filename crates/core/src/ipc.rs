@@ -185,7 +185,11 @@ fn agent_error(e: crate::connect::SiteError) -> RpcError {
     use crate::connect::SiteError;
     let code = match &e {
         SiteError::NeedsApproval { .. } => "approval_required",
-        SiteError::Plain(m) if m == crate::fleet::NO_AGENT_ACCESS => "no_agent_access",
+        SiteError::Plain(m)
+            if m == crate::fleet::NO_AGENT_ACCESS || m == crate::agents::OTHER_PLUGINS_TOOL =>
+        {
+            "no_agent_access"
+        }
         _ => "site",
     };
     RpcError::new(code, e.to_string())

@@ -73,7 +73,9 @@ impl Outcome {
         match r {
             Ok(_) => (Outcome::Done, String::new()),
             Err(e @ SiteError::NeedsApproval { .. }) => (Outcome::Waiting, e.to_string()),
-            Err(SiteError::Plain(m)) if m == crate::fleet::NO_AGENT_ACCESS => {
+            Err(SiteError::Plain(m))
+                if m == crate::fleet::NO_AGENT_ACCESS || m == crate::agents::OTHER_PLUGINS_TOOL =>
+            {
                 (Outcome::Refused, m.clone())
             }
             Err(e) => (Outcome::Failed, e.to_string()),

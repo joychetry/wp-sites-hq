@@ -92,7 +92,8 @@ claude mcp add wp-sites-hq -- wpshq mcp
 or in an MCP config file: `{"mcpServers": {"wp-sites-hq": {"command": "wpshq", "args": ["mcp"]}}}`.
 
 Five tools: `sites_list`, `site_describe`, `run_ability`, `plan_changes`,
-`plan_status`. Agents read every site. A change on one site needs AI agent
+`plan_status`. Agents read every site. Tools that other plugins add run
+with the agents' own sign-in, also to read. A change on one site needs AI agent
 access for that site (turned on in the app, under AI) and the site's own
 approval. Changes on many sites become a plan that runs only after you
 confirm it in the app; no tool can confirm it.
