@@ -214,6 +214,8 @@ pub struct List {
     /// The site's `database`: server, version, charset, and `session`, the statements that set up a session to load it.
     pub database: serde_json::Value,
     pub roots: serde_json::Value,
+    /// The site's `people` when the backup began: its administrators and the last user id.
+    pub people: serde_json::Value,
     pub packs: Vec<String>,
     pub files: Vec<FileEntry>,
     pub folders: Vec<FolderEntry>,

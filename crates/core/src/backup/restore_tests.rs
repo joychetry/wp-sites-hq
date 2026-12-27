@@ -161,7 +161,11 @@ async fn a_restore_brings_the_site_back_and_undo_takes_it_away_again() {
     let look = t.core.look_at_restore(t.backup).await.unwrap();
     assert_eq!((look.files, look.tables), (35, 11));
     let g = look.gained.unwrap();
-    assert_eq!((g.orders, g.comments, g.users), (Some(3), 12, 1));
+    assert_eq!(
+        (g.orders, g.comments, g.users, g.media),
+        (Some(3), 12, 1, 2)
+    );
+    assert_eq!(g.admins, ["new"]);
     let mut since = None;
     t.s.fake(|f| {
         since = f
@@ -187,8 +191,8 @@ async fn a_restore_brings_the_site_back_and_undo_takes_it_away_again() {
     t.is(&t.good, "restored");
     let r = t.row(id);
     assert!(r.until > t.core.now() + 23 * 3600 && r.until <= t.core.now() + DAY);
-    let g = t.core.restore_gained(id).await.unwrap().unwrap();
-    assert_eq!((g.posts, g.comments, g.orders), (1, 2, None));
+    let g = t.core.look_at_undo(id).await.unwrap().gained.unwrap();
+    assert_eq!((g.posts, g.comments, g.orders, g.media), (1, 2, None, 1));
 
     t.core.undo_restore(id).unwrap();
     // Twice, as people press.
@@ -682,8 +686,16 @@ async fn nothing_else_runs_on_a_site_until_its_restore_is_finished() {
         (crate::fleet::ItemState::Skipped, IN_THE_WAY)
     );
 
-    // Halfway nothing tells of a site that is down, and agents keep off it.
+    // Agents still read it, and change nothing an undo would lose.
     assert!(!t.core.restore_at_work(t.s.id));
+    let agent = async |tool| {
+        let said = t.core.agent_call(&t.s.site.url, tool, json!({})).await;
+        said.map_or_else(|e| e.to_string(), |_| String::new())
+    };
+    assert_ne!(agent("get-posts").await, super::restore::AGENTS_WAIT);
+    assert_eq!(agent("create-post").await, super::restore::AGENTS_WAIT);
+
+    // Halfway nothing tells of a site that is down, and agents keep off it.
     t.s.fake(|f| {
         f.on_knock = Some(Box::new(|f, ask| {
             if ask["do"] == "undo" && f.work.as_ref().unwrap().phase == 'R' {
@@ -720,11 +732,15 @@ async fn nothing_else_runs_on_a_site_until_its_restore_is_finished() {
 async fn a_day_later_it_is_kept_by_itself() {
     let t = Shop::new().await;
     let id = t.begun().await;
-    t.s.later(1);
+    assert!(t.row(id).well && t.row(id).reach);
+    t.s.fake(|f| assert!(f.work.as_ref().unwrap().good));
+    // The app was closed over the end, and the site is asked all the same.
+    t.s.later(3);
     t.core.end_old_restores();
+    idle(&t.core).await;
     assert_eq!(t.row(id).state, "kept");
+    t.nothing_left();
     // A little before, the app tells the site.
-    t.s.fake(|f| (f.work, f.door) = (None, None));
     damage_again(&t.s, &t.bad);
     let id = t.begun().await;
     t.core.end_old_restores();
@@ -901,4 +917,199 @@ async fn no_other_way_leads_to_a_restore() {
     }
     t.s.fake(|f| assert!(f.knocks.is_empty()));
     assert_eq!(t.row(id).state, "ready");
+}
+
+/// The home page is broken after the restore, and nobody presses anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_with_something_wrong_is_never_kept_by_itself() {
+    let t = Shop::new().await;
+    t.s.site.state().home_status = 500;
+    let id = t.begun().await;
+    let r = t.row(id);
+    assert!(!r.well && r.reach && r.state == "ready", "{}", r.message);
+    assert!(r.message.contains("doesn't load as it should"));
+    t.s.later(3);
+    t.core.end_old_restores();
+    idle(&t.core).await;
+    assert_eq!(t.row(id).state, "ready");
+    t.s.fake(|f| assert!(f.work.as_ref().is_some_and(|w| !w.good)));
+    let log = serde_json::to_string(&t.core.activity_log(None).unwrap()).unwrap();
+    assert!(!log.contains("24 hours"), "{log}");
+
+    // A person looks again when it is mended. Then it may.
+    t.s.site.state().home_status = 200;
+    t.core.continue_restore(id).unwrap();
+    idle(&t.core).await;
+    assert!(t.row(id).well && t.row(id).message.is_empty());
+    t.s.fake(|f| assert!(f.work.as_ref().unwrap().good));
+
+    // And one that stayed open can still be undone, days later.
+    t.s.site.state().home_status = 500;
+    t.core.undo_restore(id).unwrap();
+    idle(&t.core).await;
+    t.s.fake(|f| f.now = fake::NOW + 86_400);
+    let id = t.begun().await;
+    t.s.later(3);
+    t.core.undo_restore(id).unwrap();
+    idle(&t.core).await;
+    assert_eq!(t.row(id).state, "undone", "{}", t.row(id).message);
+    t.is(&t.bad, "undone after days");
+}
+
+/// The restored files can shut the file through which Undo works.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_says_when_undo_cant_be_reached() {
+    let t = Shop::new().await;
+    t.s.fake(|f| {
+        f.on_knock = Some(Box::new(|f, _| match &f.work {
+            Some(w) if w.phase == 'S' => Knock::Status(500),
+            _ => Knock::None,
+        }));
+    });
+    let id = t.begun().await;
+    let r = t.row(id);
+    assert_eq!(r.state, "ready", "{}", r.message);
+    assert!(!r.reach && !r.well);
+    assert!(r.message.contains("Undo can't be reached"), "{}", r.message);
+    assert!(r.message.contains(".htaccess") && r.message.contains("Check again"));
+    let log = serde_json::to_string(&t.core.activity_log(None).unwrap()).unwrap();
+    assert!(!log.contains("24 hours"), "{log}");
+    assert!(t.core.look_at_undo(id).await.is_err());
+
+    t.s.fake(|f| f.on_knock = None);
+    t.core.continue_restore(id).unwrap();
+    idle(&t.core).await;
+    let r = t.row(id);
+    assert!(r.reach && r.well && r.message.is_empty(), "{}", r.message);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_is_kept_only_when_the_site_said_so() {
+    let t = Shop::new().await;
+    let id = t.begun().await;
+    let secret = || {
+        let name = super::restore::secret_name(id);
+        t.core.open_named::<String>(&name).unwrap()
+    };
+    t.s.later(2);
+    // Neither its file nor its connector answers.
+    t.s.fake(|f| f.on_knock = Some(Box::new(|_, _| Knock::Status(500))));
+    t.core.end_old_restores();
+    idle(&t.core).await;
+    let r = t.row(id);
+    assert_eq!((&*r.step, &*r.state), ("keep", "stopped"));
+    assert!(r.message.contains("hasn't confirmed"), "{}", r.message);
+    assert!(secret().is_some() && t.core.restore_open(t.s.id));
+
+    // The file is gone, and the connector says no more than that it is down.
+    t.s.fake(|f| (f.on_knock, f.door) = (None, None));
+    t.s.before(|_, tool, _| match tool {
+        "restore-begin" => fake::Trick::Status(500),
+        _ => fake::Trick::None,
+    });
+    t.core.continue_restore(id).unwrap();
+    idle(&t.core).await;
+    assert_eq!(t.state(id), ("keep".into(), "stopped".into()));
+    assert!(secret().is_some());
+
+    // The old copy is still there, and PHP needs a while to forget one of its files.
+    t.s.fake(|f| (f.before, f.waits) = (None, 2));
+    t.core.continue_restore(id).unwrap();
+    idle(&t.core).await;
+    assert_eq!(t.row(id).state, "kept", "{}", t.row(id).message);
+    t.nothing_left();
+    t.is(&t.good, "kept");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_database_cant_keep_stops_it_and_files_alone_go() {
+    for (ties, says) in [
+        (
+            json!({ "tables": ["crm_orders"], "triggers": [] }),
+            "point into this site's: crm_orders.",
+        ),
+        (
+            json!({ "tables": [], "triggers": [{ "name": "stock", "table": "wp_big" }] }),
+            "have triggers: stock on wp_big.",
+        ),
+    ] {
+        let t = Shop::new().await;
+        t.s.fake(|f| f.ties = ties);
+        let look = t.core.look_at_restore(t.backup).await.unwrap();
+        assert!(look.files_only.contains(says), "{}", look.files_only);
+        for what in [What::Everything, What::Database] {
+            let id = t
+                .core
+                .start_restore(t.backup, what, false, &t.name())
+                .unwrap();
+            idle(&t.core).await;
+            let m = t.row(id).message;
+            assert!(m.contains(says) && m.contains("Nothing was changed"), "{m}");
+            t.s.fake(|f| assert!(!f.knocks.iter().any(|k| k == "put" || k == "rows")));
+        }
+        t.is(&t.bad, "refused");
+        let id = t
+            .core
+            .start_restore(t.backup, What::Files, false, &t.name());
+        idle(&t.core).await;
+        assert_eq!(t.row(id.unwrap()).state, "ready");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_names_the_administrators_who_come_back() {
+    let t = Shop::new().await;
+    let none: Option<Vec<String>> = Some(vec![]);
+    let returning = async || t.core.look_at_restore(t.backup).await.unwrap().returning;
+    assert_eq!(returning().await, none);
+    // Demoted or deleted since, and somebody else has the number now.
+    t.s.fake(|f| f.people = json!({ "last": 9, "admins": [{ "id": 1, "login": "eve" }] }));
+    assert_eq!(returning().await, Some(vec!["ada".into()]));
+    let mut asked = Value::Null;
+    t.s.fake(|f| {
+        asked = f.calls.iter().rfind(|c| c.0 == "backup-start").unwrap().1["last_user"].clone()
+    });
+    assert_eq!(asked, 7, "users since are counted by number");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_names_what_it_leaves_and_waits_for_an_update() {
+    let t = Shop::new().await;
+    let id = t.begun().await;
+    let changed = async || t.core.look_at_undo(id).await.unwrap().changed.unwrap();
+    assert!(changed().await.is_empty(), "{:?}", changed().await);
+    t.s.fake(|f| {
+        f.now += 60;
+        f.write("wp-content/plugins/shop/shop.php", b"2".to_vec());
+        f.write("wp-content/plugins/shop/a.php", b"2".to_vec());
+        f.write("wp-content/uploads/new.jpg", b"2".to_vec());
+        f.write("wp-includes/version.php", b"2".to_vec());
+        f.write("notes.txt", b"2".to_vec());
+        // The restore put it there, so the undo takes it back.
+        f.write("wp-content/themes/x/style.css", b"2".to_vec());
+    });
+    assert_eq!(
+        changed().await,
+        [
+            "WordPress itself",
+            "files in uploads",
+            "notes.txt",
+            "the plugin shop"
+        ]
+    );
+    t.s.fake(|f| {
+        f.on_knock = Some(Box::new(|_, ask| match ask["do"] == "undo" {
+            true => Knock::Error("updating", ""),
+            false => Knock::None,
+        }));
+    });
+    t.core.undo_restore(id).unwrap();
+    idle(&t.core).await;
+    let r = t.row(id);
+    assert_eq!((&*r.step, &*r.state), ("check", "ready"));
+    assert!(r.message.contains("being updated"), "{}", r.message);
+    t.s.fake(|f| f.on_knock = None);
+    t.core.undo_restore(id).unwrap();
+    idle(&t.core).await;
+    assert_eq!(t.row(id).state, "undone");
 }

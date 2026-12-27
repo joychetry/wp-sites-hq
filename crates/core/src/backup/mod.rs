@@ -45,7 +45,7 @@ use store::{SiteStore, StoreError};
 
 pub use opened::Opened;
 pub use plan::{Every, Keep, Plan, SitePlan};
-pub use restore::{Gained, Restore, RestoreLook, What};
+pub use restore::{Gained, Restore, RestoreLook, UndoLook, What};
 pub use run::Look;
 
 /// The vault's name of the one key. Not `site:<id>:…`: a removed site's backups stay readable.

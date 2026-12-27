@@ -71,6 +71,12 @@ pub struct Site {
     pub free: u64,
     /// Visitors see the maintenance page.
     pub maintenance: bool,
+    /// Who is an administrator, and the last user's number.
+    pub people: Value,
+    /// Tables and triggers a restore of the database would break.
+    pub ties: Value,
+    /// So often `keep` asks for some time.
+    pub waits: u32,
     /// Where `restore-begin` says its file is, if not at the site's own address.
     pub other_address: Option<&'static str>,
 }
@@ -106,6 +112,9 @@ impl Default for Site {
             on_knock: None,
             free: 1 << 40,
             maintenance: false,
+            people: json!({ "last": 7, "admins": [{ "id": 1, "login": "ada" }] }),
+            ties: json!({ "tables": [], "triggers": [] }),
+            waits: 0,
             other_address: None,
         };
         s.put("wp-config.php", b"<?php // DB_PASSWORD".to_vec());
@@ -232,7 +241,9 @@ impl Site {
             "tables": tables,
             "limits": { "seconds": 15, "memory": 1 << 27, "chunk": self.chunk },
             "left_out": self.left_out,
-            "gained": args["since"].as_i64().map(|_| json!({ "posts": 0, "comments": 12, "orders": 3, "users": 1 })),
+            "people": self.people,
+            "ties": args["since"].as_i64().map(|_| self.ties.clone()),
+            "gained": args["since"].as_i64().map(|_| json!({ "posts": 0, "media": 2, "comments": 12, "orders": 3, "users": 1, "admins": ["new"] })),
         })
     }
 
@@ -363,9 +374,13 @@ pub struct Work {
     /// By number: what it wants next, its rows, and whether it is whole.
     pub loaded: BTreeMap<u64, (u64, Table, bool)>,
     pub phase: char,
+    /// The app said that the site is well.
+    pub good: bool,
     /// Files and tables before the switch.
     before: Option<Had>,
     half: bool,
+    /// When it was switched.
+    since: i64,
 }
 
 /// What a request to the door gets instead of its answer.
@@ -405,7 +420,10 @@ impl Site {
     /// A request to a file of this name: the status and the answer. 0: none at all.
     pub fn knock(&mut self, name: &str, secret: &str, body: &[u8], base: &str) -> (u16, Value) {
         let sha = super::keys::hex(&Sha256::digest(secret));
-        if self.door.as_ref().is_some_and(|d| self.now >= d.expires_at) {
+        let may_end = |w: &Work| w.phase == '0' || w.phase == 'S' && w.good;
+        if self.door.as_ref().is_some_and(|d| self.now >= d.expires_at)
+            && self.work.as_ref().is_none_or(may_end)
+        {
             self.door = None;
         }
         if !self
@@ -452,12 +470,31 @@ impl Site {
         Ok(match what {
             "look" => json!({
                 "php": "8.4.1", "database": "11.4", "url": base, "free": self.free, "not_writable": [], "other_disk": [],
-                "rename": true, "updating": false, "zlib": true, "body": 1 << 20, "time": now,
+                "rename": true, "updating": false, "zlib": true, "body": 1 << 20, "time": now, "ties": self.ties,
             }),
             "state" => {
-                let gained = json!({ "posts": 1, "comments": 2, "orders": null, "users": 0 });
-                json!({ "phase": phase.to_string(), "since": now, "time": now, "free": self.free,
+                let work = self.work.as_ref().unwrap();
+                let gained = json!({ "posts": 1, "media": 1, "comments": 2, "orders": null, "users": 0, "admins": [] });
+                json!({ "phase": phase.to_string(), "since": work.since, "time": now, "free": self.free, "good": work.good,
                         "gained": if phase == 'S' { gained } else { Value::Null } })
+            }
+            "good" => {
+                if phase != 'S' {
+                    return Err("not_switched");
+                }
+                self.work.as_mut().unwrap().good = ask["is"] == true;
+                json!({ "done": true })
+            }
+            "stays" => {
+                let work = self.work.as_ref().unwrap();
+                let plan = String::from_utf8(work.parts["files"].clone()).unwrap();
+                let plan: Vec<Value> = plan
+                    .lines()
+                    .map(|l| serde_json::from_str(l).unwrap())
+                    .collect();
+                let all = ask["items"].as_array().unwrap().iter();
+                let stays: Vec<_> = all.map(|i| plan.iter().all(|l| l["p"] != i["p"])).collect();
+                json!({ "stays": stays })
             }
             "compare" => {
                 let work = self.work.as_ref().unwrap();
@@ -526,6 +563,11 @@ impl Site {
                     } else {
                         "switched"
                     });
+                }
+                if what == "keep" && self.waits > 0 {
+                    self.waits -= 1;
+                    self.work.as_mut().unwrap().phase = 'K';
+                    return Ok(json!({ "done": false, "wait": 300 }));
                 }
                 self.work = None;
                 self.door = None;
@@ -642,7 +684,7 @@ impl Site {
                 _ => {}
             }
         }
-        (work.half, work.phase) = (false, 'S');
+        (work.half, work.phase, work.since) = (false, 'S', self.now);
         self.maintenance = false;
         Ok(json!({ "done": true }))
     }

@@ -20,6 +20,8 @@ CREATE TABLE restores (
     started_at  INTEGER NOT NULL,
     switched_at INTEGER,
     ended_at    INTEGER,
+    well        INTEGER NOT NULL DEFAULT 0,  -- the check after the switch was good, and the site knows: it may be kept by itself
+    reach       INTEGER NOT NULL DEFAULT 1,  -- its file answered after the switch, so it can be undone
     message     TEXT NOT NULL DEFAULT ''
 ) STRICT;
 -- One at a time for a site.

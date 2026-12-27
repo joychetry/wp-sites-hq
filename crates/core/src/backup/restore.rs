@@ -49,13 +49,16 @@ const PATIENCE: u32 = if cfg!(test) { 20 } else { 600 };
 
 pub(crate) const IN_THE_WAY: &str =
     "A restore of this site isn't finished yet. Finish it under Backups first.";
-pub(crate) const AGENTS_WAIT: &str = "This site is being restored. Try again when that is done.";
+pub(crate) const AGENTS_WAIT: &str = "This site is being restored. Agents can go on when the restore is kept or undone in WP Sites HQ.";
 const OLD_PLUGIN: &str = "This site's plugin can't restore yet. Update WP Sites HQ on the site.";
 const BLOCKED: &str = "The site's server doesn't let the file through which a restore works answer. A security plugin or the hosting may block new PHP files.";
 const CLOSED: &str = "WP Sites HQ was closed.";
 const LEFT: &str = "The site didn't answer, so what the restore put there is still on its disk. The site deletes it by itself within two days.";
 const RAN_OUT: &str =
     "The site ended this restore by itself after 24 hours. Have a look at the site.";
+const UNREACHED: &str = "Undo can't be reached: the file on the site through which it works doesn't answer. A restored .htaccess or .user.ini, or a security plugin, may block it. Rename that file on the server, for example over FTP, then choose Check again.";
+const NOT_CONFIRMED: &str = "The site hasn't confirmed that the restore is kept, so it stays open here. What was there before the restore may still be on the site and take room.";
+const UNDO_LATER: &str = "WordPress or a plugin is being updated on the site right now. Undo the restore when that is done.";
 const UNTOUCHED: &str = "Nothing was changed on the site.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,10 +84,67 @@ impl What {
 #[serde(default)]
 pub struct Gained {
     pub posts: u64,
+    pub media: u64,
     pub comments: u64,
     /// `None`: no shop.
     pub orders: Option<u64>,
     pub users: u64,
+    /// Those of the users who are administrators.
+    pub admins: Vec<String>,
+}
+
+/// What a restore of the database would break for good, so it isn't done.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ties {
+    /// Tables of other programs that point into the site's.
+    pub tables: Vec<String>,
+    pub triggers: Vec<Trigger>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Trigger {
+    pub name: String,
+    pub table: String,
+}
+
+impl Ties {
+    fn of(said: &Value) -> Self {
+        serde_json::from_value(said["ties"].clone()).unwrap_or_default()
+    }
+
+    /// Why the database can't be restored. Empty: it can.
+    fn text(&self) -> String {
+        let mut out = String::new();
+        if !self.tables.is_empty() {
+            out = format!(
+                "Tables of another program point into this site's: {}. ",
+                self.tables.join(", ")
+            );
+        }
+        if !self.triggers.is_empty() {
+            let all = self.triggers.iter();
+            let all = all.map(|t| format!("{} on {}", t.name, t.table));
+            out += &format!(
+                "The site's tables have triggers: {}. ",
+                all.collect::<Vec<_>>().join(", ")
+            );
+        }
+        if !out.is_empty() {
+            out += "A restore of the database would break that, so only the files can be restored.";
+        }
+        out
+    }
+}
+
+/// What a person reads before an undo.
+#[derive(Debug, Default, Serialize)]
+pub struct UndoLook {
+    /// `None`: the site couldn't count it.
+    pub gained: Option<Gained>,
+    /// What changed since the switch and an undo leaves as it is. `None`: the site couldn't be compared.
+    pub changed: Option<Vec<String>>,
 }
 
 /// What the first screen of a restore shows.
@@ -98,6 +158,10 @@ pub struct RestoreLook {
     pub tables: u64,
     /// `None`: the site couldn't count it.
     pub gained: Option<Gained>,
+    /// Who gets the rights of an administrator back. `None`: the backup doesn't say who had them.
+    pub returning: Option<Vec<String>>,
+    /// Why only the files can be restored, or empty.
+    pub files_only: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -122,6 +186,10 @@ pub struct Restore {
     pub started_at: i64,
     pub switched_at: Option<i64>,
     pub ended_at: Option<i64>,
+    /// The site was found well after the switch. Otherwise it stays open until a person decides.
+    pub well: bool,
+    /// Undo can be reached.
+    pub reach: bool,
     pub message: String,
     /// While it runs.
     pub busy: Option<Busy>,
@@ -142,7 +210,7 @@ impl Restore {
 }
 
 const COLUMNS: &str = "r.id, r.backup_id, r.backup_at, r.site_id, s.name, s.url, r.what, r.config, r.work, r.step, r.state, r.address, \
-     r.expires_at, r.started_at, r.switched_at, r.ended_at, r.message";
+     r.expires_at, r.started_at, r.switched_at, r.ended_at, r.message, r.well, r.reach";
 
 fn restore(r: &Row) -> rusqlite::Result<Restore> {
     Ok(Restore {
@@ -163,6 +231,8 @@ fn restore(r: &Row) -> rusqlite::Result<Restore> {
         switched_at: r.get(14)?,
         ended_at: r.get(15)?,
         message: r.get(16)?,
+        well: r.get(17)?,
+        reach: r.get(18)?,
         busy: None,
     })
 }
@@ -222,7 +292,7 @@ impl Core {
             .unwrap_or(false)
     }
 
-    /// A restore changes the site, or a site is halfway: agents keep off it.
+    /// A restore changes the site, or a site is halfway: agents don't even read it.
     pub(crate) fn restore_at_work(&self, site: i64) -> bool {
         let sql = "SELECT EXISTS (SELECT 1 FROM restores WHERE site_id = ?1 AND ended_at IS NULL AND state <> 'ready')";
         self.db(|c| c.query_row(sql, [site], |r| r.get(0)))
@@ -251,7 +321,7 @@ impl Core {
         .collect()
     }
 
-    /// A site can be removed unless there is still something to finish on it. After its time is up nothing can be.
+    /// A site can be removed unless there is still something to finish on it. After a day also one that can't be finished.
     pub(crate) fn restore_holds(&self, site: i64) -> Result<(), SiteError> {
         let open = self.db(|c| select(c, "r.site_id = ?1 AND r.ended_at IS NULL", [site]))?;
         let now = self.now();
@@ -331,17 +401,17 @@ impl Core {
         let said = ask
             .call(
                 "backup-start",
-                |_| json!({ "note": "WP Sites HQ", "since": since }),
+                |_| json!({ "note": "WP Sites HQ", "since": since, "last_user": list.people["last"].as_i64().unwrap_or(0) }),
             )
             .await
             .map_err(|e| match e {
                 // An older plugin doesn't take the question.
-                End::Failed(m) if m.contains("since is not") => plain(OLD_PLUGIN),
+                End::Failed(m) if m.contains("since is not") || m.contains("last_user is not") => plain(OLD_PLUGIN),
                 End::Failed(m) => plain(m),
                 _ => plain("Stopped."),
             })?
             .0;
-        if said.get("gained").is_none() {
+        if said.get("gained").is_none() || said.get("ties").is_none() {
             return Err(plain(OLD_PLUGIN));
         }
         if said["multisite"] == true {
@@ -356,6 +426,12 @@ impl Core {
             files: list.files.len() as u64,
             tables: list.tables.len() as u64,
             gained: serde_json::from_value(said["gained"].clone()).ok(),
+            returning: list.people["admins"].as_array().map(|had| {
+                let now: HashSet<_> = rows(&said["people"]["admins"]).map(person).collect();
+                let back = had.iter().map(person).filter(|p| !now.contains(p));
+                back.map(|(_, login)| login.into()).collect()
+            }),
+            files_only: Ties::of(&said).text(),
         })
     }
 
@@ -445,7 +521,8 @@ impl Core {
     /// Go on where it stopped, whichever way it was going.
     pub fn continue_restore(self: &Arc<Self>, id: i64) -> Result<(), SiteError> {
         match self.pressed(id)? {
-            Some(r) if r.state != "ready" => self.press(&r, None),
+            // Of one that is done only the check can go on.
+            Some(r) if r.state != "ready" || !r.well => self.press(&r, None),
             _ => Ok(()),
         }
     }
@@ -490,16 +567,19 @@ impl Core {
         Ok(())
     }
 
-    /// What the site got since the switch, which Undo loses.
-    pub async fn restore_gained(self: &Arc<Self>, id: i64) -> Result<Option<Gained>, SiteError> {
+    /// What the site got since the switch, which Undo loses, and what changed that Undo doesn't put back.
+    pub async fn look_at_undo(self: &Arc<Self>, id: i64) -> Result<UndoLook, SiteError> {
         let Some(r) = self.pressed(id)?.filter(|r| r.step == "check") else {
-            return Ok(None);
+            return Ok(UndoLook::default());
         };
         let (_open, stop) = watch::channel(false);
         let mut run = Run::new(self.clone(), r, stop);
         let said = run.door(json!({ "do": "state" })).await;
         match said {
-            Ok(Ok(v)) => Ok(serde_json::from_value(v["gained"].clone()).ok()),
+            Ok(Ok(v)) => Ok(UndoLook {
+                gained: serde_json::from_value(v["gained"].clone()).ok(),
+                changed: run.changed(v["since"].as_i64().unwrap_or(0)).await.ok(),
+            }),
             Ok(Err(no)) => Err(plain(no.text())),
             Err(End::Failed(m) | End::Refused(m)) => Err(plain(m)),
             Err(_) => Err(plain("Stopped.")),
@@ -517,19 +597,15 @@ impl Core {
         });
     }
 
-    /// Restores nobody undid in their day are kept.
+    /// Restores nobody undid in their day are kept, if the site was well after them. Whether they are, the site says.
     pub(crate) fn end_old_restores(self: &Arc<Self>) {
         let now = self.now();
-        let sql = "r.state = 'ready' AND r.expires_at <= ?1";
+        let sql = "r.state = 'ready' AND r.well AND r.expires_at <= ?1";
         let Ok(old) = self.db(|c| select(c, sql, [now + BEFORE_END])) else {
             return;
         };
         for r in old {
-            // Without an answer in time the site does it by itself.
-            let _ = match now < r.expires_at() {
-                true => self.keep_restore(r.id),
-                false => self.restore_ended(&r, "kept", ""),
-            };
+            let _ = self.keep_restore(r.id);
         }
     }
 
@@ -551,6 +627,31 @@ impl Core {
         self.record(Actor::Human, Some(r.site_id), what, outcome, message);
         self.backups_changed();
         Ok(())
+    }
+}
+
+/// A user as both the backup and the site name one. The number alone may be somebody else's by now.
+fn person(p: &Value) -> (i64, &str) {
+    (
+        p["id"].as_i64().unwrap_or(0),
+        p["login"].as_str().unwrap_or_default(),
+    )
+}
+
+/// What a file of the site belongs to, in a person's words.
+fn owner(root: &str, path: &str) -> String {
+    let full = match root {
+        "wordpress" | "config" => path.to_owned(),
+        "content" => format!("wp-content/{path}"),
+        r => format!("wp-content/{r}/{path}"),
+    };
+    let parts: Vec<&str> = full.split('/').collect();
+    match parts[..] {
+        ["wp-content", "plugins", name, ..] => format!("the plugin {name}"),
+        ["wp-content", "themes", name, _, ..] => format!("the theme {name}"),
+        ["wp-admin" | "wp-includes", ..] => "WordPress itself".into(),
+        ["wp-content", "uploads", ..] => "files in uploads".into(),
+        _ => full,
     }
 }
 
@@ -821,6 +922,10 @@ impl No {
             "in_use" => format!("The site's database is busy{}.", if at.is_empty() { String::new() } else { format!(" with the table {at}") }),
             "unknown_session" => "The plugin on the site is another version than the one that made this backup. Update WP Sites HQ on the site.".into(),
             "no_database" => "The site's database can't be reached with the login in wp-config.php.".into(),
+            "tied" => format!("{at} depends on the site's tables, and a restore of the database would break it. Only the files can be restored."),
+            "names_missing" => format!(
+                "{at} in the backup has PHP run a file that isn't there, so no page of the site would open again. Restore only the database, or put that file on the site first."
+            ),
             "cant_rename" => "The site's database user may not rename tables, which a restore needs.".into(),
             "gone" => "What was sent to the site isn't there any more.".into(),
             "busy" => "The site is still at the last step. Try again in a few minutes.".into(),
@@ -900,6 +1005,8 @@ struct Run {
     /// The site still had what an earlier run sent.
     ready: bool,
     busy_for: u32,
+    /// An answer got lost, so the last step may have been done.
+    lost: bool,
     done: u64,
     /// Keeps a run that can't be stopped any more from stopping.
     stay: watch::Sender<bool>,
@@ -916,6 +1023,7 @@ impl Run {
             fresh: false,
             ready: false,
             busy_for: 0,
+            lost: false,
             done: 0,
             stay: watch::channel(false).0,
         }
@@ -1132,7 +1240,15 @@ impl Run {
             }
             Ok(reply) if reply.status == 404 => {
                 if cleaning {
-                    // It deletes itself last of all.
+                    // It deletes itself last of all. But whether the old copy is gone too only the site knows.
+                    if self.row.step == "keep" {
+                        match self.open_door().await {
+                            Ok(()) if self.ready => return Ok(None),
+                            Ok(()) => {}
+                            Err(End::Failed(_) | End::Refused(_)) if self.lost => {}
+                            Err(e) => return Err(e),
+                        }
+                    }
                     return Ok(Some(Ok(json!({ "done": true }))));
                 }
                 if self.fresh {
@@ -1172,6 +1288,7 @@ impl Run {
                 },
             },
         };
+        self.lost = true;
         self.ask.failed(&why)?;
         self.size = (self.size / 2).max(LEAST.min(self.most));
         self.ask.wait().await?;
@@ -1287,6 +1404,10 @@ impl Run {
                 }
                 .end();
             }
+        }
+        let ties = Ties::of(&look).text();
+        if self.row.what != "files" && !ties.is_empty() {
+            return refuse(ties);
         }
         if look["rename"] != true {
             return No {
@@ -1595,6 +1716,15 @@ impl Run {
             match self.door(json!({ "do": what })).await? {
                 Err(no) => return Ok(Err(no)),
                 Ok(v) if v["done"] == true => return Ok(Ok(())),
+                // PHP may still ask for a file that goes now, until it has read its settings again.
+                Ok(v) if v["wait"].as_u64().is_some_and(|w| w > 0) => {
+                    self.core().backup_at(self.ask.id(), |b| {
+                        b.message = "The site is done. What isn't needed any more is deleted in a few minutes.".into();
+                    });
+                    let wait = v["wait"].as_u64().unwrap_or(0).min(30);
+                    let wait = std::time::Duration::from_secs(if cfg!(test) { 0 } else { wait });
+                    self.ask.sleep(wait).await?;
+                }
                 Ok(v) => {
                     let of = |k: &str| v[k].as_u64().unwrap_or(0);
                     self.core()
@@ -1647,24 +1777,80 @@ impl Run {
         self.step("check", 0)?;
         let core = self.core().clone();
         let said = self.look_at_site().await;
+        self.ready = true;
+        // The restored files rule this one too: only its answer shows that there is a way back.
+        let reach = self.reached(json!({ "do": "state" })).await?;
+        if !self.ready {
+            return self.ran_out().await;
+        }
+        let up = said.is_none();
+        let well = reach && self.reached(json!({ "do": "good", "is": up })).await? && up;
         let site = core.site(self.row.site_id)?;
         let old = !site.sign_in_again && !has_tool(&site, "restore-begin");
-        let message = match said {
-            Some(m) => format!(
+        let mut message = match said {
+            Some(m) if reach => format!(
                 "The home page doesn't load as it should: {m} Undo the restore if that isn't how it was."
             ),
+            Some(m) => format!("The home page doesn't load as it should: {m}"),
+            None if reach && !well => "The home page is fine, but the site couldn't be told so. Choose Check again.".into(),
             None if old => "The site has an older WP Sites HQ plugin again, as in the backup. Update it on the site.".into(),
             None => String::new(),
         };
+        if !reach {
+            message = format!("{message} {UNREACHED}").trim_start().into();
+        }
+        core.db(|c| {
+            c.execute(
+                "UPDATE restores SET well = ?2, reach = ?3 WHERE id = ?1",
+                params![self.row.id, well, reach],
+            )
+        })?;
         self.save("state = 'ready', message = ?2", &message)?;
         core.record(
             Actor::Human,
             Some(site.id),
             "Restored a backup",
             Outcome::Done,
-            "It can be undone for 24 hours.",
+            match (well, reach) {
+                (true, _) => "It can be undone for 24 hours.",
+                (_, true) => "It stays open until it is kept or undone.",
+                _ => UNREACHED,
+            },
         );
         Ok(())
+    }
+
+    /// Whether the file does this, without waiting for it as long as the restore itself would.
+    async fn reached(&mut self, body: Value) -> Go<bool> {
+        for _ in 0..4 {
+            match self.try_door(&body).await {
+                Ok(Some(said)) => return Ok(said.is_ok()),
+                Ok(None) => {}
+                Err(End::Killed) => return Err(End::Killed),
+                Err(_) => break,
+            }
+        }
+        self.ask.answered();
+        Ok(false)
+    }
+
+    /// What was written on the site since the switch and isn't part of the restore, by what it belongs to.
+    async fn changed(&mut self, since: i64) -> Go<Vec<String>> {
+        let start = Start::ask(&mut self.ask).await?;
+        let now = self.ask.list(&start.roots).await?;
+        let new: Vec<_> = now.files.iter().filter(|f| f.ctime > since).collect();
+        let mut out = std::collections::BTreeSet::new();
+        for some in new.chunks(2000) {
+            let items: Vec<_> = some
+                .iter()
+                .map(|f| json!({ "r": f.root, "p": f.path }))
+                .collect();
+            let said = self.sure(json!({ "do": "stays", "items": items })).await?;
+            let stays = rows(&said["stays"]).map(|s| s == true);
+            let stays = some.iter().zip(stays).filter(|(_, s)| *s);
+            out.extend(stays.map(|(f, _)| owner(&f.root, &f.path)));
+        }
+        Ok(out.into_iter().collect())
     }
 
     /// What is wrong with the home page. Also reads the site's tools, plugins and versions again.
@@ -1688,6 +1874,10 @@ impl Run {
             return self.ran_out().await;
         }
         if let Err(no) = end? {
+            if no.error == "updating" {
+                // Nothing of it was done yet.
+                return Ok(self.save("step = 'check', state = 'ready', message = ?2", UNDO_LATER)?);
+            }
             return failed(no.text());
         }
         let now = self.core().now();
@@ -1715,7 +1905,24 @@ impl Run {
     async fn clean(&mut self, how: &'static str, end: &str) -> Go<()> {
         self.on_its_way();
         self.step(how, 0)?;
-        let gone = self.sweep(how).await?;
+        let gone = if how == "keep" {
+            // It is kept when the site says so. Until then its secret stays, to ask again.
+            match self.until_done(how).await {
+                Ok(Ok(())) => true,
+                Ok(Err(no)) => return failed(format!("{} {NOT_CONFIRMED}", no.text())),
+                Err(End::Failed(m) | End::Refused(m)) => {
+                    return failed(format!("{m} {NOT_CONFIRMED}"));
+                }
+                Err(e) => return Err(e),
+            }
+        } else {
+            self.sweep(how).await?
+        };
+        if how == "keep" && self.fresh {
+            // Asking made it anew, with nothing in it.
+            self.row.step = "discard".into();
+            self.sweep("discard").await?;
+        }
         let core = self.core();
         core.restore_ended(&self.row, end, if gone { "" } else { LEFT })?;
         Ok(())

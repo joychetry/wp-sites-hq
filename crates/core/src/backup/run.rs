@@ -1127,6 +1127,7 @@ impl Run {
             multisite: start.said["multisite"] == true,
             database: start.said["database"].clone(),
             roots: start.said["roots"].clone(),
+            people: start.said["people"].clone(),
             files,
             folders: second.folders,
             tables: tables.collect(),

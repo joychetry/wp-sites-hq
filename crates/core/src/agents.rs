@@ -162,6 +162,10 @@ impl Core {
         if read_only && !others {
             return self.call_ability(site.id, tool, args).await;
         }
+        // Undoing the restore would lose what an agent changes until then.
+        if self.restore_open(site.id) {
+            return Err(plain(crate::backup::restore::AGENTS_WAIT));
+        }
         let done = if others && !site.agent_access {
             Err(plain(OTHER_PLUGINS_TOOL))
         } else {
