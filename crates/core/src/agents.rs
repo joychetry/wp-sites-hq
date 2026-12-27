@@ -206,8 +206,15 @@ fn is_update_tool(name: &str) -> bool {
 pub const BACKUPS_IN_APP: &str = "Backups and restores run only in the WP Sites HQ app.";
 
 /// Any tool called `backup-…` or `restore-…`, also ones no connector has yet, under any
-/// spelling: whatever isn't a letter or digit counts as the end of a word.
+/// spelling: whatever isn't a letter or digit counts as the end of a word. Not
+/// `restore-revision`: that brings back an earlier version of one post, with the site's approval.
 pub(crate) fn is_backup_tool(name: &str) -> bool {
+    if matches!(
+        name,
+        "restore-revision" | "classic-monks/restore-revision" | "classic-monks-restore-revision"
+    ) {
+        return false;
+    }
     let words: String = name
         .trim()
         .chars()
@@ -440,8 +447,26 @@ mod tests {
         }
         assert_eq!(site.state().calls.len(), calls);
         assert_eq!(site.state().mcp_calls, mcp, "nothing reached the site");
-        for fine in ["get-posts", "update-post", "list-backups", "untrash-post"] {
+        for fine in [
+            "get-posts",
+            "update-post",
+            "list-backups",
+            "untrash-post",
+            "restore-revision",
+            "classic-monks/restore-revision",
+            "classic-monks-restore-revision",
+        ] {
             assert!(!is_backup_tool(fine), "{fine}");
+        }
+        // Only that tool, by its own name.
+        for no in [
+            "restore-revisions",
+            "restore-revision-all",
+            "restore-revision/restore-begin",
+            "restore_revision",
+            "other/restore-revision",
+        ] {
+            assert!(is_backup_tool(no), "{no}");
         }
         assert!(!runs_backup_tool(&json!({ "name": "Backup tips" })));
     }
