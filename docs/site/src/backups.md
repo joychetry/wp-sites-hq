@@ -3,9 +3,6 @@
 WP Sites HQ copies a site's files and its database to this computer, encrypted.
 Nothing goes to us, and no site gets a password to your disk.
 
-> Restoring comes with the next update. Until then a backup can be made, checked
-> and deleted, but the app can't put it back on a site yet.
-
 ## The first backup
 
 Open **Backups** and choose **Back up a site**.
@@ -59,6 +56,60 @@ and in the review of an update you can choose for that one time.
 
 If the backup fails, that site's updates don't run. You can try again, or choose **Run
 without a backup**.
+
+## Restore a site
+
+Open a site under **Backups** and choose **Restore** beside a complete backup.
+
+1. **What to restore.** Everything, only the files, or only the database. The app asks the
+   site what it got since the backup, for example 3 orders and 12 comments. With the
+   database, those will be gone. Changes to posts and settings that were there already
+   can't be counted.
+2. **The site's name.** Type it to go on, so the wrong site isn't restored by a slip.
+3. **The restore.** The app compares the site with the backup and sends only what is
+   different. All of that waits beside the site, which goes on running. Then the site is
+   switched: visitors see a maintenance page while files and tables change places.
+4. **Have a look.** Open the site and see if it is what you wanted. You have 24 hours to
+   choose:
+   - **Keep it** deletes what was there before the restore. What was new since the backup
+     is lost for good.
+   - **Undo the restore** puts back exactly what was there right before it. The app first
+     says what is new since the restore, because that goes.
+   - If you do nothing, the restore is kept after 24 hours.
+
+Restoring everything also removes files that aren't in the backup, such as ones an
+attacker left. `wp-config.php` on the site stays as it is, unless you ask for the one in the
+backup. What a backup leaves out, such as another site in a folder below or the backups of
+other plugins, stays where it is.
+
+The sign-ins of today stay too. The app and your AI apps don't need a new sign-in, get
+nothing they didn't have before the restore, and a connection you ended since the backup
+stays ended.
+
+### If it stops
+
+The app reminds you at the top of the window until the restore is finished, also after a
+restart. Until then updates and backups of that site wait, and AI apps can't change it.
+
+- **Before the switch** the site is as it was. **Continue**, or **Discard** what was sent.
+- **In the switch** visitors may see the maintenance page. **Continue** finishes it, **Put
+  everything back** undoes it. Both can be pressed again if they stop too. WordPress stops
+  showing the maintenance page by itself after 10 minutes, so don't leave it like this.
+- If something can't work on that site, for example a full disk or a database that doesn't
+  know a table's format, the app says what, removes what it sent, and the site is as it was.
+
+### What a restore needs
+
+- A complete backup, and a site that works, at the address the backup is from. Sites that
+  are down or empty, and networks of sites, can't be restored yet.
+- The WP Sites HQ plugin on the site, in a version that can restore. If it is older, the app says so.
+- An address that begins with https.
+- Free space on the site's disk for a second copy of what changes, and of the database
+  twice. The app measures it first.
+- A host that lets one new PHP file answer. Some security plugins block that; the app says so.
+
+If the backup holds an older WP Sites HQ plugin, the site has that one again after the
+restore. The app tells you to update it.
 
 ## Another folder, another computer
 
@@ -142,6 +193,6 @@ choose **Delete them too**.
 - The WP Sites HQ plugin on the site, in a version that can make backups. Basic mode
   can't.
 - This computer on and online, with WP Sites HQ open or in the tray.
-- AI apps can't list, start, skip, read or delete backups, and never see the recovery
+- AI apps can't list, start, skip, read, delete or restore backups, and never see the recovery
   key. When you confirm an update an AI app planned, the backup before it is made as you
   set it, whatever the plan says.

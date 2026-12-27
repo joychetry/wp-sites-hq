@@ -42,6 +42,17 @@ Updates for WP Sites HQ), so staying current is one click.
   links or folders elsewhere aren't followed. A backup folder of another computer is
   untrusted: names and sizes are bounded, links aren't followed, and nothing in it is changed until you use
   it on this computer.
+- **Restores.** Only the window can start, continue, undo or keep one, and it asks for the
+  site's name first. The plugin puts one PHP file with a random name on the site, which
+  works without WordPress. It answers only to a 256-bit secret made for that one restore.
+  The site has only the secret's hash; the app keeps the secret encrypted like a sign-in
+  and sends it to the site's own address over https and nowhere else. To anything else the
+  file is a page that doesn't exist, and after 20 wrong tries it closes. It writes only
+  into a folder and tables of its own until the switch, never follows links, and runs no
+  code or SQL from outside other than the rows of the backup. After at most 24 hours it and all
+  it made are gone. The address and the secret are in no log, no export and nothing an AI
+  app can ask for. Connections of apps keep the rights they have today, not those of the
+  day of the backup.
 - **The window is the only operator.** The app window holds the operator role.
   The `wpshq` command and `wpshq mcp` (AI apps) talk to the core over a local
   socket (a 0700 folder on macOS and Linux, an owner-only named pipe on Windows)
@@ -66,6 +77,10 @@ Updates for WP Sites HQ), so staying current is one click.
   is no way to change the key yet.
 - A backup folder shows each site's name and address, how big its backups are and when they were
   made. Someone who can write there can delete them or put an older one back.
+- A backup of a site that was already broken into brings the attacker's files back. Look at
+  Security after a restore, and choose an older backup.
+- During a restore, on servers that don't read `.htaccess`, only the random name of the
+  folder keeps visitors away from what was sent. Nothing in it can run.
 - Opening another computer's folder and using it here gives this computer that folder's key. The key of the
   lost computer can't be changed.
 - The installers are not code-signed yet (see [the install guide](https://github.com/joychetry/wp-sites-hq/blob/main/docs/install.md)).

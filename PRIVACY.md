@@ -23,6 +23,9 @@ your content or your passwords.
   the recovery key you save is the same key in letters. Nothing goes to us. Readable
   without the key are only the site's name and address, sizes and dates. Backups stay when you
   remove a site, unless you choose to delete them too. AI apps can't see or open them.
+  When you restore one, its files and tables go from this computer straight to that site and
+  nowhere else. What was there before stays on the site's own server for up to 24 hours, so
+  that you can undo it.
   A folder used by two computers also has a small file with a random name for each that says
   it is at work there.
 - The connection check's report. **Copy the report** puts it on your clipboard and
