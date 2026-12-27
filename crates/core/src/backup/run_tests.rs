@@ -51,7 +51,16 @@ impl Setup {
             },
             ..Default::default()
         };
-        Core::start(self.home.path(), opts).await.unwrap()
+        // The thread of a run that just ended can hold the app before this one a moment longer.
+        for _ in 0..500 {
+            match Core::start(self.home.path(), opts.clone()).await {
+                Err(crate::CoreError::Lock(_)) => {
+                    tokio::time::sleep(Duration::from_millis(10)).await
+                }
+                r => return r.unwrap(),
+            }
+        }
+        panic!("the app before this one still runs");
     }
 
     pub(super) fn fake(&self, f: impl FnOnce(&mut fake::Site)) {
