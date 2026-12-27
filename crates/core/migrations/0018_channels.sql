@@ -1,10 +1,10 @@
--- Alerts outside the app (channels.rs): the person's own mail server, Slack or Discord.
--- The password, or the whole webhook address, is in `credentials` as `channel:<id>`.
+-- Alerts outside the app (channels.rs): the person's own mail server, Slack, Discord or
+-- Telegram bot. The password, the whole webhook address or the bot's token is in `credentials` as `channel:<id>`.
 CREATE TABLE channels (
     id         INTEGER PRIMARY KEY AUTOINCREMENT, -- never used again: a late answer is for a channel that is gone
-    kind       TEXT NOT NULL CHECK (kind IN ('email', 'slack', 'discord')),
+    kind       TEXT NOT NULL CHECK (kind IN ('email', 'slack', 'discord', 'telegram')),
     name       TEXT NOT NULL,
-    settings   TEXT NOT NULL DEFAULT '{}',   -- host, port, user, from, to, how the address ends; nothing secret
+    settings   TEXT NOT NULL DEFAULT '{}',   -- host, port, user, from, to, how the address ends, chat; nothing secret
     kinds      TEXT NOT NULL,                -- JSON list of alert kinds; ["all"]: also those later versions add
     on_since   INTEGER,                      -- NULL: off
     last_ok    INTEGER,
