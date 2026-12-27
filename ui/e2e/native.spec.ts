@@ -33,7 +33,7 @@ for (const s of SCREENS) {
     // palette open, look inside it, since the page behind can't be clicked.
     const dialogs = page.locator('[role="dialog"]');
     const scope = (await dialogs.count()) ? dialogs.last() : page.locator("body");
-    const select = scope.locator('button[role="combobox"][aria-expanded="false"]:visible').first();
+    const select = scope.locator('button[role="combobox"][aria-expanded="false"]:enabled:visible').first();
     if (await select.count()) {
       await select.click();
       await expect(page.getByRole("listbox").first()).toBeVisible();
