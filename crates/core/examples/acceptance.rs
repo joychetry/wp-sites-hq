@@ -19,6 +19,11 @@
 //!   update-plugin <plugin file> <url>...   one job: update the plugin on those sites
 //!   check-pages <url> <path>...            the pages checked around each update
 //!   job <url> <actions JSON>               one job with any actions, as the window sends them
+//!   rule <plugin|theme|core> <package> <ignore|no_wait> [version]   an update rule for every site
+//!   rules-clear | update-wait <days> | window <from> <to> | window off
+//!   queue <url> <actions JSON>             start a job and leave; prints when each change is queued for
+//!   run-queue <job>                        keep the queue going until that job is finished
+//!   changes <plugin|theme|core> <package> <from> <to>   what's new between two versions
 //!   versions <url> <plugin file>           versions the site can roll back to
 //!   rollback <url> <plugin file> <version> a job that rolls the plugin back
 //!   types <url>                            post types and their taxonomies (JSON)
@@ -90,6 +95,7 @@ use std::sync::atomic::Ordering;
 
 use monks_core::fleet::{Action, Change, Job};
 use monks_core::oauth::Tokens;
+use monks_core::rules::Rule;
 use monks_core::{Core, Options, connect::SiteError, paths, vault};
 use reqwest::header::{COOKIE, LOCATION};
 use serde_json::json;
@@ -319,6 +325,80 @@ async fn main() -> Res<()> {
             print_job(&wait(&core, job.id).await?);
             Ok(())
         }
+        "rule" => {
+            let list = core.rule_add(&Rule {
+                id: 0,
+                site_id: None,
+                kind: arg(1)?.into(),
+                package: arg(2)?.into(),
+                rule: arg(3)?.into(),
+                version: args.get(4).cloned(),
+                name: arg(2)?.into(),
+                created_at: 0,
+            })?;
+            println!("{} rules", list.rules.len());
+            Ok(())
+        }
+        "rules-clear" => {
+            for r in core.rules_list()?.rules {
+                core.rule_remove(r.id)?;
+            }
+            Ok(())
+        }
+        "update-wait" => {
+            let mut s = core.app_settings()?;
+            s.update_wait = arg(1)?.parse()?;
+            core.save_app_settings(&s)?;
+            Ok(())
+        }
+        "window" => {
+            let mut s = core.app_settings()?;
+            s.update_window.on = arg(1)? != "off";
+            if s.update_window.on {
+                s.update_window.from = arg(1)?.into();
+                s.update_window.to = arg(2)?.into();
+            }
+            core.save_app_settings(&s)?;
+            Ok(())
+        }
+        "queue" => {
+            let site_id = site_id(&core, arg(1)?)?;
+            let actions: Vec<Action> = serde_json::from_str(arg(2)?)?;
+            let changes = actions
+                .into_iter()
+                .map(|action| Change { site_id, action })
+                .collect();
+            let job = core.start_job("Queued job", changes).await?;
+            for i in &job.items {
+                println!(
+                    "  {:?}  {}  queued for {:?}",
+                    i.state, i.label, i.queued_for
+                );
+            }
+            println!("job {}", job.id);
+            Ok(())
+        }
+        "run-queue" => {
+            // What the app does while it runs, only more often.
+            let id = arg(1)?.parse()?;
+            let start = std::time::Instant::now();
+            while core.job(id)?.finished_at.is_none() {
+                if start.elapsed().as_secs() > 240 {
+                    print_job(&core.job(id)?);
+                    return Err("the queue didn't run it in 4 minutes".into());
+                }
+                core.run_queue();
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+            println!("finished after {} s", start.elapsed().as_secs());
+            print_job(&core.job(id)?);
+            Ok(())
+        }
+        "changes" => show(
+            &core
+                .package_changes(arg(1)?, arg(2)?, arg(3)?, arg(4)?)
+                .await?,
+        ),
         "versions" => {
             let id = site_id(&core, arg(1)?)?;
             let v = core.plugin_versions(id, arg(2)?).await?;
