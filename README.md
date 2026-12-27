@@ -126,7 +126,7 @@ Linux notes: `docs/dev-linux.md`.
   this computer (off by default).
 - **Backups.** A site's files and database, copied to this computer and encrypted. The
   next one copies only what changed. Each is read back from the disk and says what isn't
-  in it. Restoring comes with the next update ([the guide](docs/site/src/backups.md)).
+  in it. On a schedule if you like, and before an update. You decide how many are kept. Restoring comes with the next update ([the guide](docs/site/src/backups.md)).
 - **Alerts.** The bell lists what needs you: a site that is down, a known
   vulnerability, a certificate or domain close to its end, a site to sign in to
   again. Each problem gets one desktop notice while the app runs, and stays in the
