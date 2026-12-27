@@ -3648,7 +3648,7 @@ dependencies = [
 
 [[package]]
 name = "monks-cli"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "clap",
  "keyring-core",
@@ -3661,7 +3661,7 @@ dependencies = [
 
 [[package]]
 name = "monks-core"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "apple-native-keyring-store",
  "axum",
@@ -8077,7 +8077,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wp-sites-hq"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "monks-core",
  "monks-report",
