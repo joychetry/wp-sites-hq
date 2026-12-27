@@ -18,6 +18,8 @@ const ACT: Record<string, string> = {
   domain: "Open Monitoring",
   vulnerability: "Open Security",
   sign_in: "Sign in again",
+  broke: "Open in Sites",
+  missed: "Open Updates",
 };
 /** 300 sites can have more alerts than anyone reads at once. */
 const PAGE = 50;

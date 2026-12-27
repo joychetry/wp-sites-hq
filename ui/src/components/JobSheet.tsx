@@ -2,13 +2,15 @@
 // Every change goes the same way (plan 5.7): choose what changes on which site,
 // review it, then watch it run, site by site.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, oldPlugin, useJob, type Change, type JobItem, type Site } from "../api";
+import { api, isQueued, oldPlugin, useJob, type Change, type JobItem, type Site, type SiteInventory } from "../api";
 import { toast } from "./feedback";
 import { Button, Details, Glyph, type GlyphName } from "./ui";
 import { Sheet } from "./Sheet";
 import { SiteTile } from "./SiteTile";
 import { ChangeTile } from "./PkgTile";
-import { planTitle } from "../fleet";
+import { heldBy, inWindow, planTitle } from "../fleet";
+import { startsAt } from "../format";
+import { HeldPill } from "./Held";
 
 /** One change as the plan shows it, before the core has it. Name, icon and note are for the pick list. */
 export type PlanRow = {
@@ -139,6 +141,8 @@ function Checks({ rows, sites, onShowOld }: { rows: PlanRow[]; sites: Site[]; on
 
 type Props = {
   state: SheetState;
+  /** Which of these updates a rule holds now: they are shown apart and never sent. */
+  inventory?: Map<number, SiteInventory>;
   /** For what the review says is checked on each site. */
   sites?: Site[];
   /** Opens Sites on the ones that run an older plugin. */
@@ -149,6 +153,30 @@ type Props = {
   /** The back button's words after the arrow, e.g. "Back to the form". */
   backLabel?: string;
 };
+
+/** Updates a rule holds: named, with the reason, and out of the way of what runs. */
+function OnHold({ rows }: { rows: (PlanRow & { held: NonNullable<ReturnType<typeof heldBy>> })[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <section className="jobheld" aria-label="On hold">
+      <h3 className="named">On hold, so not changed</h3>
+      <ul>
+        {rows.map((r, i) => (
+          <li key={i}>
+            <span className="named">
+              <ChangeTile action={r.change.action} name={r.name} size="xs" />
+              <span>
+                {r.label} on {r.site}
+                {r.held.note && <small>{r.held.note}</small>}
+              </span>
+            </span>
+            <HeldPill held={r.held} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 /** The stepper: numbered rings joined by hairlines; done ones carry a tick. A change with nothing to pick has no Pick step. */
 function Steps({ step, pick, over }: { step: Step; pick: boolean; over?: boolean }) {
@@ -167,22 +195,36 @@ function Steps({ step, pick, over }: { step: Step; pick: boolean; over?: boolean
   );
 }
 
-export function JobSheet({ state, sites = [], onShowOld, onClose, onBack: backProp, backLabel: labelProp }: Props) {
+export function JobSheet({ state, inventory, sites = [], onShowOld, onClose, onBack: backProp, backLabel: labelProp }: Props) {
   const fromPlan = "rows" in state;
   const onBack = backProp ?? (fromPlan ? state.onBack : undefined);
   const backLabel = labelProp ?? (fromPlan ? state.backLabel : undefined) ?? "Back";
-  const rows = fromPlan ? state.rows : [];
+  const asked = fromPlan ? state.rows : [];
+  // Read live: a rule added while this is open takes its update out.
+  const held = asked.flatMap((r) => { const h = heldBy(r.change, inventory); return h ? [{ ...r, held: h }] : []; });
+  const isHeld = (i: number) => !!heldBy(asked[i].change, inventory);
+  const rows = asked;
+  // When each site's update window opens; a site that can start now isn't in it.
+  const [opens, setOpens] = useState<Record<string, number>>({});
+  const timed = asked.some((r) => inWindow(r.change.action));
+  useEffect(() => {
+    if (timed) api.rules().then((r) => setOpens(r?.opens ?? {}), () => {});
+  }, [timed]);
   const [step, setStep] = useState<Step>(fromPlan ? (state.start === "run" ? "confirm" : state.start) : "progress");
   const [picked, setPicked] = useState<Set<number>>(() => new Set(rows.map((_, i) => i)));
   const [jobId, setJobId] = useState<number | null>(fromPlan ? null : state.jobId);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const chosen = rows.filter((_, i) => picked.has(i));
-  const bySite = useMemo(() => bySiteOf(rows), [rows]);
+  const chosen = rows.filter((_, i) => picked.has(i) && !isHeld(i));
+  const bySite = useMemo(() => bySiteOf(rows, (i) => !isHeld(i)), [rows, inventory]);
+  // One change of a site that has to wait makes the site's others wait, so their order stays.
+  const later = new Map(chosen.flatMap((r) => (inWindow(r.change.action) && opens[r.change.site_id] ? [[r.change.site_id, opens[r.change.site_id]] as const] : [])));
+  const queued = chosen.filter((r) => later.has(r.change.site_id)).length;
+  const times = new Set(later.values());
   const siteCount = new Set(chosen.map((r) => r.change.site_id)).size;
   const danger = fromPlan && state.danger;
   // A title made from these rows (Updates) follows the ticks; any other title stays as given.
-  const named = rows as (PlanRow & { name: string })[];
+  const named = rows.filter((_, i) => !isHeld(i)) as (PlanRow & { name: string })[];
   const title = chosen.length && state.title === planTitle(named) ? planTitle(chosen as typeof named) : state.title;
 
   const toggle = (ids: number[], on: boolean) =>
@@ -227,17 +269,31 @@ export function JobSheet({ state, sites = [], onShowOld, onClose, onBack: backPr
   }
 
   const back = fromPlan && state.start === "plan" ? "Back" : backLabel;
-  const confirmLabel = chosen.length === 1 ? chosen[0].label : `Make these ${chosen.length} changes`;
+  const updates = chosen.length > 0 && chosen.every((r) => /^update_(plugin|theme|core|translations)$/.test(r.change.action.do));
+  const confirmLabel = queued
+    ? queued < chosen.length
+      ? `${updates ? "Update" : "Run"} ${chosen.length - queued} now, queue ${queued}`
+      : `Queue ${queued}${times.size === 1 ? ` for ${startsAt([...times][0])}` : " for their update windows"}`
+    : chosen.length === 1
+      ? chosen[0].label
+      : updates
+        ? `Update ${chosen.length} now`
+        : `Make these ${chosen.length} changes`;
+  const nothing = chosen.length === 0 && held.length > 0 && held.length === asked.length;
   return (
     <Sheet
       fit
       title={title}
       steps={<Steps step={step} pick={pick} />}
       intro={
-        step === "plan"
+        nothing
+          ? `Nothing to run. ${held.length === 1 ? "The change is" : `All ${held.length} changes are`} on hold.`
+          : step === "plan"
           ? "Clear anything that should stay as it is. Nothing changes until you confirm."
           : fromPlan && state.intro
             ? state.intro
+            : queued
+            ? "Outside your update window. Queued changes start by themselves when it opens, if this computer is on and WP Sites HQ is running."
             : chosen.length === 1
             ? "This runs on the site as soon as you confirm."
             : siteCount === 1
@@ -265,7 +321,7 @@ export function JobSheet({ state, sites = [], onShowOld, onClose, onBack: backPr
           <Button onClick={onClose}>Close without changes</Button>
           {step === "plan" ? (
             <Button kind="primary" arrow disabled={chosen.length === 0} onClick={() => setStep("confirm")}>
-              {chosen.length === 1 ? "Review the change" : `Review ${chosen.length} changes`}
+              {chosen.length === 0 ? "Review the changes" : chosen.length === 1 ? "Review the change" : `Review ${chosen.length} changes`}
             </Button>
           ) : (
             <Button
@@ -274,7 +330,7 @@ export function JobSheet({ state, sites = [], onShowOld, onClose, onBack: backPr
               disabled={busy || chosen.length === 0}
               onClick={() => start(chosen.map((r) => r.change), title)}
             >
-              {busy ? "Starting…" : confirmLabel}
+              {busy ? "Starting…" : nothing ? "Nothing to run" : confirmLabel}
             </Button>
           )}
         </>
@@ -287,6 +343,7 @@ export function JobSheet({ state, sites = [], onShowOld, onClose, onBack: backPr
         </p>
       )}
       {step === "plan" ? (
+        <>
         <div className="jobpick">
           {bySite.map(([site, ids]) => {
             const all = ids.every((i) => picked.has(i));
@@ -327,14 +384,17 @@ export function JobSheet({ state, sites = [], onShowOld, onClose, onBack: backPr
             );
           })}
         </div>
+        <OnHold rows={held} />
+        </>
       ) : (
         <div className="jobreview">
-          {bySiteOf(rows, (i) => picked.has(i)).map(([site, ids]) => (
+          {bySiteOf(rows, (i) => picked.has(i) && !isHeld(i)).map(([site, ids]) => (
             <section key={site} aria-label={`On ${site}`}>
               {/* A site's name keeps its own case, so no uppercase label here. */}
               <h3 className="named">
                 <SiteTile site={{ id: rows[ids[0]].change.site_id, name: site, icon: rows[ids[0]].icon }} size="sm" />
                 On {site}
+                {later.has(rows[ids[0]].change.site_id) && <small className="jobnote">Starts {startsAt(later.get(rows[ids[0]].change.site_id)!)}</small>}
               </h3>
               <ul>
                 {ids.map((i) => (
@@ -352,6 +412,7 @@ export function JobSheet({ state, sites = [], onShowOld, onClose, onBack: backPr
               </ul>
             </section>
           ))}
+          <OnHold rows={held} />
           <Checks rows={chosen} sites={sites} onShowOld={onShowOld} />
         </div>
       )}
@@ -377,6 +438,19 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
   const skipped = items.filter((i) => i.state === "skipped").length;
   const notDone = [failed.length && `${failed.length} failed`, back && `${back} rolled back`, skipped && `${skipped} not run`].filter(Boolean).join(", ");
   const over = job?.finished_at != null;
+  const queued = items.filter(isQueued);
+  const at = queued.length ? startsAt(Math.min(...queued.map((i) => i.queued_for!))) : "";
+  // Nothing runs until the window opens.
+  const idle = queued.length > 0 && !items.some((i) => i.state === "running" || (i.state === "waiting" && !isQueued(i)));
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const act = async (what: () => Promise<unknown>) => {
+    setBusy(true);
+    await what().catch((e) => toast(String(e), { tone: "danger" }));
+    setBusy(false);
+    setAsking(false);
+  };
+  const where = new Set(queued.map((i) => i.site_id)).size;
   // An update that is installed but broke a page can't be tried again; its row has the way out.
   const again = failed.filter((i) => i.site_id != null && !i.landed);
   const retry = over && again.length > 0;
@@ -388,7 +462,9 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
         : items.length === 1
           ? "Finished. The change is done."
           : `Finished. All ${items.length} changes done.`
-      : `${finished} of ${items.length} finished${notDone ? `, ${notDone}` : ""}. You can close this panel; it keeps running.`;
+      : idle
+        ? `Queued for ${at}. ${finished ? `${finished} of ${items.length} finished${notDone ? `, ${notDone}` : ""}. ` : ""}It starts by itself if this computer is on and WP Sites HQ is running.`
+        : `${finished} of ${items.length} finished${notDone ? `, ${notDone}` : ""}. You can close this panel; it keeps running.`;
   const count = (s: JobItem["state"]) => items.filter((i) => i.state === s).length;
   // The meter's parts, in order; running and waiting both sit on the empty track.
   const parts = (
@@ -398,13 +474,14 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
       ["rolled_back", back, "rolled back"],
       ["skipped", skipped, "not run"],
       ["waiting", count("running"), "running"],
-      ["waiting", count("waiting"), "waiting"],
+      ["waiting", count("waiting") - queued.length, "waiting"],
+      ["queued", queued.length, "queued"],
     ] as const
   ).filter(([, n]) => n > 0);
   return (
     <Sheet
       fit
-      title={over ? title : `${title}: running`}
+      title={over ? title : `${title}: ${idle ? "queued" : "running"}`}
       intro={<span role="status">{summary}</span>}
       steps={<Steps step="progress" pick={pick} over={over} />}
       onClose={onClose}
@@ -414,6 +491,16 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
           <Button kind={over && !retry ? "primary" : undefined} onClick={onClose}>
             {over ? "Close" : "Hide this panel"}
           </Button>
+          {queued.length > 0 && !over && (
+            <>
+              <Button disabled={busy} onClick={() => act(() => api.cancelJob(jobId))}>
+                {queued.length === items.length ? "Cancel" : `Cancel the ${queued.length} queued`}
+              </Button>
+              <Button kind="primary" disabled={busy} onClick={() => setAsking(true)}>
+                Run now
+              </Button>
+            </>
+          )}
           {retry && (
             <Button arrow
               kind="primary"
@@ -470,7 +557,7 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
               ? [i.to_version && `now ${i.to_version}`, i.message !== "Done." && i.message]
               : i.state === "failed" || i.state === "rolled_back" || i.state === "skipped"
                 ? [raw ? plainReason(i) : i.message]
-                : [i.state === "running" && i.message, i.from_version && i.to_version && `${i.from_version} → ${i.to_version}`];
+                : [(i.state === "running" || isQueued(i)) && i.message, i.held && `Won't run: ${i.held.reason}`, i.from_version && i.to_version && `${i.from_version} → ${i.to_version}`];
           return (
             <li key={i.id} className={i.state}>
               <Glyph name={STATE_ICON[i.state]} />
@@ -509,11 +596,30 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
                   )}
                 </span>
               </span>
-              <span className={`meta ${STATE_TONE[i.state]}`}>{STATE_WORD[i.state]}</span>
+              <span className={`meta ${STATE_TONE[i.state]}`}>{isQueued(i) ? `Queued for ${startsAt(i.queued_for!)}` : STATE_WORD[i.state]}</span>
             </li>
           );
         })}
       </ul>
+      {asking && queued.length > 0 && (
+        <Sheet
+          dialog
+          title="Run now?"
+          onClose={() => setAsking(false)}
+          footer={
+            <>
+              <Button onClick={() => setAsking(false)}>Keep it queued</Button>
+              <Button kind="primary" arrow disabled={busy} onClick={() => act(() => api.runJobNow(jobId))}>
+                Run now
+              </Button>
+            </>
+          }
+        >
+          <p>
+            Run on {plural(where, "site")} now, outside your update window?
+          </p>
+        </Sheet>
+      )}
     </Sheet>
   );
 }

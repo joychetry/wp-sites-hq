@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The bell and its sheet, and that Overview, Security, Monitoring and the list tell the same story.
+import { NO_RULES } from "./demo";
 import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -62,7 +63,7 @@ const ALERTS = [
 ];
 const SETTINGS: AppSettings = {
   report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false,
-  notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true },
+  notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true }, ...NO_RULES,
 };
 
 type Answers = Record<string, (args: Record<string, unknown>) => unknown>;

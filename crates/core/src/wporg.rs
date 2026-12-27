@@ -75,7 +75,7 @@ pub fn plugin_slug(file: &str) -> &str {
 
 /// What WordPress.org slugs look like; anything else is never asked for, and
 /// never a path.
-fn valid(slug: &str) -> bool {
+pub(crate) fn valid(slug: &str) -> bool {
     (1..=100).contains(&slug.len())
         && slug
             .bytes()

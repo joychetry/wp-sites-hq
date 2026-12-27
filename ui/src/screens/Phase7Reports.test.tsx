@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Client reports: choosing one, making it, and the ones made before; and the search settings reports read.
+import { NO_RULES } from "../demo";
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { Reports, lastMonth } from "./Reports";
@@ -36,7 +37,7 @@ const OPEN: OpenReport = {
 
 function core(clients = [{ id: 1, name: "Rosa", email: "", notes: "" }], over: Partial<{ past: PastReport[]; open: Partial<OpenReport>; save: () => unknown }> = {}) {
   const calls: [string, Record<string, unknown>][] = [];
-  let app: AppSettings = { report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true } };
+  let app: AppSettings = { report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true }, ...NO_RULES };
   let gsc = { on: false, client: false, connected: false };
   mockInvoke.mockImplementation(async (cmd: string, args?: unknown) => {
     const a = (args ?? {}) as Record<string, unknown>;

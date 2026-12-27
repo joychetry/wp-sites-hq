@@ -2,18 +2,20 @@
 // Updates: everything waiting on every site, picked and sent to the plan.
 import { Fragment, useMemo, useState } from "react";
 import "../styles/screens/updates.css";
-import { ago, api, blocked, siteStatus, type SecurityReport, type Site, type SiteInventory, type Vulnerability } from "../api";
+import { ago, api, blocked, isQueued, siteStatus, useQueued, type Job, type SecurityReport, type Site, type SiteInventory, type Vulnerability } from "../api";
 import { Button, Details, Glyph, HeadActions, Icon, Status } from "../components/ui";
 import { askOpenSite, askSignIn } from "../components/feedback";
-import { byName, vulnSummary, vulnTitle } from "../format";
+import { byName, startsAt, vulnSummary, vulnTitle } from "../format";
 import { SiteTile } from "../components/SiteTile";
 import { ChangeTile } from "../components/PkgTile";
 import { Empty, toast } from "../components/feedback";
 import { Page, Toolbar } from "../components/page";
 import type { PlanRow } from "../components/JobSheet";
-import { planTitle, updatesOf, type Kind, type Row } from "../fleet";
+import { heldOf, planTitle, updatesOf, type Kind, type Row } from "../fleet";
+import { Menu } from "../components/controls";
+import { OnHold, packageOf, useRowRules } from "../components/Held";
 
-export { planTitle, updatesOf } from "../fleet";
+export { heldOf, planTitle, updatesOf } from "../fleet";
 
 /** Sites whose updates aren't in the list, and why. */
 function unseen(sites: Site[], inventory: Map<number, SiteInventory>): [Site, string][] {
@@ -111,9 +113,52 @@ type Props = {
   inventory: Map<number, SiteInventory>;
   reports?: SecurityReport[];
   onPlan: (title: string, rows: PlanRow[]) => void;
+  /** Opens a queued job. */
+  onJob?: (job: Job) => void;
 };
 
-export function Updates({ sites, inventory, reports = [], onPlan }: Props) {
+/** Changes someone confirmed that wait for an update window. */
+function Queued({ jobs, onJob }: { jobs: Job[]; onJob: (job: Job) => void }) {
+  if (jobs.length === 0) return null;
+  return (
+    <section className="card" aria-labelledby="queued">
+      <div className="card-head">
+        <h2 id="queued">Waiting for the update window</h2>
+      </div>
+      <ul className="unseen-list">
+        {jobs.map((j) => {
+          const left = j.items.filter(isQueued);
+          return (
+            <li key={j.id}>
+              <span className="tile sm neutral">
+                <Glyph name="clock" />
+              </span>
+              <span>
+                <b>{j.title}</b>
+                <span className="dim">
+                  Queued for {startsAt(Math.min(...left.map((i) => i.queued_for!)))}, {plural(left.length, "change")} on {plural(new Set(left.map((i) => i.site_id)).size, "site")}.
+                  {left.find((i) => i.message) && ` ${left.find((i) => i.message)!.message}`}
+                </span>
+              </span>
+              <Button small arrow aria-label={`Open: ${j.title}`} onClick={() => onJob(j)}>
+                Open
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+const same = (a: Row["change"]["action"], b: Row["change"]["action"]) => a.do === b.do && packageOf(a)?.package === packageOf(b)?.package;
+
+export function Updates({ sites, inventory, reports = [], onPlan, onJob = () => {} }: Props) {
+  const queued = useQueued();
+  const rules = useRowRules();
+  /** When a row is already queued for, so nobody queues it twice without knowing. */
+  const queuedFor = (r: Row) => queued.flatMap((j) => j.items).find((i) => isQueued(i) && i.site_id === r.change.site_id && same(i.action, r.change.action))?.queued_for;
+  const held = useMemo(() => [...sites].sort(byName).flatMap((s) => heldOf(s, inventory.get(s.id))), [sites, inventory]);
   const rows = useMemo(() => {
     const byId = new Map(reports.map((r) => [r.site_id, r]));
     return [...sites]
@@ -171,6 +216,8 @@ export function Updates({ sites, inventory, reports = [], onPlan }: Props) {
 
   const row = (r: (typeof rows)[number]) => {
     const [words, tone] = goodToKnow(r, r.vuln);
+    const at = queuedFor(r);
+    const more = rules.items(r, r.vuln);
     return (
       <tr key={r.key} className={picked.has(r.key) ? "sel" : undefined}>
         <td>{box([r.key], `Select ${r.label} on ${r.site}`)}</td>
@@ -206,7 +253,9 @@ export function Updates({ sites, inventory, reports = [], onPlan }: Props) {
           ) : (
             <span className="dim">{words}</span>
           )}
+          {at && <small className="upd-queued">Queued for {startsAt(at)}</small>}
         </td>
+        <td className="act">{more.length > 0 && <Menu small className="icon-btn" label={`More for ${r.name} on ${r.site}`} items={more} />}</td>
       </tr>
     );
   };
@@ -303,7 +352,7 @@ export function Updates({ sites, inventory, reports = [], onPlan }: Props) {
           <Glyph name="refresh" />
         </Button>
         {/* Follows the kind filter: what you see is what it updates. */}
-        <Button kind="primary" arrow disabled={shown.length === 0} onClick={() => onPlan(planTitle(shown), shown)}>
+        <Button kind="primary" arrow disabled={shown.length === 0} onClick={() => onPlan(planTitle(shown), [...shown, ...held.filter((r) => kind === "all" || r.kind === kind)])}>
           {kind === "all" ? `Update all ${rows.length}` : `Update ${shown.length} shown`}
         </Button>
       </HeadActions>
@@ -326,6 +375,8 @@ export function Updates({ sites, inventory, reports = [], onPlan }: Props) {
             <p>
               {sites.length === 0
                 ? "Add a site to see its updates here."
+                : held.length > 0
+                  ? "Everything a site offers is on hold by your update rules. See why below."
                 : "Every site that WP Sites HQ can read is up to date. Sites read their updates from WordPress.org about twice a day."}
             </p>
           </Empty>
@@ -338,6 +389,7 @@ export function Updates({ sites, inventory, reports = [], onPlan }: Props) {
               <col className="c-fill" />
               <col className="c-text" />
               <col className="c-text" />
+              <col className="c-act" />
             </colgroup>
             <thead>
               <tr>
@@ -345,6 +397,9 @@ export function Updates({ sites, inventory, reports = [], onPlan }: Props) {
                 <th>Update</th>
                 <th>Version</th>
                 <th>Good to know</th>
+                <th className="act">
+                  <span className="sr-only">More</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -355,7 +410,7 @@ export function Updates({ sites, inventory, reports = [], onPlan }: Props) {
                       <Fragment key={site.id}>
                         <tr className="grp">
                           <td>{box(list.map((r) => r.key), `Select every update on ${site.name}`)}</td>
-                          <td colSpan={3}>
+                          <td colSpan={4}>
                             <div className="item">
                               <SiteTile site={site} size="sm" />
                               <b>{site.name}</b>
@@ -397,7 +452,10 @@ export function Updates({ sites, inventory, reports = [], onPlan }: Props) {
           </div>
         )}
       </section>
+      <OnHold rows={held} sites={sites} onPlan={onPlan} onNews={rules.whatsNew} />
+      <Queued jobs={queued} onJob={onJob} />
       <NotInList notes={notes} />
+      {rules.node}
     </Page>
   );
 }

@@ -1,0 +1,74 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Update rules: what is on hold, what waits for its window, What's new, and the fields in Settings and on a site */
+.onhold .card-head small { font-weight: 400; }
+.onhold ul { list-style: none; margin: 0; padding: 0; }
+.onhold li { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-3) var(--pad); border-top: 1px solid var(--line); }
+.onhold li:first-child { border-top: 0; }
+.oh-what, .oh-why { display: grid; gap: 2px; min-width: 0; justify-items: start; }
+.oh-what b { font-weight: 600; overflow-wrap: anywhere; }
+.oh-what small, .oh-why small { font-size: var(--fs-sm); color: var(--text-3); }
+.oh-acts { display: flex; align-items: center; gap: var(--sp-1); justify-self: end; }
+.onhold li > .callout { grid-column: 1 / -1; }
+.onhold .st.pill .glyph, .jobheld .st.pill .glyph, .mx-held .st.pill .glyph, .sec .st.pill .glyph { width: 12px; height: 12px; }
+
+/* The inspector on Plugins and Themes */
+.mx-held { display: grid; gap: var(--sp-2); justify-items: start; }
+.mx-held p { margin: 0; }
+.mx-held .callout { justify-self: stretch; }
+.mx-held .callout.with-act { grid-template-columns: 20px minmax(0, 1fr); }
+.mx-held .callout.with-act .btn { grid-column: 1 / -1; justify-self: start; }
+
+/* What's new: one block a version */
+.wn-text { display: grid; gap: var(--sp-5); max-width: 72ch; }
+.wn-text section { display: grid; gap: var(--sp-2); }
+.wn-text h3 { margin: 0; font: 600 var(--fs-md)/1.4 var(--sans); }
+.wn-text h3 small { margin-left: var(--sp-2); font-size: var(--fs-sm); font-weight: 400; color: var(--text-3); }
+.wn-text p { margin: 0; }
+.wn-text ul { margin: 0; padding-left: var(--sp-5); display: grid; gap: var(--sp-1); }
+.wn-text li, .wn-text section p { line-height: var(--lh); overflow-wrap: anywhere; }
+.wn-text li::marker { color: var(--text-3); }
+
+/* The fields */
+.rulef { display: grid; gap: var(--sp-4); }
+.rulef .field, .setpage .rulef .field { margin: 0; }
+.rulef .field > label { font-size: var(--fs-sm); font-weight: 600; }
+.rulef .row { gap: var(--sp-2); }
+.rulef .row.check { padding: 0; }
+.rulef .row .dt-time { flex: none; width: 84px; }
+.rulef .num-in .input { width: 64px; text-align: center; }
+.rulef-w { display: grid; gap: var(--sp-3); }
+.rulef-w > small { font-size: var(--fs-sm); color: var(--text-3); }
+.rulef-t { padding-left: 26px; }
+.rulef-d { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); padding-left: 26px; }
+.rulef-d .row.check { flex: none; flex-wrap: nowrap; }
+.rulef-d .row.check > input + span:last-child { flex: none; }
+
+/* What is ignored, in Settings */
+.ignored { display: grid; gap: var(--sp-2); border-top: 1px solid var(--line); padding-top: var(--sp-4); }
+.ignored h3 { margin: 0; font: 600 var(--fs-sm)/1.4 var(--sans); }
+.ignored ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+.ignored li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-1) var(--sp-3); }
+.ignored li b { font-weight: 600; overflow-wrap: anywhere; }
+.ignored li small { display: block; font-size: var(--fs-sm); color: var(--text-3); }
+.ignored li > .callout { grid-column: 1 / -1; }
+
+/* The review: what stays as it is */
+.jobheld { display: grid; gap: var(--sp-2); border-top: 1px solid var(--line); padding-top: var(--sp-3); }
+.jobheld h3 { margin: 0; font: 600 var(--fs-sm)/1.4 var(--sans); }
+.jobpick + .jobheld { margin-top: var(--sp-4); }
+.jobheld ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+.jobheld li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); color: var(--text-2); }
+.jobheld li small { display: block; font-size: var(--fs-sm); color: var(--text-3); }
+
+@container (max-width: 640px) {
+  .onhold li { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .oh-why { grid-column: 2; grid-row: 2; }
+}
+.onhold { container-type: inline-size; }
+
+/* A fix on hold, on Security */
+.sec-held { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
+.sec-held li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+.sec-held li > span:nth-child(2) { flex: 1 1 12em; min-width: 0; }
+.sec-held small { display: block; font-size: var(--fs-sm); color: var(--text-3); }
+.site-pane .rules-err { margin: 0; font-size: var(--fs-sm); }

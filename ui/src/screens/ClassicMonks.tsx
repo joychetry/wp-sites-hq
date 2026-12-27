@@ -114,7 +114,7 @@ export function ClassicMonks({ sites, onAi }: { sites: Site[]; onAi?: () => void
     if (done.ok) setLogged((n) => n + 1);
     if (done.undone) setRound((r) => r + 1);
   };
-  const update = site && inventory?.get(site.id)?.inventory.plugins.find((p) => p.id.startsWith("classic-monks/"))?.update;
+  const update = site && inventory?.get(site.id)?.inventory.plugins.find((p) => p.id.startsWith("classic-monks/") && !p.held)?.update;
   // Changing site with unsaved changes asks first, as leaving the page does.
   const pick = (id: number) => (leaveGuard.ask ? leaveGuard.ask(() => setSiteId(id)) : setSiteId(id));
 

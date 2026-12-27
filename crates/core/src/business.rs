@@ -76,6 +76,12 @@ pub struct AppSettings {
     pub auto_update: bool,
     /// Which problems get a desktop notice.
     pub notices: crate::alerts::Notices,
+    /// Days a new version waits before it is offered, 0 to 30.
+    pub update_wait: u32,
+    /// Fixes for known vulnerabilities wait like any other update.
+    pub update_wait_fixes: bool,
+    /// When updates may start.
+    pub update_window: crate::rules::Window,
 }
 
 /// What moves in and out. Version 1.
@@ -88,6 +94,17 @@ pub struct Export {
     pub clients: Vec<Client>,
     #[serde(default)]
     pub costs: Vec<CostRow>,
+    #[serde(default)]
+    pub update_rules: Vec<RuleRow>,
+}
+
+/// An update rule by the site's address; none is every site.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleRow {
+    #[serde(default)]
+    pub site: Option<String>,
+    #[serde(flatten)]
+    pub rule: crate::rules::Rule,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,6 +118,11 @@ pub struct SiteRow {
     pub tags: Vec<String>,
     pub client: Option<String>,
     pub notes: Vec<String>,
+    /// The site's own wait and window; none is as in Settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_wait: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_window: Option<crate::rules::Window>,
 }
 
 /// A cost by the site's address or the client's name, not by local ids.
@@ -125,6 +147,7 @@ pub struct Imported {
     pub sites: usize,
     pub clients: usize,
     pub costs: usize,
+    pub update_rules: usize,
     /// Addresses in the file that aren't connected here: add them with Add a site.
     pub not_connected: Vec<String>,
 }
@@ -369,11 +392,21 @@ fn from_csv(text: &str) -> Result<Export, SiteError> {
                     })
                     .unwrap_or_default(),
                 client: get(r, client),
-                notes: Vec::new(),
+                ..Default::default()
             })
             .collect(),
         ..Default::default()
     })
+}
+
+pub(crate) fn settings(c: &Connection) -> rusqlite::Result<AppSettings> {
+    let v: Option<String> = c
+        .query_row("SELECT value FROM settings WHERE key = 'app'", [], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    Ok(v.and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default())
 }
 
 impl AppSettings {
@@ -393,6 +426,8 @@ impl AppSettings {
             report_name: self.report_name.trim().chars().take(120).collect(),
             report_footer: self.report_footer.trim().chars().take(300).collect(),
             report_accent: accent.to_lowercase(),
+            update_wait: crate::rules::checked_wait(self.update_wait)?,
+            update_window: self.update_window.checked()?,
             ..self.clone()
         })
     }
@@ -505,18 +540,12 @@ impl Core {
     }
 
     pub fn app_settings(&self) -> Result<AppSettings, SiteError> {
-        let v: Option<String> = self.db(|c| {
-            c.query_row("SELECT value FROM settings WHERE key = 'app'", [], |r| {
-                r.get(0)
-            })
-            .optional()
-        })?;
-        Ok(v.and_then(|v| serde_json::from_str(&v).ok())
-            .unwrap_or_default())
+        self.db(settings)
     }
 
     pub fn save_app_settings(&self, s: &AppSettings) -> Result<AppSettings, SiteError> {
         let s = s.checked()?;
+        let was = self.app_settings()?;
         let json = serde_json::to_string(&s).expect("plain struct");
         self.db(|c| {
             c.execute(
@@ -525,6 +554,7 @@ impl Core {
                 [json],
             )
         })?;
+        self.settings_changed(&was, &s);
         Ok(s)
     }
 
@@ -541,6 +571,8 @@ impl Core {
                 tags: s.tags.clone(),
                 client: s.client.clone(),
                 notes: s.notes.iter().rev().map(|n| n.body.clone()).collect(),
+                update_wait: s.update_wait,
+                update_window: s.update_window.clone(),
             })
             .collect();
         if csv {
@@ -587,6 +619,19 @@ impl Core {
             sites: rows,
             clients: clients.into_iter().map(|c| Client { id: 0, ..c }).collect(),
             costs,
+            update_rules: self
+                .rules_list()?
+                .rules
+                .into_iter()
+                .map(|r| RuleRow {
+                    site: url_of(r.site_id),
+                    rule: crate::rules::Rule {
+                        id: 0,
+                        site_id: None,
+                        ..r
+                    },
+                })
+                .collect(),
         };
         Ok(serde_json::to_string_pretty(&export).expect("plain struct"))
     }
@@ -641,6 +686,24 @@ impl Core {
             clean_client(&as_typed)
                 .map_err(|e| plain(format!("A client in the file, \u{201c}{name}\u{201d}: {e}")))?;
         }
+        let mut rules = Vec::new();
+        for r in &data.update_rules {
+            let rule = r
+                .rule
+                .checked()
+                .map_err(|e| plain(format!("An update rule in the file, {}: {e}", r.rule.name)))?;
+            rules.push((r.site.as_deref(), rule));
+        }
+        for s in &data.sites {
+            let bad = |e| plain(format!("The update rules of {} in the file: {e}", s.url));
+            s.update_wait
+                .map(crate::rules::checked_wait)
+                .transpose()
+                .map_err(bad)?;
+            let window = s.update_window.as_ref().map(|w| w.checked());
+            window.transpose().map_err(bad)?;
+        }
+        let now = self.clock.now().timestamp().as_second();
         let out = self.db(|conn| {
             let tx = conn.unchecked_transaction()?;
             let mut out = Imported::default();
@@ -696,7 +759,32 @@ impl Core {
                         sites::add_note(&tx, id, n.trim())?;
                     }
                 }
+                if row.update_wait.is_some() || row.update_window.is_some() {
+                    let window = row.update_window.as_ref();
+                    crate::rules::save_site_rules(&tx, id, row.update_wait, window)?;
+                    out.update_rules += 1;
+                }
                 out.sites += 1;
+            }
+            for (site, rule) in &rules {
+                let site_id = match site {
+                    Some(url) => match find(&tx, url)? {
+                        Some(id) => Some(id),
+                        None => {
+                            let url = url.trim().to_string();
+                            if !out.not_connected.contains(&url) {
+                                out.not_connected.push(url);
+                            }
+                            continue;
+                        }
+                    },
+                    None => None,
+                };
+                let rule = crate::rules::Rule {
+                    site_id,
+                    ..rule.clone()
+                };
+                out.update_rules += crate::rules::insert(&tx, &rule, now)?;
             }
             // Read once: a big file would otherwise read every cost again for each one.
             let mut have = list_costs(&tx)?;
@@ -744,6 +832,16 @@ impl Core {
             tx.commit()?;
             Ok(out)
         })?;
+        if out.update_rules > 0 {
+            self.record(
+                crate::activity::Actor::Human,
+                None,
+                &format!("Read {} update rules from a file", out.update_rules),
+                crate::activity::Outcome::Done,
+                "",
+            );
+            self.rules_changed();
+        }
         self.notify();
         Ok(out)
     }
@@ -1003,6 +1101,7 @@ mod tests {
         assert_eq!(
             got,
             Imported {
+                update_rules: 0,
                 sites: 1,
                 clients: 1,
                 costs: 1,

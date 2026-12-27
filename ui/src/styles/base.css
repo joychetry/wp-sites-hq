@@ -437,8 +437,9 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; table-layou
 [data-theme="dark"] .segmented button[aria-pressed="true"], [data-theme="dark"] .themes button[aria-pressed="true"] { background: var(--tint-2); }
 .steps { margin: 0 0 var(--sp-4); padding-left: var(--sp-4); color: var(--text-2); }
 .steps li { margin: 0 0 var(--sp-1); }
-.waiting { display: flex; align-items: center; gap: var(--sp-3); color: var(--text-2); }
-.waiting::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--sel); animation: pulse 1.2s ease-in-out infinite; }
+/* A line that waits for something. Rows and meter parts of a job are "waiting" too, with their own look. */
+.waiting:not(li, i) { display: flex; align-items: center; gap: var(--sp-3); color: var(--text-2); }
+.waiting:not(li, i)::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--sel); animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.2; } }
 
 /* Jobs: plan, confirm, progress (components/JobSheet.tsx). Steps are numbered rings joined by hairlines. */
@@ -482,7 +483,7 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; table-layou
 .jobmeter-key { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); margin: 0 0 var(--sp-4); font-size: var(--fs-sm); color: var(--text-2); }
 .jobmeter-key span { display: inline-flex; align-items: center; gap: 6px; }
 .jobmeter-key i { width: 8px; height: 8px; border-radius: 50%; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-ui); }
-.jobmeter-key i:not(.waiting) { box-shadow: none; }
+.jobmeter-key i:not(.waiting, .queued) { box-shadow: none; }
 .jobprog { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .jobprog li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 44px; padding: 6px 12px; border-radius: var(--radius); }
 .jobprog li.failed { background: var(--danger-bg); }

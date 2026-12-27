@@ -36,6 +36,7 @@ Only these, and only for the reason given:
 |---|---|---|
 | Your own WordPress sites | Everything the app does with them | When you act, and on a schedule while the app runs (checks every 15 minutes, uptime every 5) |
 | api.wordpress.org | Plugin search | When you search |
+| api.wordpress.org | What changed in a plugin's new version (sends the name of the plugin's folder, nothing else, also for a plugin that isn't on WordPress.org) | When you open "What's new" for it; the answer is kept a day |
 | api.wordpress.org, then wordpress.org | Whether this computer is online, so its own lost connection isn't recorded as your site being down (one small request with no data about you or your sites) | When a site doesn't answer and no other site has just answered, and when you run a connection check |
 | wpvulnerability.net | Known vulnerabilities in your WordPress, plugins and themes, and plugins WordPress.org closed (sends names and versions, nothing else, including the WordPress version your site is offered) | Once a day, when you scan, and when you open the list for a WordPress version |
 | rdap.org and your domain's registry | When each domain expires | Once a day |

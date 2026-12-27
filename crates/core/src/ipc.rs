@@ -99,6 +99,7 @@ async fn dispatch_socket(core: &crate::Core, req: &Request) -> Result<Value, Rpc
         // Agents may read (plan 5.6). Sites hold no secrets.
         "sites.list" => core
             .sites()
+            .and_then(|s| crate::rules::for_agents(core, &s))
             .map(|s| json!(s))
             .map_err(|e| RpcError::new("store", e.to_string())),
         "site.describe" => {
@@ -108,7 +109,10 @@ async fn dispatch_socket(core: &crate::Core, req: &Request) -> Result<Value, Rpc
                     "site.describe needs a site.",
                 ));
             };
-            core.find_site(site).map(|s| json!(s)).map_err(agent_error)
+            core.find_site(site)
+                .and_then(|s| crate::rules::for_agents(core, &[s]))
+                .map(|mut s| s.remove(0))
+                .map_err(agent_error)
         }
         // Changes an agent wants on many sites. They wait for a person in the app.
         "plan.create" => {

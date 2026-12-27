@@ -13,6 +13,7 @@ import { Empty, toast } from "../components/feedback";
 import { Page, SidePanel, Toolbar } from "../components/page";
 import type { PlanRow } from "../components/JobSheet";
 import { byName, vulnSummary } from "../format";
+import { AutoNote, HeldPill, LetThrough, useRowRules } from "../components/Held";
 import { NotInList } from "./Updates";
 
 export type Kind = "plugins" | "themes";
@@ -68,16 +69,20 @@ export const affected = (version: string, advisories: Vulnerability[]) =>
 /** The plugin WP Sites HQ reaches the site through: turning it off or deleting it cuts the site off. */
 export { isConnector };
 
+/** An update no rule holds: what the counts and the update buttons are about. */
+const offers = (i: Item | undefined) => (i && !i.held ? i.update : null);
+
 type Tone = "up" | "on" | "idle" | "none" | "vuln";
 
 /** A cell's look and its words: the version, then what state it is in. */
 export function cellOf(kind: Kind, it: Item | undefined, vuln?: Vulnerability): { tone: Tone; word: string } {
   const plugin = kind === "plugins";
   if (!it) return { tone: "none", word: "Not installed" };
-  if (vuln) return { tone: "vuln", word: vuln.fixed_in && it.update ? "Vulnerable\u00a0· fix ready" : "Vulnerable" };
-  if (it.update) return { tone: "up", word: `Update to ${it.update}${plugin && !it.active ? "\u00a0· inactive" : !plugin && it.active ? "\u00a0· active" : ""}` };
-  if (it.active) return { tone: "on", word: plugin ? "Active" : "Active theme" };
-  return { tone: "idle", word: plugin ? "Inactive" : "Installed" };
+  if (vuln) return { tone: "vuln", word: vuln.fixed_in && it.update ? `Vulnerable\u00a0· fix ${it.held ? "on hold" : "ready"}` : "Vulnerable" };
+  const held = it.held ? "\u00a0· update on hold" : "";
+  if (offers(it)) return { tone: "up", word: `Update to ${it.update}${plugin && !it.active ? "\u00a0· inactive" : !plugin && it.active ? "\u00a0· active" : ""}` };
+  if (it.active) return { tone: "on", word: (plugin ? "Active" : "Active theme") + held };
+  return { tone: "idle", word: (plugin ? "Inactive" : "Installed") + held };
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -124,13 +129,13 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
       for (const it of itemsOf(kind, inventory.get(s.id))) {
         const c = m.get(it.id) ?? { id: it.id, name: it.name || it.id, sites: 0, updates: 0 };
         c.sites += 1;
-        if (it.update) c.updates += 1;
+        if (offers(it)) c.updates += 1;
         m.set(it.id, c);
       }
     return [...m.values()].sort((a, b) => b.sites - a.sites || byName(a, b));
   }, [read, inventory, kind]);
   const [ready, notReady] = useMemo(() => {
-    const shown = read.filter((s) => !onlyUpdates || itemsOf(kind, inventory.get(s.id)).some((i) => i.update));
+    const shown = read.filter((s) => !onlyUpdates || itemsOf(kind, inventory.get(s.id)).some(offers));
     return [shown.filter((s) => !blocked(s, inventory.get(s.id))), shown.filter((s) => blocked(s, inventory.get(s.id)))];
   }, [read, onlyUpdates, inventory, kind]);
   const items = useMemo(() => new Map(read.map((s) => [s.id, new Map(itemsOf(kind, inventory.get(s.id)).map((i) => [i.id, i]))])), [read, inventory, kind]);
@@ -151,7 +156,7 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
       cols.filter((c) => {
         if (q && !c.name.toLowerCase().includes(q) && !c.id.toLowerCase().includes(q)) return false;
         const on = ready.map((s) => items.get(s.id)?.get(c.id));
-        if (status === "Update ready") return on.some((i) => i?.update);
+        if (status === "Update ready") return on.some(offers);
         if (status === "Inactive") return on.some((i) => i && !i.active);
         if (status === "Known vulnerability") return on.some((i) => vulnOf(reports, kind, i));
         if (status === "Not on every site") return on.some((i) => !i);
@@ -164,7 +169,7 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
   const groups = useMemo(() => {
     if (view === "grid") return [];
     const tally = (its: Item[]) => {
-      const up = its.filter((i) => i.update).length;
+      const up = its.filter(offers).length;
       const idle = plugin ? its.filter((i) => !i.active).length : 0;
       const vuln = its.filter((i) => vulnOf(reports, kind, i)).length;
       return [up && plural(up, "update"), idle && `${idle} inactive`, vuln && `${vuln} vulnerable`].filter(Boolean) as string[];
@@ -183,7 +188,7 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
       });
     // By site, each row is one cell, so the status filter applies to that cell.
     const fits = (it: Item) =>
-      status === "Update ready" ? !!it.update : status === "Inactive" ? !it.active : status === "Known vulnerability" ? !!vulnOf(reports, kind, it) : true;
+      status === "Update ready" ? !!offers(it) : status === "Inactive" ? !it.active : status === "Known vulnerability" ? !!vulnOf(reports, kind, it) : true;
     return ready.flatMap((s) => {
       const kids = rows.flatMap((c) => {
         const it = items.get(s.id)?.get(c.id);
@@ -199,12 +204,14 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
   // Filters can shrink the grid under the cursor; the grid keeps one Tab stop.
   const cur: [number, number] = [Math.min(cursor[0], rows.length - 1), Math.min(cursor[1], ready.length - 1)];
 
-  const updateRows = (only?: string): PlanRow[] =>
+  const updateRows = (only?: string, held = false): PlanRow[] =>
     ready.flatMap((s) =>
       itemsOf(kind, inventory.get(s.id))
-        .filter((i) => i.update && (!only || i.id === only) && can(s, plugin ? "update_plugin" : "update_theme"))
+        .filter((i) => i.update && !!i.held === held && (!only || i.id === only) && can(s, plugin ? "update_plugin" : "update_theme"))
         .map((i) => ({
           site: s.name,
+          icon: s.icon,
+          name: i.name,
           label: `Update ${i.name}`,
           from: i.version,
           to: i.update,
@@ -266,11 +273,12 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
             // Only sites the table can read: a blocked site's list is out of date.
             if (!it || blocked(s, inventory.get(s.id))) return [];
             // Why an update listed here is not in the update button below it.
-            const held = it.update && !can(s, plugin ? "update_plugin" : "update_theme") ? "This connection has no tool to update it." : null;
+            const held = offers(it) && !can(s, plugin ? "update_plugin" : "update_theme") ? "This connection has no tool to update it." : null;
             return [{ site: s, item: it, held }];
           })}
           out={notReady.map((s) => s.name)}
           everywhere={updateRows(selCol.id)}
+          onHold={updateRows(selCol.id, true)}
           onPlan={onPlan}
           onRun={onRun}
           onClose={() => setSel(null)}
@@ -291,7 +299,9 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
                       <b>{s.name}</b>
                       <span data-tip={it ? `${it.name} ${it.version}` : undefined}>{it ? `${it.name} ${it.version}` : "Not known"}</span>
                     </span>
-                    {it?.update ? (
+                    {it?.update && it.held ? (
+                      <HeldPill held={it.held} />
+                    ) : it?.update ? (
                       <span className="st pill up">
                         <Glyph name="download" />
                         Update ready
@@ -321,7 +331,7 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
             <Glyph name="plus" />
           </Button>
         )}
-        <Button kind="primary" arrow disabled={allUpdates.length === 0} onClick={() => onPlan(updateLabel, allUpdates, "plan")}>
+        <Button kind="primary" arrow disabled={allUpdates.length === 0} onClick={() => onPlan(updateLabel, [...allUpdates, ...updateRows(undefined, true)], "plan")}>
           {updateLabel}
         </Button>
       </HeadActions>
@@ -589,15 +599,18 @@ type InspectorProps = {
   /** Sites the table leaves out, by name. */
   out: string[];
   everywhere: PlanRow[];
+  /** The same update where a rule holds it: the review names those. */
+  onHold: PlanRow[];
   onPlan: Props["onPlan"];
   onRun: Props["onRun"];
   onClose: () => void;
 };
 
-function Inspector({ kind, site: s, col, item, vuln, advisories, others, out, everywhere, onPlan, onRun, onClose }: InspectorProps) {
+function Inspector({ kind, site: s, col, item, vuln, advisories, others, out, everywhere, onHold, onPlan, onRun, onClose }: InspectorProps) {
   // The version list: closed (false), or open with the version picked before going back from the review.
   const [rolling, setRolling] = useState<string | null | false>(false);
   const autoId = useId();
+  const rules = useRowRules();
   const plugin = kind === "plugins";
   const name = item?.name || col.name;
   const one = (action: Action) => [{ site_id: s.id, action }];
@@ -615,7 +628,7 @@ function Inspector({ kind, site: s, col, item, vuln, advisories, others, out, ev
 
   const acts: React.ReactNode[] = [];
   if (item) {
-    if (item.update && can(s, plugin ? "update_plugin" : "update_theme"))
+    if (offers(item) && can(s, plugin ? "update_plugin" : "update_theme"))
       acts.push(
         <Button
           key="up"
@@ -655,6 +668,9 @@ function Inspector({ kind, site: s, col, item, vuln, advisories, others, out, ev
       </Button>,
     );
   }
+  const mine = item?.update ? { ...row(`Update ${name}`, plugin ? { do: "update_plugin", plugin: id } : { do: "update_theme", theme: id }, item.version, item.update)[0], name, held: item.held } : null;
+  // An update that has the fix is asked about before it is ignored.
+  const fixes = vuln?.fixed_in && item?.update && !below(item.update, vuln.fixed_in) ? vuln : undefined;
   const auto = plugin && item && item.auto_update != null && can(s, "auto_update_plugin");
   const roll = plugin && item && can(s, "rollback_plugin") && can(s, "rollback_plugin", "list-plugin-versions");
   const kept = !plugin && can(s, "rollback_theme") ? item?.kept_version : null;
@@ -695,7 +711,7 @@ function Inspector({ kind, site: s, col, item, vuln, advisories, others, out, ev
               <Details>{vuln.title}</Details>
             </span>
           </div>
-        ) : item?.update ? (
+        ) : item?.update && !item.held ? (
           <p className="callout ok">
             <Glyph name="download" />
             <span>
@@ -708,7 +724,31 @@ function Inspector({ kind, site: s, col, item, vuln, advisories, others, out, ev
             <span>Not installed on this site.</span>
           </p>
         ) : null}
-        {acts.length > 0 && <div className="acts">{acts}</div>}
+        {mine && item!.held && (
+          <div className="mx-held">
+            <p>
+              <b>{item!.update} is on hold.</b> <HeldPill held={item!.held} />
+            </p>
+            {item!.held.note && <p className="dim">{item!.held.note}</p>}
+            <LetThrough item={mine} />
+            <AutoNote name={name} plugin={plugin ? id : undefined} on={item!.auto_update ? [s] : []} waits={item!.held.by !== "ignored"} onPlan={(t, r) => onPlan(t, r, "confirm")} />
+          </div>
+        )}
+        {(acts.length > 0 || mine) && (
+          <div className="acts">
+            {acts}
+            {mine && !item!.held ? (
+              <Menu small className="icon-btn" label={`More for the update of ${name}`} items={rules.items(mine, fixes)} />
+            ) : (
+              mine && (
+                <Button small onClick={() => rules.whatsNew(mine)}>
+                  What&rsquo;s new
+                </Button>
+              )
+            )}
+          </div>
+        )}
+        {rules.node}
         {why && (
           <p className="callout">
             <Glyph name="info" />
@@ -741,7 +781,7 @@ function Inspector({ kind, site: s, col, item, vuln, advisories, others, out, ev
                   <dt>{o.site.name}</dt>
                   <dd>
                     <span className="mono">{o.item.version || "Not known"}</span>
-                    {o.item.update && " · update ready"}
+                    {o.item.update && (o.item.held ? " · update on hold" : " · update ready")}
                     {!o.item.active && (plugin ? " · inactive" : "")}
                     {!plugin && o.item.active && " · active"}
                   </dd>
@@ -754,7 +794,7 @@ function Inspector({ kind, site: s, col, item, vuln, advisories, others, out, ev
           {out.length > 0 && <p className="dim">Not in this list: {out.join(", ")}.</p>}
           {fleetWide && (
             <div>
-              <Button arrow small kind="soft" onClick={() => onPlan(`Update ${name} on ${where}`, everywhere, "plan")}>
+              <Button arrow small kind="soft" onClick={() => onPlan(`Update ${name} on ${where}`, [...everywhere, ...onHold], "plan")}>
                 Update on {where}
               </Button>
             </div>

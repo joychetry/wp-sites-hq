@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Each monitoring state, on every page that shows one: they must agree.
+import { NO_RULES } from "./demo";
 import { configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import App from "./App";
@@ -133,7 +134,7 @@ test("Check again on the Overview stays busy until the site is settled", async (
 test("the Settings switch shows what the system says, on opening and after a change that fails", async () => {
   let system = false;
   serve([SITES[0]], [MONITORS[0]], {
-    app_settings_get: () => ({ report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true } }),
+    app_settings_get: () => ({ report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true }, ...NO_RULES }),
     autostart_get: () => system,
     autostart_set: (a) => (a.on ? (system = true) : Promise.reject("Couldn't turn off starting with this computer. Your system said: read-only")),
   });

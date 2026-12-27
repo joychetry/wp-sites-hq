@@ -13,6 +13,7 @@ import type { Item, Job, SiteInventory } from "../api";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 const mockInvoke = vi.mocked(invoke);
+beforeEach(() => void mockInvoke.mockResolvedValue(null));
 afterEach(() => mockInvoke.mockReset());
 
 const TOOLS = ["get-site-snapshot", "update-plugin", "rollback-plugin", "list-plugin-versions", "activate-plugin", "deactivate-plugin", "uninstall-plugin", "set-plugin-auto-update", "install-plugin", "update-theme", "update-core"];
@@ -420,7 +421,7 @@ test("the job sheet goes plan, confirm, progress and only sends what stayed tick
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Every change on Beta" }));
   fireEvent.click(screen.getByRole("button", { name: "Review 2 changes" }));
-  fireEvent.click(screen.getByRole("button", { name: "Make these 2 changes" }));
+  fireEvent.click(screen.getByRole("button", { name: "Update 2 now" }));
   expect(mockInvoke).toHaveBeenCalledWith("job_start", { title: "Update WooCommerce on 2 sites", changes: ROWS.map((r) => r.change) });
   expect(await screen.findByText("Finished. 1 change done, 1 failed.")).toBeInTheDocument();
   expect(screen.getByText("The site took too long to answer.")).toBeInTheDocument();

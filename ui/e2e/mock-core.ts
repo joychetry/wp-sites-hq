@@ -3,11 +3,13 @@
 // browser (vite --mode mock). Pick the data with ?fixture=fleet|fleet300|offline|again|refused|autostart|first|empty|loading|error|crash|check-problem|check-firewall|check-moved|check-folder|check-offline|check-running
 // and alerts-none|alerts-hidden|alerts-loading|alerts-error for the Alerts sheet
 // (first: one site, as just after adding it).
+import { NO_RULES } from "../src/demo";
 import { FIRST_STOPS, firstOf, firstSite, readList } from "./mock-first";
 import { version } from "../package.json";
 import { ACF_FIELDS } from "./acf-fixture";
 import { vulnTitle } from "../src/format";
-import type { Action, ActivityRow, Alert, AppSettings, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
+import { inWindow } from "../src/fleet";
+import type { Action, ActivityRow, Alert, AppSettings, Held, Rule, UpdateWindow, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
 
 const now = Math.floor(Date.now() / 1000);
 // Real tool names first, so the screens offer the actions a Classic Monks site has.
@@ -356,6 +358,15 @@ function startJob(title: string, changes: Change[], labels: string[] = []): Job 
     }),
   };
   jobs.push(job);
+  const at = opensOf();
+  if (windowed && changes.some((c) => inWindow(c.action))) {
+    job.items.forEach((i) => (i.queued_for = at[i.site_id!]));
+    return job;
+  }
+  play(job);
+  return job;
+}
+function play(job: Job) {
   job.items.forEach((it, i) => {
     setTimeout(() => {
       it.state = "running";
@@ -382,7 +393,6 @@ function startJob(title: string, changes: Change[], labels: string[] = []): Job 
       changed();
     }, 250 + i * 200);
   });
-  return job;
 }
 // AI: a plan an agent proposed, waiting for you, and who did what.
 const planItem = (id: number, site_id: number, site_name: string, from: string) => ({
@@ -537,7 +547,7 @@ const post = (id: number, post_type: string, title: string, status: string, over
   },
   ...over,
 });
-let APP: AppSettings = { report_name: "Studio North", report_footer: "hello@studio-north.test", report_accent: "#1f6feb", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true } };
+let APP: AppSettings = { report_name: "Studio North", report_footer: "hello@studio-north.test", report_accent: "#1f6feb", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true }, ...NO_RULES };
 let GSC = { on: false, client: false, connected: false };
 const product = (id: number, name: string, regular_price: string, sale_price: string, stock_status: string, stock_quantity: number | null, sku = "", type = "simple"): Product => ({
   id, name, type, status: "publish", sku, price: sale_price || regular_price, regular_price, sale_price, stock_status, manage_stock: stock_quantity != null, stock_quantity, permalink: `https://mc-a.local/product/${id}`,
@@ -781,6 +791,56 @@ let SECURITY: SecurityReport[] =
         { site_id: 6, checked_at: now - 2 * 3600, vulnerabilities: [], abandoned: [], checksums: { checked: 3, not_verifiable: [], changed: [] }, notes: [] },
       ];
 
+// Update rules (crates/core/src/rules.rs): ?fixture=rules (some ignored, some wait), allheld, window (updates
+// run at night, one job queued), missed (its window went by, a night update broke a site), own (a site's own rules).
+const ruled = ["rules", "allheld", "own"].includes(fixture);
+const rule = (id: number, kind: Rule["kind"], pkg: string, name: string, version: string | null, site_id: number | null): Rule => ({ id, kind, package: pkg, name, version, site_id, rule: "ignore", created_at: now - 86400 });
+const AKISMET = "akismet/akismet.php";
+let RULES: Rule[] = !ruled ? [] : [
+  rule(1, "plugin", AKISMET, "Akismet Anti-spam: Spam Protection", null, null),
+  rule(2, "plugin", WOO, "WooCommerce", "10.3.0", 1),
+  ...(fixture !== "allheld" ? [{ ...rule(5, "core", "wordpress", "WordPress", "7.1.4", null), rule: "no_wait" as const }, { ...rule(6, "plugin", WOO, "WooCommerce", "10.3.0", null), rule: "no_wait" as const }] : []),
+  ...(fixture === "allheld" ? [rule(3, "core", "wordpress", "WordPress", "7.1.4", null), rule(4, "plugin", WOO, "WooCommerce", null, 2)] : []),
+];
+if (ruled) (APP = { ...APP, update_wait: 7 }), (inventory = inventory.map((i) => ({ ...i, inventory: { ...i.inventory, translations: 0 } })));
+const night = () => {
+  const d = new Date();
+  d.setHours(2, 0, 0, 0);
+  if (d.getTime() < Date.now()) d.setDate(d.getDate() + 1);
+  return Math.floor(d.getTime() / 1000);
+};
+const windowed = fixture === "window" || fixture === "missed";
+const NIGHT: UpdateWindow = { on: true, days: [1, 2, 3, 4, 5, 6, 7], from: "02:00", to: "05:00" };
+if (windowed) APP = { ...APP, update_window: NIGHT };
+if (ruled || windowed) sites = sites.map((s) => (s.id === 2 ? { ...s, health: "ok", health_detail: "Answered in 0.9 s." } : s));
+if (fixture === "own") sites = sites.map((s) => (s.id === 2 ? { ...s, update_wait: 0, update_window: { on: true, days: [1, 2, 3, 4, 5], from: "22:00", to: "23:30" } } : s));
+const opensOf = () => (windowed ? Object.fromEntries(sites.map((s) => [s.id, night()])) : {});
+function heldOf(site: number, kind: Rule["kind"], pkg: string, to: string | null): Held | null {
+  if (!to) return null;
+  const of = RULES.filter((r) => r.kind === kind && r.package === pkg && (r.site_id ?? site) === site && (r.version ?? to) === to);
+  const fixes = !!SECURITY.find((r) => r.site_id === site)?.vulnerabilities.some((v) => v.id === pkg && v.fixed_in === to);
+  const by = of.filter((r) => r.rule === "ignore");
+  if (by.length) return { by: "ignored", reason: "Ignored by you", fixes, rules: by.map((r) => r.id) };
+  if (!APP.update_wait || of.length || (fixes && !APP.update_wait_fixes)) return null;
+  const until = new Date((now + 4 * 86400) * 1000);
+  const checked = SECURITY.some((r) => r.site_id === site);
+  return { by: "waits", reason: `Waits until ${until.toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`, fixes, note: checked ? "" : "It isn't known whether it fixes a vulnerability: the last security scan is missing, old or incomplete." };
+}
+const withHeld = (all: SiteInventory[]): SiteInventory[] =>
+  all.map((i) => ({
+    ...i,
+    inventory: {
+      ...i.inventory,
+      wordpress_held: heldOf(i.site_id, "core", "wordpress", i.inventory.wordpress_update),
+      plugins: i.inventory.plugins.map((p) => ({ ...p, held: heldOf(i.site_id, "plugin", p.id, p.update) })),
+      themes: i.inventory.themes.map((t) => ({ ...t, held: heldOf(i.site_id, "theme", t.id, t.update) })),
+    },
+  }));
+if (windowed) {
+  const j = startJob("Update WooCommerce on 2 sites", [1, 2].map((site_id) => ({ site_id, action: { do: "update_plugin", plugin: WOO } })));
+  if (fixture === "missed") j.items.forEach((i) => (i.message = "This computer is offline. It starts when it's back, if the update window is still open."));
+}
+
 // Monitoring: home pages every 5 minutes, certificates, domains, PageSpeed.
 const LOCAL_NOTE = "A local address: there's no domain to renew and PageSpeed can't reach it.";
 const monitor = (site_id: number, over: Partial<Monitor> = {}): Monitor => ({
@@ -882,6 +942,13 @@ function alertsOf(): Alert[] {
   const order = { danger: 0, warning: 1, info: 2 };
   return list.sort((a, b) => order[a.severity] - order[b.severity]).map((a, i) => ({ ...a, id: i + 1, resolved_at: null, hidden: false, seen: i > 2 }));
 }
+if (fixture === "missed") queueMicrotask(() => {
+  const at = { hidden: false, seen: false, resolved_at: null };
+  ALERTS = [
+    { id: 801, kind: "broke", site_id: 1, site: "MC A", severity: "danger", title: "MC A broke in your update window", body: "Update WordPress: WordPress 7.1.4 is installed, but /shop/ now answers 500. WP Sites HQ doesn't put WordPress back.", opened_at: now - 6 * 3600, ...at },
+    { id: 802, kind: "missed", site_id: null, site: null, severity: "warning", title: "Updates missed their window", body: "Update WooCommerce on 2 sites: this computer was off, asleep or offline, or WP Sites HQ wasn't running. It waits for the next window.", opened_at: now - 3 * 3600, ...at },
+  ];
+});
 let ALERTS: Alert[] = none || ["first", "alerts-none"].includes(fixture) ? [] : alertsOf().map((a, i) => (fixture === "alerts-hidden" ? { ...a, seen: true, hidden: i > 3 } : a));
 const PAST_ALERTS: Alert[] = !ALERTS.length
   ? []
@@ -1167,7 +1234,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
     case "site_open":
       return r(null);
     case "inventory_list":
-      return r(inventory);
+      return r(withHeld(inventory));
     case "inventory_refresh":
       if (fixture === "ob-read") return new Promise<T>(() => {});
       await new Promise((ok) => setTimeout(ok, 300));
@@ -1529,6 +1596,46 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       ]);
     case "job_start":
       return r(startJob(args.title as string, args.changes as Change[]));
+    case "rules_list":
+      return r({ rules: RULES, opens: opensOf() });
+    case "rule_add":
+      RULES = [...RULES, { ...(args.rule as Rule), id: Math.max(0, ...RULES.map((x) => x.id)) + 1, created_at: now }];
+      changed();
+      return r({ rules: RULES, opens: opensOf() });
+    case "rule_remove":
+      RULES = RULES.filter((x) => x.id !== id);
+      changed();
+      return r({ rules: RULES, opens: opensOf() });
+    case "site_set_rules":
+      return r(edit(id, { update_wait: args.wait as number | null, update_window: args.window as UpdateWindow | null }));
+    case "job_run_now": {
+      const job = jobs[id - 1];
+      job.items.forEach((i) => (i.queued_for = null));
+      play(job);
+      changed();
+      return r(structuredClone(job));
+    }
+    case "job_cancel": {
+      const job = jobs[id - 1];
+      job.items.forEach((i) => i.queued_for && Object.assign(i, { state: "skipped", queued_for: null, message: "Not run: you cancelled it." }));
+      job.finished_at = now;
+      changed();
+      return r(structuredClone(job));
+    }
+    case "package_changes": {
+      if (args.kind === "core") return r({ releases: [], note: "WordPress describes each release on its own page.", link: "https://wordpress.org/documentation/wordpress-version/version-7-1-4/" });
+      if (args.package === AKISMET) return new Promise<T>(() => {});
+      if (args.package === "wordpress-seo/wp-seo.php") throw "WordPress.org didn't answer.";
+      if (args.package !== WOO) return r({ releases: [], note: "This maker doesn't share its changes with WordPress.", link: null });
+      return r({
+        releases: [
+          { version: "10.3.0", date: "2026-12-14", text: "Enhancements\n• Orders load faster in shops with more than 100,000 of them.\n• The checkout block remembers the delivery choice when the address changes.\nFixes\n• Product reviews no longer run code a shop manager put in them (CVE-2026-20815).\n• Tax totals round the same way in the cart, the checkout and the confirmation email." },
+          { version: "10.2.1", date: "2026-11-30", text: "• Coupons with a limit per person count guest orders again.\n• Refunds in currencies without decimals no longer fail." },
+        ],
+        note: "",
+        link: "https://wordpress.org/plugins/woocommerce/#developers",
+      });
+    }
     case "jobs_list":
       return r(structuredClone([...jobs].reverse()));
     case "job_get":

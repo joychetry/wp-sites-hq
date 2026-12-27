@@ -7,6 +7,7 @@ type When = number | string | Date;
 const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const TIME = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 const MONTH = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric" });
+const WEEKDAY = new Intl.DateTimeFormat("en-GB", { weekday: "long" });
 
 /** Unix seconds, a Date, or a site's "2026-10-28", "2026-10-28 09:30:12", "2026-10-28T09:30" or
  * "2026-10". Site strings are read as they are written (the site's clock), never shifted. */
@@ -29,6 +30,18 @@ export const time = (v: When | null | undefined) => {
   const d = toDate(v);
   return d ? TIME.format(d) : "";
 };
+
+/** When something starts: "tonight at 02:00", "today at 14:00", "tomorrow at 09:00", "Tuesday 02:00" or "4 Jan 2027, 02:00". */
+export function startsAt(unix: number, now = new Date()): string {
+  const d = new Date(unix * 1000);
+  const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86_400_000);
+  const at = TIME.format(d);
+  const early = d.getHours() < 6;
+  if (days <= 0) return `${early || d.getHours() >= 18 ? "tonight" : "today"} at ${at}`;
+  // 02:00 is tonight for someone in the evening, and tomorrow night for someone up at 01:00.
+  if (days === 1) return `${early && now.getHours() >= 6 ? "tonight" : "tomorrow"} at ${at}`;
+  return days < 7 ? `${WEEKDAY.format(d)} ${at}` : `${DAY.format(d)}, ${at}`;
+}
 
 /** "October 2026". */
 export const month = (v: When | null | undefined) => {

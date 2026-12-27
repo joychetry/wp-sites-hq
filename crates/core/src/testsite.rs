@@ -25,6 +25,8 @@ pub enum Refresh {
     Hang,
 }
 
+type OnShop = Box<dyn FnOnce(&mut State) + Send>;
+
 pub struct State {
     pub base: String,
     pub refreshes: usize,
@@ -112,6 +114,8 @@ pub struct State {
     pub log_on_update: Option<String>,
     /// Pages besides the home page: status (0 drops the connection) and PHP error.
     pub pages: HashMap<String, (u16, String)>,
+    /// Runs once, when a visitor loads /shop/: something that happens while the pages are checked.
+    pub on_shop: Option<OnShop>,
     /// The next update does this to a page: path, status, PHP error.
     pub update_breaks: Option<(&'static str, u16, &'static str)>,
     /// Putting the earlier version back leaves the page broken.
@@ -267,6 +271,7 @@ impl Default for State {
             update_breaks_home: false,
             log_on_update: None,
             pages: HashMap::new(),
+            on_shop: None,
             update_breaks: None,
             put_back_is_no_help: false,
             core_breaks_only: false,
@@ -963,6 +968,11 @@ fn hang_up() -> ! {
 async fn page(Ax(s): Ax<Shared>, req: Request) -> Response {
     let (status, body) = {
         let mut s = s.lock().unwrap();
+        if req.uri().path() == "/shop/"
+            && let Some(f) = s.on_shop.take()
+        {
+            f(&mut s);
+        }
         let (mut status, fatal) = s.page(req.uri().path());
         if s.hang_ups > 0 {
             s.hang_ups -= 1;

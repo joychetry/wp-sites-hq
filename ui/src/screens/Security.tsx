@@ -10,6 +10,8 @@ import { Empty, Skeleton, toast } from "../components/feedback";
 import { Page } from "../components/page";
 import type { PlanRow } from "../components/JobSheet";
 import { byName, month, vulnSummary, vulnTitle } from "../format";
+import { heldBy } from "../fleet";
+import { HeldPill, LetThrough } from "../components/Held";
 
 const SEVERITY_TONE: Record<string, "danger" | "warning"> = { critical: "danger", high: "danger" };
 const KIND: Record<string, string> = { plugin: "plugin", theme: "theme" };
@@ -25,18 +27,41 @@ export function fixOf(v: Vulnerability, site: Site, inv: SiteInventory | undefin
   if (v.kind === "wordpress") {
     const i = inv?.inventory;
     if (!i?.wordpress_update) return null;
-    return { site: site.name, label: "Update WordPress", from: i.wordpress, to: i.wordpress_update, change: { site_id: site.id, action: { do: "update_core" } } };
+    return { site: site.name, name: "WordPress", label: "Update WordPress", from: i.wordpress, to: i.wordpress_update, change: { site_id: site.id, action: { do: "update_core" } } };
   }
   if (v.kind !== "plugin" || !v.fixed_in) return null;
   const p = inv?.inventory.plugins.find((p) => p.id === v.id);
   if (!p?.update || p.update.localeCompare(v.fixed_in, undefined, { numeric: true }) < 0) return null;
   return {
     site: site.name,
+    name: p.name,
     label: `Update ${p.name}`,
     from: p.version,
     to: p.update,
     change: { site_id: site.id, action: { do: "update_plugin", plugin: p.id } },
   };
+}
+
+/** A fix a rule holds: who decided it, on which site, and the way back. */
+function OnHold({ rows, inventory }: { rows: PlanRow[]; inventory: Props["inventory"] }) {
+  if (rows.length === 0) return null;
+  return (
+    <ul className="sec-held" aria-label="Fixes on hold">
+      {rows.map((r) => {
+        const held = heldBy(r.change, inventory)!;
+        return (
+          <li key={`${r.change.site_id}`}>
+            <HeldPill held={held} />
+            <span>
+              {r.to} on {r.site}
+              {held.note && <small>{held.note}</small>}
+            </span>
+            <LetThrough item={{ ...r, name: r.name!, held }} />
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 /** Everything known about one version of WordPress, read when it is opened. */
@@ -95,8 +120,9 @@ function Advisories({ version, n }: { version: string; n: number }) {
 }
 
 /** One version of WordPress and every site that runs it: one problem a site, settled by one update. */
-function WordPress({ hits, fixes, onPlan }: { hits: { site: Site; x: Vulnerability }[]; fixes: PlanRow[]; onPlan: Props["onPlan"] }) {
+function WordPress({ hits, fixes: offered, inventory, onPlan }: { hits: { site: Site; x: Vulnerability }[]; fixes: PlanRow[]; inventory: Props["inventory"]; onPlan: Props["onPlan"] }) {
   const [all, setAll] = useState(false);
+  const fixes = offered.filter((f) => !heldBy(f.change, inventory));
   const x = hits[0].x;
   const n = x.count ?? 1;
   const todos = new Map<string, string[]>();
@@ -164,9 +190,10 @@ function WordPress({ hits, fixes, onPlan }: { hits: { site: Site; x: Vulnerabili
           </p>
         )}
         <Advisories version={x.installed} n={n} />
+        <OnHold rows={offered.filter((f) => heldBy(f.change, inventory))} inventory={inventory} />
         {fixes.length > 0 && (
           <div className="row acts">
-            <Button arrow kind="soft" onClick={() => onPlan(`Update WordPress on ${where}`, fixes)}>
+            <Button arrow kind="soft" onClick={() => onPlan(`Update WordPress on ${where}`, offered)}>
               {label}
             </Button>
           </div>
@@ -196,7 +223,9 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
   const abandoned = each((r) => r.abandoned);
   const changed = each((r) => r.checksums?.changed ?? []);
   const fixes = vulns.flatMap(({ site, x }) => fixOf(x, site, inventory.get(site.id)) ?? []);
-  const uniqueFixes = [...new Map(fixes.map((f) => [`${f.change.site_id}:${f.label}`, f])).values()];
+  const everyFix = [...new Map(fixes.map((f) => [`${f.change.site_id}:${f.label}`, f])).values()];
+  // A fix a rule holds isn't counted, and the review says why it is left out.
+  const uniqueFixes = everyFix.filter((f) => !heldBy(f.change, inventory));
   const oldest = Math.min(...scanned.map((s) => byId.get(s.id)!.checked_at));
   // One card per vulnerability, with every site that has it.
   const groups = new Map<string, typeof vulns>();
@@ -241,7 +270,7 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
   // The update button for one affected site, when the site offers the fixed version.
   const fixFor = (x: Vulnerability, site: Site) => {
     const fix = fixOf(x, site, inventory.get(site.id));
-    return fix ? (
+    return fix && !heldBy(fix.change, inventory) ? (
       <Button arrow key={site.id} kind="soft" aria-label={`Update to ${fix.to} on ${site.name}`} onClick={() => onPlan(`Update ${x.name} on ${site.name}`, [fix])}>
         Update to {fix.to} on {site.name}
       </Button>
@@ -256,7 +285,7 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
           <Glyph name="shield" />
         </Button>
         {uniqueFixes.length > 0 && (
-          <Button kind="primary" arrow onClick={() => onPlan(fixAll, uniqueFixes)}>
+          <Button kind="primary" arrow onClick={() => onPlan(fixAll, everyFix)}>
             {fixAll}
           </Button>
         )}
@@ -324,7 +353,7 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
             <ul className="vulns" aria-labelledby="sec-vulns">
               {cards.map((hits) => {
                 const x = hits[0].x;
-                if (x.kind === "wordpress") return <WordPress key={`wordpress:${x.installed}`} hits={hits} fixes={hits.flatMap(({ site, x }) => fixOf(x, site, inventory.get(site.id)) ?? [])} onPlan={onPlan} />;
+                if (x.kind === "wordpress") return <WordPress key={`wordpress:${x.installed}`} hits={hits} fixes={hits.flatMap(({ site, x }) => fixOf(x, site, inventory.get(site.id)) ?? [])} inventory={inventory} onPlan={onPlan} />;
                 const tone = x.severity ? (SEVERITY_TONE[x.severity] ?? "warning") : "";
                 const kind = KIND[x.kind];
                 const affected = new Set(hits.map(({ site }) => site.id));
@@ -335,6 +364,7 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
                 });
                 const away = hits.filter(({ site }) => site.health === "down");
                 const fixes = hits.map(({ site }) => fixFor(x, site)).filter(Boolean);
+                const held = hits.flatMap(({ site }) => fixOf(x, site, inventory.get(site.id)) ?? []).filter((f) => heldBy(f.change, inventory));
                 return (
                   <li key={`${x.kind}:${x.id}:${x.title}`} className={`card vuln ${tone}`}>
                     <div className="card-body">
@@ -390,9 +420,10 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
                           </span>
                         </p>
                       )}
+                      <OnHold rows={held} inventory={inventory} />
                       <div className="row acts">
                         {fixes}
-                        {fixes.length === 0 && x.fixed_in && <span className="dim">Update to {x.fixed_in} once the site offers it</span>}
+                        {fixes.length + held.length === 0 && x.fixed_in && <span className="dim">Update to {x.fixed_in} once the site offers it</span>}
                         {x.link && (
                           <Button className="ghost" aria-label={`Read more about ${x.title}`} onClick={() => api.openLink(x.link!).catch((e) => setError(String(e)))}>
                             Read more

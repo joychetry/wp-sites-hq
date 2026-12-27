@@ -18,6 +18,28 @@
   this one was never sent.
 - **To go back later**, open the plugin in Plugins and choose an older version, or
   the theme in Themes and put its earlier version back.
+- **What's new**, in the menu on each update, shows what changed between your
+  version and the offered one, in the maker's own words.
+- **Update rules** decide what is left alone and when updates may run. Set them for
+  every site in Settings, or for one site under Sites.
+  - **Ignore** an update from its menu: this version, or every version, on one site
+    or on all. WordPress can be ignored one version at a time. **Stop ignoring** is
+    beside the update and in Settings.
+  - **Wait before updating** holds a new version for up to 30 days, counted from the
+    day WP Sites HQ first saw it. A version that fixes a known vulnerability doesn't
+    wait, unless you change that. If the last security scan is missing, incomplete or
+    older than two days, the app can't tell, so the update waits and says why.
+    **Don't wait** lets one version through.
+  - **Only update between** two times, on the days you pick. Outside those hours the
+    button says when your updates will start. They are listed under **Waiting for
+    the update window**, where you can **Run now** or **Cancel**. Going back to an
+    older version, translations and replacing a plugin from a zip wait too.
+
+  What a rule holds is under **On hold** on Updates, with the reason. It isn't
+  counted as waiting, and **Update all** leaves it out. Security still shows the
+  problem.
+- **After a night of updates**, look at the bell. It lists a site whose page broke and
+  couldn't be put back, and updates that missed their window.
 - **Plugins** and **Themes** show every plugin and theme across your sites in
   one table. Install from WordPress.org, a zip or a saved bundle.
 - **Content** edits posts, pages and any custom post type without breaking

@@ -682,6 +682,30 @@ impl Core {
         Err(plain(format!("{e}{state}{pages}")))
     }
 
+    /// Whether this update may run, by what the site offers now, and the version to ask for.
+    fn may_update(
+        &self,
+        site: &Site,
+        item: &JobItem,
+        kind: Kind<'_>,
+        inv: &Inventory,
+    ) -> Result<Option<String>, SiteError> {
+        let to = item.to_version.as_deref();
+        let offered = match kind {
+            Kind::WordPress => inv.wordpress_update.as_deref(),
+            k => k.item(inv).and_then(|i| i.update.as_deref()),
+        };
+        // Offered nothing it says: only a site that keeps to the planned version can be asked for it.
+        let version = offered.or(to.filter(|_| keeps_to_version(site, kind)));
+        if let Some(held) = self.held(site.id, &item.action, version)? {
+            return Err(SiteError::Held(held.not_run()));
+        }
+        match (offered, to) {
+            (Some(offered), Some(to)) if offered != to => Err(other_version(offered, to)),
+            _ => Ok(to.or(offered).map(String::from)),
+        }
+    }
+
     /// Update a plugin, a theme or WordPress, or replace one with a zip, and check the
     /// site before and after. The only way an update runs.
     pub(crate) async fn update_safely(
@@ -699,17 +723,17 @@ impl Core {
         self.step(item.id, STEP_BEFORE);
         let inv = self.refresh_inventory_inner(site.id).await?;
         let from = kind.version(&inv).filter(|v| !v.is_empty());
-        let to = item.to_version.as_deref();
-        let offered = match kind {
-            Kind::WordPress => inv.wordpress_update.as_deref(),
-            k => k.item(&inv).and_then(|i| i.update.as_deref()),
-        };
-        if let (Some(offered), Some(to)) = (offered, to)
-            && offered != to
-        {
-            return Err(other_version(offered, to));
-        }
+        self.may_update(site, item, kind, &inv)?;
         let before = self.check_before(site, true).await?;
+        // Asked again, last thing before the change: checking the pages can take minutes, in
+        // which a person can add a rule. A site that installs whatever is newest is read again.
+        let to = if matches!(kind, Kind::Zip) || keeps_to_version(site, kind) {
+            self.may_update(site, item, kind, &inv)?
+        } else {
+            let now = self.refresh_inventory_inner(site.id).await?;
+            self.may_update(site, item, kind, &now)?
+        };
+        let to = to.as_deref();
         self.step(item.id, STEP_CHANGE);
 
         let sent = if let Action::InstallZip {
@@ -1082,6 +1106,7 @@ impl Core {
                 );
             }
         }
+        self.problems_changed();
     }
 
     async fn what_is_known(&self, site: &Site, item: &JobItem) -> Option<String> {
@@ -1146,6 +1171,8 @@ impl Core {
         };
         let pages = match broken {
             Some(b) => {
+                // Nobody was there when it happened: it is in Alerts.
+                self.broke(item.id);
                 let kept = kind
                     .zip(inv.as_ref())
                     .and_then(|(k, i)| k.item(i)?.kept_version.clone());
@@ -1166,6 +1193,14 @@ impl Core {
     }
 }
 
+/// It installs the version it is told to, or nothing.
+fn keeps_to_version(site: &Site, kind: Kind<'_>) -> bool {
+    match kind {
+        Kind::WordPress => site.capabilities["connector"]["version"].is_string(),
+        _ => new_connector(site),
+    }
+}
+
 /// The update tool and what it's told, as much as the site's connector understands.
 fn update_call(
     site: &Site,
@@ -1180,7 +1215,7 @@ fn update_call(
         Kind::WordPress | Kind::Zip => {
             // Classic Monks from before the shared connector may not know `version`.
             let args = match to {
-                Some(v) if site.capabilities["connector"]["version"].is_string() => {
+                Some(v) if keeps_to_version(site, Kind::WordPress) => {
                     json!({ "version": v })
                 }
                 _ => json!({}),
@@ -1243,7 +1278,7 @@ fn end(s: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::Options;
     use crate::fleet::{Change, Job};
@@ -1251,18 +1286,20 @@ mod tests {
     use crate::testsite::TestSite;
     use std::sync::Arc;
 
-    const WOO: &str = "woocommerce/woocommerce.php";
-    const THEME: &str = "twentytwentyfive";
-    const BOOM: &str =
+    pub(crate) const WOO: &str = "woocommerce/woocommerce.php";
+    pub(crate) const THEME: &str = "twentytwentyfive";
+    pub(crate) const BOOM: &str =
         "PHP Fatal error: boom in ABSPATH/wp-content/plugins/woocommerce/shop.php on line 9";
 
     /// Sites with a /shop/ and a /cart/, an update waiting for each kind, and a host that
     /// says whether this computer is online.
-    struct World {
+    pub(crate) struct World {
         _home: tempfile::TempDir,
-        core: Arc<Core>,
-        online: TestSite,
-        sites: Vec<(TestSite, i64)>,
+        pub core: Arc<Core>,
+        pub online: TestSite,
+        pub sites: Vec<(TestSite, i64)>,
+        /// What the update rules take the time to be.
+        pub clock: Arc<std::sync::Mutex<jiff::Zoned>>,
     }
 
     fn browser(url: &str) -> std::io::Result<()> {
@@ -1272,14 +1309,16 @@ mod tests {
     }
 
     impl World {
-        async fn new(count: usize) -> Self {
+        pub async fn new(count: usize) -> Self {
             Self::with(count, |_| {}).await
         }
 
-        async fn with(count: usize, prepare: fn(&TestSite)) -> Self {
+        pub async fn with(count: usize, prepare: fn(&TestSite)) -> Self {
             let home = tempfile::tempdir().unwrap();
             let online = TestSite::start().await;
+            let (clock, set) = crate::rules::Clock::fake(&jiff::Zoned::now().to_string());
             let opts = Options {
+                clock,
                 keychain: Ok(keyring_core::mock::Store::new().unwrap()),
                 feeds: Feeds {
                     online: vec![online.url.clone()],
@@ -1322,18 +1361,19 @@ mod tests {
                 core,
                 online,
                 sites,
+                clock: set,
             }
         }
 
-        fn site(&self) -> &TestSite {
+        pub fn site(&self) -> &TestSite {
             &self.sites[0].0
         }
 
-        fn id(&self) -> i64 {
+        pub fn id(&self) -> i64 {
             self.sites[0].1
         }
 
-        async fn run(&self, changes: Vec<(i64, Action)>) -> Job {
+        pub async fn run(&self, changes: Vec<(i64, Action)>) -> Job {
             let changes = changes
                 .into_iter()
                 .map(|(site_id, action)| Change { site_id, action })
@@ -1342,7 +1382,7 @@ mod tests {
             self.wait(job.id).await
         }
 
-        async fn wait(&self, id: i64) -> Job {
+        pub async fn wait(&self, id: i64) -> Job {
             for _ in 0..1500 {
                 let j = self.core.job(id).unwrap();
                 if j.finished_at.is_some() {
@@ -1353,12 +1393,12 @@ mod tests {
             panic!("the job didn't finish");
         }
 
-        async fn one(&self, action: Action) -> (ItemState, String) {
+        pub async fn one(&self, action: Action) -> (ItemState, String) {
             let i = self.run(vec![(self.id(), action)]).await.items.remove(0);
             (i.state, i.message)
         }
 
-        fn called(&self, tool: &str) -> Vec<Value> {
+        pub fn called(&self, tool: &str) -> Vec<Value> {
             let s = self.site().state();
             s.calls
                 .iter()
@@ -1368,7 +1408,7 @@ mod tests {
         }
 
         /// A change as a closed app leaves it.
-        fn left(&self, action: &Action, from: &str, to: &str, step: &str) -> i64 {
+        pub fn left(&self, action: &Action, from: &str, to: &str, step: &str) -> i64 {
             self.core
                 .db(|c| {
                     c.execute("INSERT INTO jobs (title) VALUES ('left')", [])?;
@@ -1394,11 +1434,11 @@ mod tests {
         }
     }
 
-    fn plugin() -> Action {
+    pub(crate) fn plugin() -> Action {
         Action::UpdatePlugin { plugin: WOO.into() }
     }
 
-    fn theme() -> Action {
+    pub(crate) fn theme() -> Action {
         Action::UpdateTheme {
             theme: THEME.into(),
         }

@@ -49,6 +49,9 @@ pub enum SiteError {
     /// The change left the site broken: nothing else may run on it in this job.
     #[error("{0}")]
     Broken(String),
+    /// An update rule holds it (rules.rs): nothing was sent.
+    #[error("{0}")]
+    Held(String),
 }
 
 pub(crate) fn plain(msg: impl Into<String>) -> SiteError {
@@ -1314,6 +1317,15 @@ impl Core {
                 };
                 core.check_monitors(false).await;
                 core.started(&mut first);
+            }
+        });
+        let queue = weak.clone();
+        tokio::spawn(async move {
+            while let Some(core) = queue.upgrade() {
+                core.run_queue();
+                core.a_wait_ended();
+                drop(core);
+                tokio::time::sleep(crate::fleet::QUEUE_EVERY).await;
             }
         });
         tokio::spawn(async move {

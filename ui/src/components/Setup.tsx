@@ -65,8 +65,7 @@ export function SetupList({ sites, onGo }: { sites: Site[]; onGo: (to: SetupGo) 
 }
 
 const NOTES = {
-  // Update schedules, once they exist, belong in the first sentence: "or set a schedule".
-  Updates: "Nothing is updated until you have reviewed it. If a plugin or theme update breaks the site, the app puts the old version back. WordPress updates are checked too, but can't be undone.",
+  Updates: "Nothing is updated until you have reviewed it. Run it at once, or set a schedule in Settings and it waits for your hours. If a plugin or theme update breaks the site, the app puts the old version back. WordPress updates are checked too, but can't be undone.",
   Reports: "A report covers one client and one month. You see the real pages before you save, and change what goes in.",
   AI: "An AI app can read your sites and suggest work. Each change waits here until you confirm it.",
 };

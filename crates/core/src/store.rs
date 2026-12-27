@@ -23,6 +23,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0014_report_history.sql"),
     include_str!("../migrations/0015_alerts.sql"),
     include_str!("../migrations/0016_wordpress_problems.sql"),
+    include_str!("../migrations/0017_update_rules.sql"),
 ];
 
 /// Schema version this build writes.

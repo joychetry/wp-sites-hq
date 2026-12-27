@@ -4,7 +4,10 @@
 import { FilePicker, Slider } from "../components/controls";
 import { useEffect, useState, type ReactNode } from "react";
 import "../styles/screens/settings.css";
-import { api, useAppUpdate, useAutostart, type AppSettings, type GscStatus, type Imported } from "../api";
+import { api, useAppUpdate, useAutostart, useRules, type AppSettings, type GscStatus, type Imported, type Rule, type Site, type SiteInventory } from "../api";
+import { AutoNote, autoSites, stopIgnoring } from "../components/Held";
+import type { PlanRow } from "../components/JobSheet";
+import { draftOf, draftProblem, RuleFields } from "../components/RuleFields";
 import { Button, Glyph, type GlyphName } from "../components/ui";
 import { Sheet } from "../components/Sheet";
 import { toast } from "../components/feedback";
@@ -16,7 +19,7 @@ import { day, dayTime } from "../format";
 /** What an import did, in a sentence or two. */
 export function importNote(r: Imported): string {
   const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
-  const parts = [n(r.sites, "site", "sites") + " updated", n(r.clients, "client", "clients") + " added", n(r.costs, "cost or charge", "costs and charges") + " added"];
+  const parts = [n(r.sites, "site", "sites") + " updated", n(r.clients, "client", "clients") + " added", n(r.costs, "cost or charge", "costs and charges") + " added", ...(r.update_rules ? [n(r.update_rules, "update rule", "update rules") + " added"] : [])];
   const missing = r.not_connected.length
     ? ` Not connected here, so left out: ${r.not_connected.join(", ")}. Add them with Add a site, then import again.`
     : "";
@@ -331,6 +334,74 @@ function Notices({ s, busy, save }: ReportSettings & { s: AppSettings }) {
   );
 }
 
+type Rulers = { sites: Site[]; inventory: Map<number, SiteInventory>; onPlan: (title: string, rows: PlanRow[]) => void };
+
+/** Which updates wait, until when, and what is never updated. */
+function UpdateRules({ s, busy, save, sites, inventory, onPlan }: ReportSettings & { s: AppSettings } & Rulers) {
+  const start = () => ({ ...draftOf(s.update_wait, s.update_window), fixes: !s.update_wait_fixes });
+  const [d, setD] = useState(start);
+  const [bad, setBad] = useState(false);
+  const changed = JSON.stringify(d) !== JSON.stringify(start());
+  const problem = draftProblem(d, bad);
+  return (
+    <Card icon="clock" title="Update rules" id="set-rules">
+      <p className="hint">For every site. One site can have its own under Sites. AI apps keep to these rules and can&rsquo;t change them.</p>
+      <RuleFields value={d} onChange={(next) => setD({ ...d, ...next })} onBad={setBad} fixes={{ on: d.fixes, set: (fixes) => setD({ ...d, fixes }) }} />
+      <div className="row acts-row">
+        <Button
+          small
+          kind="primary"
+          disabled={busy || !changed || !!problem}
+          onClick={() => save({ ...s, update_wait: Number(d.wait), update_wait_fixes: !d.fixes, update_window: d.window }, "Saved the update rules.")}
+        >
+          Save the update rules
+        </Button>
+        <span className="err" role="status">
+          {problem}
+        </span>
+      </div>
+      <Ignored sites={sites} inventory={inventory} onPlan={onPlan} />
+    </Card>
+  );
+}
+
+function Ignored({ sites, inventory, onPlan }: Rulers) {
+  const { data, error } = useRules();
+  const list = (data?.rules ?? []).filter((r) => r.rule === "ignore");
+  const where = (r: Rule) => (r.site_id === null ? "On every site" : `On ${sites.find((s) => s.id === r.site_id)?.name ?? "a site you removed"}`);
+  return (
+    <section className="ignored" aria-labelledby="set-ignored">
+      <h3 id="set-ignored">Ignored</h3>
+      {error ? (
+        <p className="hint" role="alert">
+          The list didn&rsquo;t load. {error}
+        </p>
+      ) : list.length === 0 ? (
+        <p className="hint">{data ? "You aren't ignoring anything." : "Reading the list…"}</p>
+      ) : (
+        <ul>
+          {list.map((r) => (
+            <li key={r.id}>
+              <span>
+                <b>
+                  {r.name} {r.version}
+                </b>
+                <small>
+                  {where(r)}, {r.version ? "only this version" : "every version"}
+                </small>
+              </span>
+              <Button small aria-label={`Stop ignoring ${[r.name, r.version].filter(Boolean).join(" ")}: ${where(r)}`} onClick={() => stopIgnoring(r.name, [r.id])}>
+                Stop ignoring
+              </Button>
+              {r.kind !== "core" && <AutoNote name={r.name} plugin={r.kind === "plugin" ? r.package : undefined} on={autoSites(sites, inventory, r.kind, r.package, r.site_id)} onPlan={onPlan} />}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function Choice<T extends string>({ label, value, options, onChange }: {
   label: string;
   value: T;
@@ -454,9 +525,9 @@ type Props = {
   /** Opens the Reports page: branding is set on a report. */
   onReports: () => void;
   onCheck: () => void;
-};
+} & Partial<Rulers>;
 
-export function Settings({ theme, setTheme, density, setDensity, onReports, onCheck }: Props) {
+export function Settings({ theme, setTheme, density, setDensity, onReports, onCheck, sites = [], inventory = new Map(), onPlan = () => {} }: Props) {
   const [pct, setPct] = useState(textSize);
   const rs = useReportSettings();
   return (
@@ -513,6 +584,7 @@ export function Settings({ theme, setTheme, density, setDensity, onReports, onCh
           <AppUpdate s={rs.s} save={rs.save} saving={rs.busy} />
         </div>
         <div className="stack">
+          {rs.s && <UpdateRules {...rs} s={rs.s} sites={sites} inventory={inventory} onPlan={onPlan} />}
           <Reports onReports={onReports} />
           {rs.s && <DataSources {...rs} s={rs.s} />}
           {rs.s && <Notices {...rs} s={rs.s} />}

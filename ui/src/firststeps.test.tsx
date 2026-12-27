@@ -93,7 +93,7 @@ test.each([
   await start(fixture);
   await address();
   const h = await heading(title);
-  expect(h).toHaveFocus();
+  await waitFor(() => expect(h).toHaveFocus());
   expect(within(h.closest("section")!).getByRole("button", { name: button })).toBeInTheDocument();
   // Nothing to sign in to yet, so nothing offers it.
   expect(screen.queryByRole("button", { name: "Open the sign-in page" })).toBeNull();

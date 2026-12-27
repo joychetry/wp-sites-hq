@@ -32,6 +32,12 @@ before and after them, and puts a broken plugin or theme back. Up to version
 checks. That way is gone. An AI app connected straight to a site, without WP
 Sites HQ, is still outside them.
 
+Your update rules hold for agents too. `sites_list` and `site_describe` show them as
+`update_rules`; no tool can change them. In `plan_changes` and `plan_status`, `held`
+on a change means a rule stops it: `reason` says which, and `until` is the day it ends, when there is
+one. A held change isn't made, even in a plan you confirm. A plan you confirm outside
+your update window waits for it, and `plan_status` says it is queued.
+
 Five tools: `sites_list`, `site_describe`, `run_ability`, `plan_changes` and
 `plan_status`. Everything an agent does is in the activity log (AI > Activity),
 marked as an agent, or as an agent's plan you confirmed.
