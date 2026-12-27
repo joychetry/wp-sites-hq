@@ -621,6 +621,29 @@ pub(crate) fn troubles(c: &Connection, now: i64) -> rusqlite::Result<Vec<Trouble
             since: last,
         });
     }
+    drop(rows);
+    // Nobody may be there to read why an update didn't run in its window.
+    let mut st = c.prepare_cached(
+        "SELECT b.site_id, s.name, s.url, b.message, b.started_at FROM backups b JOIN sites s ON s.id = b.site_id
+         WHERE b.why = 'update' AND b.state IN ('failed', 'incomplete') AND b.started_at > ?1 - 7 * 86400
+           AND NOT EXISTS (SELECT 1 FROM backups n WHERE n.site_id = b.site_id AND n.id <> b.id
+                           AND (n.started_at > b.started_at OR n.id > b.id) AND n.state IN ('complete', 'failed', 'incomplete'))",
+    )?;
+    let mut rows = st.query([now])?;
+    while let Some(r) = rows.next()? {
+        let (site, name, url): (i64, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        if out.iter().any(|t: &Trouble| t.site == Some(site)) {
+            continue;
+        }
+        let why: String = r.get(3)?;
+        out.push(Trouble {
+            key: format!("backup:{site}"),
+            site: Some(site),
+            title: format!("{} wasn't updated", site_name(&name, &url, NAME)),
+            body: format!("The backup before the update failed or isn't complete, so nothing was changed. {why}"),
+            since: r.get(4)?,
+        });
+    }
     if waits > 0 {
         let sites = match waits {
             1 => "1 site waits".into(),

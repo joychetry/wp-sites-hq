@@ -47,6 +47,7 @@ const DAY: i64 = 86_400;
 const READ_ALL_EVERY: i64 = 30 * DAY;
 /// An unfinished backup older than this starts over, with the content it has.
 const GOES_ON_FOR: i64 = DAY;
+const NO_BACKUP: &str = "Not run: the backup before it ";
 const NEEDS_PLUGIN: &str = "Backups need the WP Sites HQ plugin on the site.";
 const KEY_UNREADABLE: &str = "The key of your backups can't be read from this computer's keychain. Unlock it and try again. Nothing was changed.";
 
@@ -81,6 +82,24 @@ pub enum First {
     Day,
     Always,
     Never,
+}
+
+impl First {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            First::Day => "day",
+            First::Always => "always",
+            First::Never => "never",
+        }
+    }
+
+    pub(crate) fn parse(s: &str) -> Self {
+        match s {
+            "always" => First::Always,
+            "never" => First::Never,
+            _ => First::Day,
+        }
+    }
 }
 
 /// Why a backup is made.
@@ -632,6 +651,104 @@ impl Core {
             if let Err(e) = r {
                 let _ = self.backup_ended(b.id, "failed", &e.to_string());
             }
+        }
+    }
+
+    // --- Before an update
+
+    pub(crate) fn backup_first(&self) -> Result<First, SiteError> {
+        Ok(self.db(settings)?.first)
+    }
+
+    /// Whether sites are backed up before their updates, unless a person says otherwise for a job.
+    pub fn set_backup_first(&self, first: First) -> Result<(), SiteError> {
+        self.db(|c| {
+            let s = Settings {
+                first,
+                ..settings(c)?
+            };
+            save_settings(c, &s)
+        })?;
+        self.record(
+            Actor::Human,
+            None,
+            "Changed when sites are backed up before an update",
+            Outcome::Done,
+            match first {
+                First::Day => "Without a complete backup of the last 24 hours.",
+                First::Always => "Before every update.",
+                First::Never => "Never.",
+            },
+        );
+        self.backups_changed();
+        Ok(())
+    }
+
+    /// Whether an update of this site has to wait for a backup. A site nobody ever backed up doesn't get its first one,
+    /// which can take hours, unless a person said always.
+    pub(crate) fn backup_needed(&self, site_id: i64, first: First) -> bool {
+        let plugin = self
+            .site(site_id)
+            .is_ok_and(|s| s.mode == Mode::ClassicMonks);
+        if first == First::Never || !plugin {
+            return false;
+        }
+        if first == First::Always {
+            return true;
+        }
+        let now = self.now();
+        let made = self.db(|c| {
+            let sql = "site_id = ?1 AND state IN ('complete', 'incomplete')";
+            select(c, sql, [site_id])
+        });
+        let planned = || {
+            let plans = self.backup_plans().unwrap_or_default();
+            plans.iter().any(|p| p.site_id == site_id)
+        };
+        // Not known whether there is one: then one is made.
+        made.is_ok_and(|all| {
+            let fresh =
+                |b: &Backup| b.good() && !b.odd_clock && (now - DAY..=now).contains(&b.started_at);
+            (!all.is_empty() || planned()) && !all.iter().any(fresh)
+        })
+    }
+
+    fn backup_runs(&self, site_id: i64) -> bool {
+        let busy = self.backups.busy.lock().unwrap();
+        busy.values().any(|b| b.site_id == Some(site_id))
+    }
+
+    /// Make one now, or wait for the one that runs. Says why the update can't go on.
+    pub(crate) async fn backup_before(self: &Arc<Self>, site_id: i64) -> Result<(), String> {
+        let running = {
+            let busy = self.backups.busy.lock().unwrap();
+            let mine = |b: &&Busy| b.site_id == Some(site_id) && b.doing != "check";
+            busy.values().find(mine).map(|b| b.id)
+        };
+        let id = match running {
+            Some(id) => id,
+            None => {
+                // One that is being read back is done soon.
+                while self.backup_runs(site_id) {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                self.begin_backup(site_id, Some(Why::Update))
+                    .map_err(|e| format!("{NO_BACKUP}failed. {e}"))?
+            }
+        };
+        while self.backups.busy.lock().unwrap().contains_key(&id) {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let b = self
+            .backup_row(id)
+            .map_err(|e| format!("{NO_BACKUP}failed. {e}"))?;
+        match b.state.as_str() {
+            "complete" if !b.damaged => Ok(()),
+            "stopped" => Err(format!("{NO_BACKUP}was stopped.")),
+            "failed" => Err(format!("{NO_BACKUP}failed. {}", b.message)),
+            _ => Err(format!(
+                "{NO_BACKUP}isn't complete: Backups says what is missing."
+            )),
         }
     }
 
