@@ -4,7 +4,9 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use monks_core::backup::{First, Keep, Look, Opened, Overview, Plan};
+use monks_core::backup::{
+    First, Gained, Keep, Look, Opened, Overview, Plan, Restore, RestoreLook, What,
+};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -156,6 +158,71 @@ pub async fn backup_folder_open(
 pub async fn backup_folder_take(state: State<'_, AppCore>) -> Res<()> {
     let core = core(&state)?;
     blocking(move || core.take_over_backups().map_err(|e| e.to_string())).await
+}
+
+/// Restores that aren't finished, and those that ended in the last day.
+#[tauri::command]
+pub async fn restore_list(state: State<'_, AppCore>) -> Res<Vec<Restore>> {
+    core(&state)?.restores().map_err(|e| e.to_string())
+}
+
+/// What a restore of this backup would lose, before anything is sent.
+#[tauri::command]
+pub async fn restore_look(state: State<'_, AppCore>, id: i64) -> Res<RestoreLook> {
+    core(&state)?
+        .look_at_restore(id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// `name`: what the person typed. The core compares it with the site's.
+#[tauri::command]
+pub async fn restore_start(
+    state: State<'_, AppCore>,
+    id: i64,
+    what: What,
+    config: bool,
+    name: String,
+) -> Res<i64> {
+    core(&state)?
+        .start_restore(id, what, config, &name)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn restore_stop(state: State<'_, AppCore>, id: i64) -> Res<()> {
+    core(&state)?.stop_restore(id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn restore_continue(state: State<'_, AppCore>, id: i64) -> Res<()> {
+    core(&state)?
+        .continue_restore(id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn restore_undo(state: State<'_, AppCore>, id: i64) -> Res<()> {
+    core(&state)?.undo_restore(id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn restore_keep(state: State<'_, AppCore>, id: i64) -> Res<()> {
+    core(&state)?.keep_restore(id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn restore_discard(state: State<'_, AppCore>, id: i64) -> Res<()> {
+    core(&state)?.discard_restore(id).map_err(|e| e.to_string())
+}
+
+/// What the site got since the switch, which Undo loses.
+#[tauri::command]
+pub async fn restore_gained(state: State<'_, AppCore>, id: i64) -> Res<Option<Gained>> {
+    core(&state)?
+        .restore_gained(id)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

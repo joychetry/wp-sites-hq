@@ -229,6 +229,12 @@ pub async fn install(
         std::mem::forget(work);
         app.restart()
     }
+    if core.as_ref().is_some_and(|c| c.switching().is_some()) {
+        return Err(
+            "A site is being switched to its backup. Install the new version when that is done."
+                .into(),
+        );
+    }
     if !status(app).ready {
         if held(app).update.is_none() {
             check(app, None).await?;
