@@ -203,3 +203,8 @@ pub fn name_of(app: &str, home: &Path) -> String {
     let all = format!("{app}\0{computer}\0{}", home.display());
     super::keys::hex(&Sha256::digest(all)[..12])
 }
+
+/// Whether a file in a site's folder only says who is there.
+pub(super) fn is_sign(name: &str) -> bool {
+    name == LOCK || name.starts_with(SIGN)
+}

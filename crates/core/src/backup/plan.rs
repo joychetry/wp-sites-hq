@@ -382,6 +382,9 @@ impl Core {
     /// Mark a backup to stay, whatever the numbers say.
     pub fn keep_backup(&self, id: i64, on: bool) -> Result<(), SiteError> {
         let _one = self.backups.choosing.lock().unwrap();
+        if self.backups_move() {
+            return Err(plain(super::MOVES));
+        }
         let b = self.backup_row(id)?;
         if !b.finished() {
             return Err(plain("Only a finished backup can be kept."));

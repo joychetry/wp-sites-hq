@@ -293,7 +293,8 @@ impl Core {
     /// Like `finish`, but only when no site work is running now: `None` while
     /// something runs. Dropping the guard lets work start again.
     pub fn try_finish(&self) -> Option<tokio::sync::RwLockWriteGuard<'_, ()>> {
-        self.work.try_write().ok()
+        let work = self.work.try_write().ok();
+        work.filter(|_| !self.backups_move())
     }
 
     /// Hold while doing site work, so `finish` waits for it.

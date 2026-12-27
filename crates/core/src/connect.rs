@@ -1315,7 +1315,7 @@ impl Core {
         let weak: Weak<Self> = Arc::downgrade(self);
         let _ = self.close_unfinished_jobs();
         if !self.headless {
-            self.resume_backups();
+            self.after_a_move();
         }
         // The first home page round and the first check of every site.
         self.starting.store(2, Ordering::SeqCst);

@@ -5,7 +5,10 @@
 
 #[cfg(test)]
 pub(crate) mod fake;
+#[cfg(test)]
+mod folder_tests;
 pub mod keys;
+mod moved;
 pub mod notes;
 pub mod place;
 pub mod plan;
@@ -47,6 +50,7 @@ const DAY: i64 = 86_400;
 const READ_ALL_EVERY: i64 = 30 * DAY;
 /// An unfinished backup older than this starts over, with the content it has.
 const GOES_ON_FOR: i64 = DAY;
+const MOVES: &str = "The backup folder is being moved. Wait until that is done.";
 const NO_BACKUP: &str = "Not run: the backup before it ";
 const NEEDS_PLUGIN: &str = "Backups need the WP Sites HQ plugin on the site.";
 const KEY_UNREADABLE: &str = "The key of your backups can't be read from this computer's keychain. Unlock it and try again. Nothing was changed.";
@@ -71,6 +75,10 @@ struct Settings {
     first: First,
     /// A backup was due and the folder wasn't there.
     gone: bool,
+    /// The backups are being copied there.
+    moving: Option<moved::Moving>,
+    /// They were copied from there, and it is being cleared.
+    leaving: Option<PathBuf>,
 }
 
 /// Whether a site is backed up before it is updated.
@@ -197,6 +205,8 @@ pub struct Overview {
     pub plans: Vec<SitePlan>,
     pub keep: Keep,
     pub first: First,
+    /// Why the folder wasn't moved the last time.
+    pub message: String,
     /// Bytes on the disk by site folder.
     pub used: HashMap<String, u64>,
 }
@@ -213,6 +223,8 @@ pub(crate) struct Backups {
     making: Mutex<()>,
     /// Marking one to stay and choosing which ones go never happen at once.
     choosing: Mutex<()>,
+    /// Why the folder didn't move.
+    said: Mutex<String>,
     #[cfg(test)]
     test: Mutex<Hooks>,
 }
@@ -236,6 +248,7 @@ impl Default for Backups {
             turns: Semaphore::new(2),
             making: Default::default(),
             choosing: Default::default(),
+            said: Default::default(),
             #[cfg(test)]
             test: Default::default(),
         }
@@ -414,28 +427,34 @@ impl Core {
             plans: self.backup_plans()?,
             keep: set.keep,
             first: set.first,
+            message: self.backups.said.lock().unwrap().clone(),
             used,
         })
     }
 
-    /// Use another folder for backups, while nothing is in the one there is, or when it is gone.
-    pub fn set_backup_folder(&self, picked: &Path) -> Result<(), SiteError> {
+    /// Use another folder for backups. The ones there are move to it, unless their folder is gone.
+    pub fn set_backup_folder(self: &Arc<Self>, picked: &Path) -> Result<(), SiteError> {
+        if self.backups.busy.lock().unwrap().contains_key(&moved::MOVE) {
+            return Err(plain(MOVES));
+        }
         let (root, own) = self.backup_root()?;
         let empty = self.db(|c| select(c, "1", []))?.is_empty();
         if !empty && store::root_ready(&root) {
-            return Err(plain(
-                "There are backups in the folder you have now. Moving them comes with a later update.",
-            ));
+            return self.move_backups(picked);
         }
         if !picked.is_dir() {
             return Err(plain("That folder isn't there."));
         }
-        // Not between a person's own files.
-        let bare = std::fs::read_dir(picked).is_ok_and(|mut d| d.next().is_none());
-        let to = if store::root_ready(picked) || bare {
+        if !empty && self.same_backups(picked)? {
+            self.backups_changed();
+            return Ok(());
+        }
+        let to = if store::root_ready(picked) {
             picked.to_owned()
+        } else if store::root_ready(&picked.join(moved::OWN)) {
+            picked.join(moved::OWN)
         } else {
-            picked.join("WP Sites HQ backups")
+            self.backup_target(picked)?
         };
         store::make_root(&to)?;
         if !own || to != root {
@@ -450,6 +469,11 @@ impl Core {
         }
         self.backups_changed();
         Ok(())
+    }
+
+    /// The backups are being copied to another folder: not a moment to restart the app by itself.
+    pub(crate) fn backups_move(&self) -> bool {
+        self.backups.busy.lock().unwrap().contains_key(&moved::MOVE)
     }
 
     /// The recovery key, for the window alone.
@@ -509,6 +533,9 @@ impl Core {
         store::make_root(&root)?;
         let key = self.backup_key(true)?.expect("made when there is none");
         let mut busy = self.backups.busy.lock().unwrap();
+        if busy.contains_key(&moved::MOVE) {
+            return Err(plain(MOVES));
+        }
         if busy.values().any(|b| b.site_id == Some(site_id)) {
             return Err(plain(format!(
                 "A backup of {} is running already.",
@@ -774,6 +801,9 @@ impl Core {
                 || (x.site_id.is_some() && x.site_id == b.site_id)
                 || (!x.folder.is_empty() && x.folder == b.folder)
         };
+        if busy.contains_key(&moved::MOVE) {
+            return Err(plain(MOVES));
+        }
         match busy.values().find(same) {
             Some(x) if x.doing == "check" => Err(plain(
                 "A backup of this site is being checked. Wait until that is done.",

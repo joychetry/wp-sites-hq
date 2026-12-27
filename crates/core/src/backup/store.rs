@@ -37,7 +37,7 @@ const FORMAT: u64 = 1;
 const LIST_MAX: usize = 4 * 1024 * 1024 * 1024 - 1;
 /// Says a folder is the backup folder: an empty one may be where its disk belongs.
 const MARK: &str = "wp-sites-hq-backups.json";
-const ABOUT: &str = "about.json";
+pub(super) const ABOUT: &str = "about.json";
 /// `about.json` says a few words.
 const ABOUT_MAX: u64 = 64 * 1024;
 /// More backups of one site than anybody has.
@@ -65,6 +65,10 @@ pub enum StoreError {
     Damaged,
     #[error("Stopped.")]
     Stopped,
+    /// Tests end the app here.
+    #[cfg(test)]
+    #[error("killed")]
+    Killed,
     #[error("This folder has more in it than backups ever need, so it wasn't opened.")]
     TooMany,
     #[error("The backup folder couldn't be read or written: {0}")]

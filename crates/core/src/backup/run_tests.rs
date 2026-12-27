@@ -926,7 +926,6 @@ async fn a_folder_with_a_persons_files_gets_one_of_its_own() {
     // There are backups in it now.
     assert!(core.set_backup_folder(&core.home.join("nowhere")).is_err());
     let other = tempfile::tempdir().unwrap();
-    assert!(core.set_backup_folder(other.path()).is_err());
     // Gone, it can be another one; the old backups are remembered.
     std::fs::rename(&own, picked.path().join("away")).unwrap();
     core.set_backup_folder(other.path()).unwrap();

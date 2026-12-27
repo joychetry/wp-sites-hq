@@ -18,7 +18,7 @@ const NIGHTLY: Plan = Plan {
 
 impl Setup {
     /// A site that is quick to back up.
-    async fn small() -> (Self, Arc<Core>) {
+    pub(super) async fn small() -> (Self, Arc<Core>) {
         let (s, core) = Self::new().await;
         s.fake(|f| {
             f.files.retain(|p, _| !p.contains("uploads"));
@@ -77,7 +77,7 @@ fn open(core: &Core) -> Vec<(String, String)> {
 }
 
 /// The names of the lists on the disk.
-fn lists(core: &Core) -> BTreeSet<String> {
+pub(super) fn lists(core: &Core) -> BTreeSet<String> {
     let rows = core.db(|c| select(c, "1", [])).unwrap();
     let dirs: BTreeSet<&str> = rows
         .iter()
@@ -94,7 +94,7 @@ fn lists(core: &Core) -> BTreeSet<String> {
     out
 }
 
-fn names(core: &Core) -> BTreeSet<String> {
+pub(super) fn names(core: &Core) -> BTreeSet<String> {
     let rows = core.db(|c| select(c, "1", [])).unwrap();
     rows.into_iter().map(|b| b.list).collect()
 }
