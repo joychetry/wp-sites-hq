@@ -6,6 +6,16 @@ All notable changes to WP Sites HQ. The format follows
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-27
+
+A security fix for everyone who connects AI apps such as Claude or Cursor. Please update, and update the WP Sites HQ plugin on your sites to 0.4.2 too.
+
+### Security
+- **On some sites an AI app could make a change without the approval you have to give.** All earlier versions have this. It takes another plugin on the site that offers its own tools to AI apps, and an administrator who allowed that plugin for the app's connection. That is off unless somebody turned it on. Now AI apps use the tools of other plugins only with their own sign-in, never the app's, so the site's approvals always apply. If you never connected an AI app, this did not affect you.
+
+### Changes
+- AI apps need AI agent access for a site to use tools of other plugins there, also to read, for example a shop's orders. Turn it on under AI > Agent access. The site then has to allow that plugin for the connection "WP Sites HQ (AI agents)". In Classic Monks that is AI > MCP Server > Connections > Edit > Other plugins. The WP Sites HQ plugin on its own has no setting for this yet, so AI apps can't use such tools there. The tools of WP Sites HQ and Classic Monks work as before, and so does everything you do in the app yourself.
+
 ## [0.7.1] - 2026-12-27
 
 An important security fix: the app now finds known vulnerabilities in WordPress itself.
