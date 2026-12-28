@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::fake::{self, Knock};
 use super::restore::{IN_THE_WAY, Restore, What};
-use super::run_tests::{Setup, idle, made};
+use super::run_tests::{PATIENCE, Setup, idle, made};
 use super::*;
 
 type Now = (
@@ -676,14 +676,14 @@ async fn nothing_else_runs_on_a_site_until_its_restore_is_finished() {
         action,
     };
     let job = t.core.start_job("Update", vec![change]).await.unwrap().id;
-    let mut item = t.core.job(job).unwrap().items.remove(0);
-    for _ in 0..500 {
-        item = t.core.job(job).unwrap().items.remove(0);
-        if item.state != crate::fleet::ItemState::Waiting {
-            break;
+    let since = Instant::now();
+    let item = loop {
+        let item = t.core.job(job).unwrap().items.remove(0);
+        if item.state != crate::fleet::ItemState::Waiting || since.elapsed() > PATIENCE {
+            break item;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    };
     assert_eq!(
         (item.state, &*item.message),
         (crate::fleet::ItemState::Skipped, IN_THE_WAY)
@@ -830,13 +830,15 @@ async fn stop_works_until_the_switch() {
 
     // Once it switches nobody stops it.
     let c = Arc::downgrade(&t.core);
+    // Looked at after it: a panic while the site is locked would leave the run waiting for an answer.
+    let (say, said) = std::sync::mpsc::channel();
     t.s.fake(|f| {
         f.on_knock = Some(Box::new(move |_, ask| {
             if ask["do"] == "switch" {
-                let core = c.upgrade().unwrap();
+                let (core, say) = (c.upgrade().unwrap(), say.clone());
                 std::thread::spawn(move || {
                     let r = &core.restores().unwrap()[0];
-                    assert_eq!(core.switching().as_deref(), Some(&*r.site_name));
+                    let _ = say.send((core.switching(), r.site_name.clone()));
                     core.stop_backup(-r.id);
                 })
                 .join()
@@ -847,6 +849,12 @@ async fn stop_works_until_the_switch() {
     });
     let id = t.begun().await;
     assert_eq!(t.row(id).state, "ready");
+    let mut asked = 0;
+    for (switching, name) in said.try_iter() {
+        assert_eq!(switching, Some(name));
+        asked += 1;
+    }
+    assert!(asked > 0);
     assert!(t.core.discard_restore(id).is_err());
 }
 

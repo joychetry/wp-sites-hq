@@ -19,6 +19,8 @@ pub(super) struct Setup {
     pub(super) id: i64,
     /// Asked whether this computer is online: it isn't.
     offline: String,
+    /// WordPress.org, which knows no plugin and no theme.
+    directory: String,
 }
 
 /// How long a test waits for something that always comes, also on a slow computer.
@@ -29,6 +31,15 @@ async fn nobody() -> String {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/", l.local_addr().unwrap());
     tokio::spawn(async move { while l.accept().await.is_ok() {} });
+    url
+}
+
+/// An address that has nothing, and says so at once. The app asks again where nobody answers: a closed port took a restore
+/// and its undo two seconds each, and many more on Windows.
+async fn nothing() -> String {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, axum::Router::new()).await });
     url
 }
 
@@ -49,6 +60,7 @@ impl Setup {
             clock: crate::rules::Clock::fake("2027-03-01T10:00:00[UTC]"),
             id: 0,
             offline: nobody().await,
+            directory: nothing().await,
         };
         let core = s.start().await;
         s.id = core.add_site_oauth(&s.site.url, browser).await.unwrap().id;
@@ -61,6 +73,7 @@ impl Setup {
             clock: self.clock.0.clone(),
             feeds: crate::security::Feeds {
                 online: vec![self.offline.clone()],
+                wordpress_org: self.directory.clone(),
                 ..Default::default()
             },
             ..Default::default()

@@ -586,7 +586,10 @@ impl Site {
             return Ok(json!({ "next": next }));
         }
         if seq == 0 {
-            assert_eq!(ask["session"], json!(["SET NAMES utf8mb4"]));
+            // No panic here: whoever asks would take the site for one that is offline, and wait.
+            if ask["session"] != json!(["SET NAMES utf8mb4"]) {
+                return Err("unknown_session");
+            }
             let t = Table {
                 rows: vec![],
                 structure: ask["structure"].as_str().unwrap().into(),
@@ -610,7 +613,9 @@ impl Site {
             None => opened(ask).ok_or("broken_piece")?,
         };
         let text = String::from_utf8(data).unwrap();
-        assert!(text.ends_with('\n'), "cut inside a row");
+        if !text.ends_with('\n') {
+            return Err("cut_inside_a_row");
+        }
         t.1.rows
             .extend(text.split_inclusive('\n').map(String::from));
         t.0 += 1;
