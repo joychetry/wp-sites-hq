@@ -13,9 +13,9 @@ your content or your passwords.
 - Each site's sign-in (OAuth tokens or an application password), encrypted with
   XChaCha20-Poly1305. The key for that encryption is kept in your system keychain
   (macOS Keychain, Windows Credential Manager, the Linux Secret Service).
-- Where alerts go, if you add that: your mail server, user name and the addresses, in the
-  same file. The mail password, or the whole Slack or Discord address, is encrypted like
-  a site's sign-in. It is never shown again, and it is not in exports, the activity log
+- Where alerts go, if you add that: your mail server, user name and the addresses, or your
+  Telegram bot's name and the chat's ID and name, in the same file. The mail password, the
+  whole Slack or Discord address, or the Telegram bot's token is encrypted like a site's sign-in. It is never shown again, and it is not in exports, the activity log
   or the connection check's report. AI apps can't see where alerts go or send any.
 - Backups, if you make any: a site's files and its whole database, so also the names,
   email addresses and orders of its users. They are encrypted (XChaCha20-Poly1305) in the
@@ -49,7 +49,7 @@ Only these, and only for the reason given:
 | Your own WordPress sites | Everything the app does with them | When you act, and on a schedule while the app runs (checks every 15 minutes, uptime every 5) |
 | api.wordpress.org | Plugin search | When you search |
 | api.wordpress.org | What changed in a plugin's new version (sends the name of the plugin's folder, nothing else, also for a plugin that isn't on WordPress.org) | When you open "What's new" for it; the answer is kept a day |
-| api.wordpress.org, then wordpress.org | Whether this computer is online, so its own lost connection isn't recorded as your site being down (one small request with no data about you or your sites) | When a site doesn't answer and no other site has just answered, when an alert can't reach your mail server, Slack or Discord, and when you run a connection check |
+| api.wordpress.org, then wordpress.org | Whether this computer is online, so its own lost connection isn't recorded as your site being down (one small request with no data about you or your sites) | When a site doesn't answer and no other site has just answered, when an alert can't reach your mail server, Slack, Discord or Telegram, when a Telegram bot can't be checked, and when you run a connection check |
 | wpvulnerability.net | Known vulnerabilities in your WordPress, plugins and themes, and plugins WordPress.org closed (sends names and versions, nothing else, including the WordPress version your site is offered) | Once a day, when you scan, and when you open the list for a WordPress version |
 | rdap.org and your domain's registry | When each domain expires | Once a day |
 | Google PageSpeed | Speed of a public page you picked | Only when you click |
@@ -57,6 +57,7 @@ Only these, and only for the reason given:
 | Your own mail server | Alerts by email: site names, what is wrong with them, and this computer's name if you leave that on. Also sends your user name and password for it | Only if you add it in Settings: when an alert goes out or you send a test |
 | hooks.slack.com | Alerts in Slack: site names, what is wrong with them, and this computer's name if you leave that on | Only if you add it in Settings: when an alert goes out or you send a test |
 | discord.com | Alerts in Discord: the same | Only if you add it in Settings: when an alert goes out or you send a test |
+| api.telegram.org | Alerts in Telegram: the same, with your bot's token and the chat's ID. While you add it, the bot's name and its waiting messages are read to find the chat you picked; nothing from them is kept but that chat's ID and name | Only if you add it in Settings: while you check the bot and choose the chat, when an alert goes out or you send a test |
 | github.com | Whether a new WP Sites HQ version is out (no data about you or your sites is sent) | At start, and when you click Check |
 
 Requests carry the app name and version (`WPSitesHQ/<version>`). Nothing else

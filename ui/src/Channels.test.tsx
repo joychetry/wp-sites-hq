@@ -13,8 +13,8 @@ afterEach(() => void mockInvoke.mockReset());
 
 const NOW = Math.floor(Date.now() / 1000);
 const place = (id: number, kind: ChannelKind, over: Partial<Channel> = {}): Channel => ({
-  id, kind, name: { email: "Email", slack: "Slack", discord: "Discord" }[kind], kinds: ["all"], on: true, last_ok: null, error: "", next_at: null, offline: false,
-  settings: { host: "smtp.example.com", port: 587, user: "joe@example.com", from: "joe@example.com", to: ["joe@example.com"], sign: true, ends: kind === "email" ? "" : "x4Tq" },
+  id, kind, name: { email: "Email", slack: "Slack", discord: "Discord", telegram: "Telegram" }[kind], kinds: ["all"], on: true, last_ok: null, error: "", next_at: null, offline: false,
+  settings: { host: "smtp.example.com", port: 587, user: "joe@example.com", from: "joe@example.com", to: ["joe@example.com"], sign: true, ends: kind === "slack" || kind === "discord" ? "x4Tq" : "", chat: "", chat_name: "", bot: "", ...(kind === "telegram" ? { chat: "-4242", chat_name: "Shop team", bot: "shop_alerts_bot" } : {}) },
   ...over,
 });
 
@@ -56,10 +56,10 @@ test("each state in its own words", async () => {
   expect(rows[0]).toHaveTextContent("ends in …x4Tq");
 });
 
-test("with nothing yet there are three buttons and what to know", async () => {
+test("with nothing yet there are four buttons and what to know", async () => {
   await show([]);
   expect(screen.getByText(/They leave from this computer, so it must be on/)).toBeInTheDocument();
-  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Add email", "Add Slack", "Add Discord"]);
+  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Add email", "Add Slack", "Add Discord", "Add Telegram"]);
   expect(screen.queryByRole("list", { name: "Where alerts go" })).toBeNull();
 });
 
@@ -121,7 +121,7 @@ test("email is saved after its test, with all kinds as all", async () => {
   await told("Saved. A test went out to ann@example.com and 1 more.");
   expect(calls("channel_save")).toEqual([
     {
-      channel: { id: null, kind: "email", name: "Email", kinds: ["all"], settings: { host: "smtp.gmail.com", port: 465, user: "joe@gmail.com", from: "joe@gmail.com", to: ["ann@example.com", "bob@example.com"], sign: true, ends: "" } },
+      channel: { id: null, kind: "email", name: "Email", kinds: ["all"], settings: { host: "smtp.gmail.com", port: 465, user: "joe@gmail.com", from: "joe@gmail.com", to: ["ann@example.com", "bob@example.com"], sign: true, ends: "", chat: "", chat_name: "", bot: "" } },
       secret: "abcd efgh",
       test: true,
     },
@@ -198,4 +198,94 @@ test("the switch, a test and delete", async () => {
   expect(calls("channel_delete")).toEqual([]);
   await act(async () => void fireEvent.click(within(ask).getByRole("button", { name: "Delete" })));
   expect(calls("channel_delete")).toEqual([{ id: 2 }]);
+});
+
+const BOT = { name: "Shop alerts", bot: "shop_alerts_bot", link: "https://t.me/shop_alerts_bot?start=c0de", group_link: "https://t.me/shop_alerts_bot?startgroup=c0de", blocked: null };
+const TOKEN = "123456789:s3cret-Telegram_Token-AAAA";
+const check = async () => {
+  type("Bot token", TOKEN);
+  await act(async () => click("Check the token"));
+};
+
+test("Telegram: the token is checked and dropped, the chat is found and confirmed, then saved", async () => {
+  let found = (_: unknown) => {};
+  const calls = await show([], { telegram_start: () => BOT, telegram_wait: () => new Promise((ok) => (found = ok)) });
+  click("Add Telegram");
+  expect(screen.getByLabelText("Bot token")).toHaveAttribute("type", "password");
+  await check();
+  expect(calls("telegram_start")).toEqual([{ token: TOKEN, id: null }]);
+  await waitFor(() => expect(screen.getByRole("radio", { name: "Only me" })).toHaveFocus());
+  expect(screen.queryByLabelText("Bot token")).toBeNull();
+  expect(document.body.innerHTML).not.toContain("s3cret");
+  expect(saving()).toBeDisabled();
+  fireEvent.click(screen.getByRole("radio", { name: "A group" }));
+  click("Open Telegram");
+  expect(calls("link_open")[0]).toMatchObject({ url: BOT.group_link });
+  expect(screen.getByText(/Waiting for the group/)).toBeInTheDocument();
+  await act(async () => found({ state: "found", chat: "-4242", chat_name: "Shop team", group: true }));
+  // Found is not chosen.
+  expect(screen.getByText("Shop team")).toBeInTheDocument();
+  expect(saving()).toBeDisabled();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Yes, use this chat" })).toHaveFocus());
+  click("Yes, use this chat");
+  fireEvent.click(saving());
+  await told("Saved. A test went out to Shop team.");
+  expect(calls("channel_save")).toEqual([
+    {
+      channel: { id: null, kind: "telegram", name: "Telegram", kinds: ["all"], settings: expect.objectContaining({ chat: "-4242", chat_name: "Shop team", bot: "shop_alerts_bot", sign: true }) },
+      secret: null,
+      test: true,
+    },
+  ]);
+  await waitFor(() => expect(calls("telegram_stop").length).toBeGreaterThan(0));
+});
+
+test("Telegram: a wrong token says so, and a late answer to a closed or changed step changes nothing", async () => {
+  let answer: () => unknown = () => {
+    throw "Telegram doesn't know this bot token.";
+  };
+  let found = (_: unknown) => {};
+  await show([], { telegram_start: () => answer(), telegram_wait: () => new Promise((ok) => (found = ok)) });
+  click("Add Telegram");
+  await check();
+  expect(screen.getByText("Telegram doesn't know this bot token.")).toBeInTheDocument();
+  expect(screen.getByLabelText("Bot token")).toHaveAttribute("aria-invalid", "true");
+  answer = () => BOT;
+  await check();
+  click("Open Telegram");
+  fireEvent.click(screen.getByRole("radio", { name: "A channel, or by its ID" }));
+  await act(async () => found({ state: "found", chat: "1", chat_name: "Late", group: false }));
+  expect(screen.queryByText("Late")).toBeNull();
+  type("Chat ID", "@bakery_news");
+  expect(saving()).toBeEnabled();
+});
+
+test("Telegram: nothing came, and it can be tried again; a webhook leaves the chat ID", async () => {
+  const looks: unknown[] = [{ state: "timed_out" }, { state: "blocked", why: "webhook" }];
+  const calls = await show([], { telegram_start: () => BOT, telegram_wait: () => looks.shift() });
+  click("Add Telegram");
+  await check();
+  await act(async () => click("Open Telegram"));
+  expect(screen.getByText(/Nothing came from Telegram/)).toBeInTheDocument();
+  await act(async () => click("Try again"));
+  expect(calls("telegram_wait")).toHaveLength(2);
+  expect(screen.getByText(/already hands its messages to another program/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Open Telegram" })).toBeNull();
+  expect(screen.getByLabelText("Chat ID")).toBeInTheDocument();
+});
+
+test("Telegram: a row says which chat, and editing keeps the bot or finds another chat with it", async () => {
+  const calls = await show([place(4, "telegram"), place(5, "telegram", { name: "On call", settings: { ...place(5, "telegram").settings, chat: "@news", chat_name: "" } })], { telegram_start: () => BOT });
+  const rows = within(screen.getByRole("list", { name: "Where alerts go" })).getAllByRole("listitem");
+  expect(rows[0]).toHaveTextContent("Telegramto Shop team");
+  expect(rows[1]).toHaveTextContent("On callTelegram, to @news");
+  pick(/^More for Telegram, to Shop team/, "Edit");
+  expect(screen.getByText(/sent by @shop_alerts_bot/)).toBeInTheDocument();
+  expect(saving()).toBeEnabled();
+  await act(async () => click("Choose another chat"));
+  expect(calls("telegram_start")).toEqual([{ token: null, id: 4 }]);
+  expect(saving()).toBeDisabled();
+  click("Close without saving");
+  pick(/^More for Telegram, to Shop team/, "Delete");
+  expect(screen.getByRole("dialog")).toHaveTextContent("The bot's token is deleted from this computer. The bot itself stays in Telegram.");
 });

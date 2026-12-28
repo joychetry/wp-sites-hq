@@ -973,8 +973,8 @@ const PAST_ALERTS: Alert[] = !ALERTS.length
     ];
 // Where alerts go: one of each state with ?fixture=channels, and one that stopped with ?fixture=channel-stopped.
 const place = (id: number, kind: Channel["kind"], over: Partial<Channel> = {}): Channel => ({
-  id, kind, name: { email: "Email", slack: "Slack", discord: "Discord" }[kind], kinds: ["all"], on: true, last_ok: null, error: "", next_at: null, offline: false, ...over,
-  settings: { host: "", port: 0, user: "", from: "", to: [], sign: true, ends: kind === "email" ? "" : "x4Tq", ...(kind === "email" ? { host: "smtp.example.com", port: 587, user: "joe@example.com", from: "joe@example.com", to: ["joe@example.com"] } : {}), ...over.settings },
+  id, kind, name: { email: "Email", slack: "Slack", discord: "Discord", telegram: "Telegram" }[kind], kinds: ["all"], on: true, last_ok: null, error: "", next_at: null, offline: false, ...over,
+  settings: { host: "", port: 0, user: "", from: "", to: [], sign: true, ends: kind === "email" || kind === "telegram" ? "" : "x4Tq", chat: "", chat_name: "", bot: "", ...(kind === "telegram" ? { chat: "-1001234567890", chat_name: "Shop team", bot: "corner_alerts_bot" } : {}), ...(kind === "email" ? { host: "smtp.example.com", port: 587, user: "joe@example.com", from: "joe@example.com", to: ["joe@example.com"] } : {}), ...over.settings },
 });
 const STOPPED = place(2, "slack", { on: false, last_ok: now - 86400, error: "Slack doesn't know this address. Make a new one." });
 let CHANNELS: Channel[] =
@@ -988,6 +988,13 @@ let CHANNELS: Channel[] =
         place(6, "email", { last_ok: now - 90, error: "The mail server refused the address joe@exmaple.com. The others got it." }),
         place(7, "discord", { on: false }),
       ]
+    : fixture === "telegram"
+      ? [
+          place(1, "telegram", { last_ok: now - 2 * 3600 - 60 }),
+          place(2, "telegram", { name: "On call", on: false, error: "The bot can't write in this chat: it was blocked, removed or never started there. Start or add it again.", settings: { ...place(2, "telegram").settings, chat: "77", chat_name: "Ann Baker" } }),
+          place(3, "telegram", { offline: true, settings: { ...place(3, "telegram").settings, chat: "@bakery_news", chat_name: "" } }),
+          place(4, "telegram", { error: "Telegram asks to wait: too many messages.", next_at: now + 1800, settings: { ...place(4, "telegram").settings, chat_name: "Corner Bakery, all shops and the night shift" } }),
+        ]
     : fixture === "channel-stopped"
       ? [STOPPED]
       : [];
@@ -995,6 +1002,7 @@ if (fixture === "channel-stopped")
   queueMicrotask(() => {
     ALERTS = [{ id: 901, kind: "channel", site_id: null, site: null, severity: "warning", title: "Alerts to Slack have stopped", body: STOPPED.error, opened_at: now - 600, hidden: false, seen: false, resolved_at: null }, ...ALERTS];
   });
+let tgToken = "";
 let autostart = fixture === "autostart";
 
 if (fixture.startsWith("ob-")) {
@@ -1494,6 +1502,20 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return r(null);
     case "channel_delete":
       CHANNELS = CHANNELS.filter((c) => c.id !== id);
+      return r(null);
+    // The token says what happens: wrong, offline, hook, late, slow (keeps waiting), team (a group).
+    case "telegram_start":
+      await new Promise((ok) => setTimeout(ok, 200));
+      if (args.token) tgToken = String(args.token);
+      if (/wrong/.test(tgToken)) throw "Telegram doesn't know this bot token. Copy the one @BotFather shows for the bot now.";
+      if (/offline/.test(tgToken)) throw "This computer is offline. Try again once it is online.";
+      return r({ name: "Corner Bakery alerts", bot: "corner_alerts_bot", link: "https://t.me/corner_alerts_bot?start=x", group_link: "https://t.me/corner_alerts_bot?startgroup=x", blocked: /hook/.test(tgToken) ? "webhook" : null });
+    case "telegram_wait":
+      if (/slow/.test(tgToken)) return new Promise<T>(() => {});
+      await new Promise((ok) => setTimeout(ok, 200));
+      if (/late/.test(tgToken)) return r({ state: "timed_out" });
+      return r(/team/.test(tgToken) ? { state: "found", chat: "-4242", chat_name: "Shop team", group: true } : { state: "found", chat: "77", chat_name: "Ann Baker", group: false });
+    case "telegram_stop":
       return r(null);
     case "notice_test":
       await new Promise((ok) => setTimeout(ok, 200));

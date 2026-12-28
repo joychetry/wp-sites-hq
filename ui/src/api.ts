@@ -148,7 +148,7 @@ export type Cost = {
   every: Every;
   renews_on: string | null;
 };
-export type ChannelKind = "email" | "slack" | "discord";
+export type ChannelKind = "email" | "slack" | "discord" | "telegram";
 export type ChannelSettings = {
   host: string;
   port: number;
@@ -159,10 +159,22 @@ export type ChannelSettings = {
   sign: boolean;
   /** Slack, Discord: the last letters of the address. */
   ends: string;
+  /** Telegram: the chat's ID or @name, what it is called, and the bot's name without the @. */
+  chat: string;
+  chat_name: string;
+  bot: string;
 };
+/** Why the chat can't be found by a code: another program reads this bot's messages. */
+export type TelegramBlocked = "webhook" | "full";
+/** A checked bot. Its token stays in the core. */
+export type TelegramBot = { name: string; bot: string; link: string; group_link: string; blocked: TelegramBlocked | null };
+export type TelegramLooked =
+  | { state: "found"; chat: string; chat_name: string; group: boolean }
+  | { state: "blocked"; why: TelegramBlocked }
+  | { state: "timed_out" | "stopped" };
 /** What a save sends. `kinds` are alert kinds, or just "all". */
 export type ChannelEdit = { id: number | null; kind: ChannelKind; name: string; settings: ChannelSettings; kinds: string[] };
-/** A place alerts are sent to. Its password or webhook address never comes back from the core. */
+/** A place alerts are sent to. Its password, webhook address or bot token never comes back from the core. */
 export type Channel = ChannelEdit & {
   id: number;
   on: boolean;
@@ -894,6 +906,10 @@ export const api = {
   testChannel: (id: number) => invoke<void>("channel_test", { id }),
   setChannelOn: (id: number, on: boolean) => invoke<void>("channel_set_on", { id, on }),
   deleteChannel: (id: number) => invoke<void>("channel_delete", { id }),
+  /** Without a token: the bot being set up, or the one saved for this channel. */
+  telegramStart: (token: string | null, id: number | null) => invoke<TelegramBot>("telegram_start", { token, id }),
+  telegramWait: () => invoke<TelegramLooked>("telegram_wait"),
+  telegramStop: () => invoke<void>("telegram_stop"),
   /** Rejects with what to do when the system shows no notices. */
   testNotice: () => invoke<void>("notice_test"),
   /** Whether the system's notification settings can be opened from here; `open` opens them. */
