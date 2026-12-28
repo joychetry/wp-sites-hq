@@ -53,8 +53,11 @@ Honest limits of a desktop app, and of this first beta:
   list (Settings) to move it; sign in to each site again on the new computer.
 - **No phone or network access.** WP Sites HQ listens only on your own
   computer. Read-only access from other devices may come later.
-- **Restoring needs a site that works.** A site that is down or empty, and a network of
-  sites, can't be restored yet. Keep your host's backups too.
+- **Restoring a site that is down needs a hand.** You put one file on it, at your hosting. A
+  backup made by an older plugin doesn't say enough for that; see
+  [restore by hand](https://github.com/joychetry/wp-sites-hq/blob/main/docs/restore-by-hand.md).
+  Keep your host's backups too.
+- **A network of sites goes back as a whole.** One of its sites can't be restored alone.
 - **A restore goes back to the same address only.** Moving a site to another domain isn't
   part of it.
 - **A restore changes files and tables, not everything around them.** The rights of folders

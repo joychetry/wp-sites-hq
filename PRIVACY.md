@@ -27,6 +27,9 @@ your content or your passwords.
   When you restore one, its files and tables go from this computer straight to that site and
   nowhere else. What was there before stays on the site's own server until you keep or undo
   the restore. If the site was fine after it, that is after 24 hours at the latest.
+  For a site that is down the app saves a file on this computer for you to upload. It has the
+  site's address, table prefix and folder names, and no password. The app deletes its copy when the
+  site has answered through it. A database password you type in then is never saved.
   A folder used by two computers also has a small file with a random name for each that says
   it is at work there.
 - The connection check's report. **Copy the report** puts it on your clipboard and
