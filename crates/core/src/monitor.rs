@@ -284,6 +284,8 @@ pub(crate) struct Load {
     /// Why it's down, or the note on a site that refused the check.
     pub(crate) said: String,
     cert: Option<i64>,
+    /// The site's clock, as its answer says.
+    pub(crate) date: Option<i64>,
 }
 
 /// How a check of a home page ended.
@@ -371,6 +373,7 @@ impl Core {
                     ms: started.elapsed().as_millis() as i64,
                     said: crate::net::NetError::from(e).message.to_string(),
                     cert: None,
+                    date: None,
                 };
             }
         };
@@ -380,6 +383,10 @@ impl Core {
             .get::<reqwest::tls::TlsInfo>()
             .and_then(|t| t.peer_certificate())
             .and_then(not_after);
+        let date = r.headers().get(reqwest::header::DATE);
+        let date = date
+            .and_then(|d| jiff::fmt::rfc2822::parse(d.to_str().ok()?).ok())
+            .map(|d| d.timestamp().as_second());
         // The start of the page: a PHP fatal error with status 200 is printed there.
         let mut r = r;
         let mut head = Vec::new();
@@ -400,6 +407,7 @@ impl Core {
             ms: started.elapsed().as_millis() as i64,
             said,
             cert,
+            date,
         }
     }
 

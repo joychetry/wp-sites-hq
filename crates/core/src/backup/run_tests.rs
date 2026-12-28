@@ -52,7 +52,14 @@ fn browser(url: &str) -> std::io::Result<()> {
 impl Setup {
     pub(super) async fn new() -> (Self, Arc<Core>) {
         let site = TestSite::start().await;
-        site.state().backup = Some(fake::Site::default());
+        let layout = serde_json::json!({
+            "address": site.url, "users": "wp_users", "usermeta": "wp_usermeta",
+            "folders": { "wordpress": "", "content": "wp-content", "config": "" },
+        });
+        site.state().backup = Some(fake::Site {
+            layout,
+            ..Default::default()
+        });
         let mut s = Self {
             home: tempfile::tempdir().unwrap(),
             keychain: keyring_core::mock::Store::new().unwrap(),
@@ -108,7 +115,7 @@ impl Setup {
         self.pass(days * 86_400);
     }
 
-    fn pass(&self, seconds: i64) {
+    pub(super) fn pass(&self, seconds: i64) {
         use jiff::ToSpan;
         let mut now = self.clock.1.lock().unwrap();
         *now = now.checked_add(seconds.seconds()).unwrap();

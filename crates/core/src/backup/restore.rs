@@ -6,6 +6,8 @@
 //! and what was there stays until a person keeps the restore. So each step can be sent again, and a restore that stopped
 //! goes on or back from wherever it was: the site knows how far it is, `restores` only which way it was going.
 //!
+//! A site that can't be asked has no connector that would do this: see `hand`.
+//!
 //! Only the window may start, continue, undo or keep one. Its address and secret leave this module only towards the site.
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -31,6 +33,9 @@ use crate::connect::{Grant, SiteError, answered, plain};
 use crate::fleet::has_tool;
 use crate::net::{self, Retry};
 use crate::sites::{Mode, Site, is_local_host};
+use hand::{Asked, Hand};
+
+pub mod hand;
 
 /// Of a piece of a file, or of rows, in one request.
 const FIRST: usize = 1024 * 1024;
@@ -59,6 +64,8 @@ const RAN_OUT: &str =
 const UNREACHED: &str = "Undo can't be reached: the file on the site through which it works doesn't answer. A restored .htaccess or .user.ini, or a security plugin, may block it. Rename that file on the server, for example over FTP, then choose Check again.";
 const NOT_CONFIRMED: &str = "The site hasn't confirmed that the restore is kept, so it stays open here. What was there before the restore may still be on the site and take room.";
 const UNDO_LATER: &str = "WordPress or a plugin is being updated on the site right now. Undo the restore when that is done.";
+const DAMAGED: &str =
+    "The backup doesn't read back from this computer's disk. Check it under Backups.";
 const UNTOUCHED: &str = "Nothing was changed on the site.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,7 +159,7 @@ pub struct UndoLook {
 }
 
 /// What the first screen of a restore shows.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct RestoreLook {
     pub backup_id: i64,
     pub site_name: String,
@@ -166,6 +173,18 @@ pub struct RestoreLook {
     pub returning: Option<Vec<String>>,
     /// Why only the files can be restored, or empty.
     pub files_only: String,
+    /// So many sites, if it is a network. Otherwise 0.
+    pub network: u64,
+    /// The site can't be asked, so a person has to put a file there. The two above aren't known then.
+    pub by_hand: bool,
+    /// Why it can't be asked.
+    pub reason: String,
+    /// The site works: signing in again may be all it needs.
+    pub sign_in: bool,
+    /// The backup is from before the plugin noted what a file has to know.
+    pub older: bool,
+    /// How far the site's clock is off, in seconds, if by more than an hour.
+    pub clock: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -195,6 +214,12 @@ pub struct Restore {
     /// Undo can be reached.
     pub reach: bool,
     pub message: String,
+    /// upload, confirm, login: what it waits for a person to do.
+    pub waits: String,
+    /// It goes through a file that a person puts on the site.
+    pub hand: Option<Hand>,
+    /// The app has to sign in to the site again.
+    pub signed_out: bool,
     /// While it runs.
     pub busy: Option<Busy>,
 }
@@ -214,7 +239,7 @@ impl Restore {
 }
 
 const COLUMNS: &str = "r.id, r.backup_id, r.backup_at, r.site_id, s.name, s.url, r.what, r.config, r.work, r.step, r.state, r.address, \
-     r.expires_at, r.started_at, r.switched_at, r.ended_at, r.message, r.well, r.reach";
+     r.expires_at, r.started_at, r.switched_at, r.ended_at, r.message, r.well, r.reach, r.waits, r.hand, s.sign_in_again";
 
 fn restore(r: &Row) -> rusqlite::Result<Restore> {
     Ok(Restore {
@@ -237,6 +262,9 @@ fn restore(r: &Row) -> rusqlite::Result<Restore> {
         message: r.get(16)?,
         well: r.get(17)?,
         reach: r.get(18)?,
+        waits: r.get(19)?,
+        hand: serde_json::from_str(&r.get::<_, String>(20)?).ok(),
+        signed_out: r.get(21)?,
         busy: None,
     })
 }
@@ -340,36 +368,32 @@ impl Core {
     }
 
     /// Everything that speaks against restoring this backup, but for what only the site knows.
-    fn may_restore(&self, id: i64) -> Result<(Backup, Site), SiteError> {
+    /// `None`: its site isn't in the app.
+    fn may_restore(&self, id: i64) -> Result<(Backup, Option<Site>), SiteError> {
         let b = self.backup_row(id)?;
-        let site = b
-            .site_id
-            .ok_or_else(|| plain("Its site was removed. Add the site again first."))?;
-        let site = self.site(site)?;
-        if site.mode != Mode::ClassicMonks {
-            return Err(plain(NEEDS_PLUGIN));
-        }
-        if site.sign_in_again {
-            return Err(SiteError::SignInAgain);
-        }
+        let site = match b.site_id {
+            Some(id) => Some(self.site(id)?),
+            None => self.site_at(&b.site_url)?,
+        };
         if !b.good() {
             return Err(plain(
                 "Only a complete backup can be restored. Something of this one is missing or doesn't read back.",
             ));
         }
-        if !same_address(&b.site_url, &site.url) {
+        let url = site.as_ref().map_or(&b.site_url, |s| &s.url);
+        if !same_address(&b.site_url, url) {
             return Err(plain(format!(
                 "This backup is of {}. It can only be restored to that address.",
                 b.site_url
             )));
         }
-        let url = reqwest::Url::parse(&site.url).map_err(|_| plain("The site has no address."))?;
+        let url = reqwest::Url::parse(url).map_err(|_| plain("The site has no address."))?;
         if url.scheme() != "https" && !is_local_host(&url) {
             return Err(plain(
                 "A restore needs a site with a secure address (https).",
             ));
         }
-        if self.restore_open(site.id) {
+        if site.as_ref().is_some_and(|s| self.restore_open(s.id)) {
             return Err(plain(IN_THE_WAY));
         }
         self.folder_in_use(&b)?;
@@ -379,11 +403,6 @@ impl Core {
     /// Read the list of a backup, and whether it can go back at all.
     fn restorable(&self, b: &Backup) -> Result<List, SiteError> {
         let list = self.open_store(b)?.read_list(&b.list)?;
-        if list.multisite {
-            return Err(plain(
-                "A network of sites can't be restored from WP Sites HQ yet.",
-            ));
-        }
         if !same_address(&list.url, &b.site_url) {
             return Err(plain(format!(
                 "This backup is of {}. It can only be restored to that address.",
@@ -397,45 +416,31 @@ impl Core {
     pub async fn look_at_restore(self: &Arc<Self>, backup: i64) -> Result<RestoreLook, SiteError> {
         let (b, site) = self.may_restore(backup)?;
         let list = self.restorable(&b)?;
-        // By the site's own clock, where the backup has it.
-        let since = list.tables.iter().map(|t| t.from).filter(|t| *t > 0).min();
-        let since = since.unwrap_or(b.started_at);
-        let (_open, stop) = watch::channel(false);
-        let mut ask = Asking::new(self.clone(), 0, site.id, stop);
-        let said = ask
-            .call(
-                "backup-start",
-                |_| json!({ "note": "WP Sites HQ", "since": since, "last_user": list.people["last"].as_i64().unwrap_or(0) }),
-            )
-            .await
-            .map_err(|e| match e {
-                // An older plugin doesn't take the question.
-                End::Failed(m) if m.contains("since is not") || m.contains("last_user is not") => plain(OLD_PLUGIN),
-                End::Failed(m) => plain(m),
-                _ => plain("Stopped."),
-            })?
-            .0;
-        if said.get("gained").is_none() || said.get("ties").is_none() {
-            return Err(plain(OLD_PLUGIN));
-        }
-        if said["multisite"] == true {
-            return Err(plain(
-                "A network of sites can't be restored from WP Sites HQ yet.",
-            ));
-        }
-        Ok(RestoreLook {
+        let look = RestoreLook {
             backup_id: b.id,
-            site_name: site.name,
+            site_name: site.as_ref().map_or(&b.site_name, |s| &s.name).clone(),
             at: b.started_at,
             files: list.files.len() as u64,
             tables: list.tables.len() as u64,
+            network: hand::network(&list),
+            ..Default::default()
+        };
+        let asked = match &site {
+            Some(s) => Some(self.ask_site(s, &list, &b).await?),
+            None => None,
+        };
+        let said = match asked {
+            Some(Asked::Said(said)) => said,
+            not => return self.look_by_hand(look, &list, &b.site_url, not),
+        };
+        if said.get("gained").is_none() || said.get("ties").is_none() {
+            return Err(plain(OLD_PLUGIN));
+        }
+        Ok(RestoreLook {
             gained: serde_json::from_value(said["gained"].clone()).ok(),
-            returning: list.people["admins"].as_array().map(|had| {
-                let now: HashSet<_> = rows(&said["people"]["admins"]).map(person).collect();
-                let back = had.iter().map(person).filter(|p| !now.contains(p));
-                back.map(|(_, login)| login.into()).collect()
-            }),
+            returning: hand::returning(&list, &said["people"]),
             files_only: Ties::of(&said).text(),
+            ..look
         })
     }
 
@@ -448,6 +453,13 @@ impl Core {
         name: &str,
     ) -> Result<i64, SiteError> {
         let (b, site) = self.may_restore(backup)?;
+        let site = site.ok_or_else(|| plain("Its site was removed. Add the site again first."))?;
+        if site.mode != Mode::ClassicMonks {
+            return Err(plain(NEEDS_PLUGIN));
+        }
+        if site.sign_in_again {
+            return Err(SiteError::SignInAgain);
+        }
         if name.trim() != site.name.trim() {
             return Err(plain("That isn't the name of the site."));
         }
@@ -585,7 +597,7 @@ impl Core {
                 changed: run.changed(v["since"].as_i64().unwrap_or(0)).await.ok(),
             }),
             Ok(Err(no)) => Err(plain(no.text())),
-            Err(End::Failed(m) | End::Refused(m)) => Err(plain(m)),
+            Err(End::Failed(m) | End::Refused(m) | End::Wait(_, m)) => Err(plain(m)),
             Err(_) => Err(plain("Stopped.")),
         }
     }
@@ -594,7 +606,8 @@ impl Core {
     pub(crate) fn restores_at_start(&self) {
         let _ = self.db(|c| {
             c.execute(
-                "UPDATE restores SET state = iif(step = 'check', 'ready', 'stopped'), message = iif(step = 'check', message, ?1)
+                "UPDATE restores SET state = CASE WHEN waits <> '' THEN 'waiting' WHEN step = 'check' THEN 'ready' ELSE 'stopped' END,
+                        message = iif(step = 'check' OR waits <> '', message, ?1)
                  WHERE state = 'running'",
                 [CLOSED],
             )
@@ -611,6 +624,7 @@ impl Core {
         for r in old {
             let _ = self.keep_restore(r.id);
         }
+        self.end_old_by_hand();
     }
 
     fn restore_ended(&self, r: &Restore, state: &str, message: &str) -> Result<(), SiteError> {
@@ -618,10 +632,11 @@ impl Core {
         self.db(|c| {
             self.delete_named(c, &secret_name(r.id))?;
             c.execute(
-                "UPDATE restores SET state = ?2, message = ?3, ended_at = ?4, address = '' WHERE id = ?1",
+                "UPDATE restores SET state = ?2, message = ?3, ended_at = ?4, address = '', waits = '' WHERE id = ?1",
                 params![r.id, state, message, now],
             )
         })?;
+        self.forget_hand(r);
         let (what, outcome) = match state {
             "kept" => ("Kept a restore", Outcome::Done),
             "undone" => ("Undid a restore", Outcome::Done),
@@ -702,9 +717,19 @@ const STAYS: [&str; 4] = ["other_site", "other_backups", "kept_versions", "resto
 const NEVER: &str = ".maintenance";
 const CONFIG: &str = "wp-config.php";
 
+/// What becomes of the site's wp-config.php.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Config {
+    Stays,
+    /// Like any other file.
+    Asked,
+    /// The backup's comes in whatever is there, and one in another of the site's folders goes.
+    Decided,
+}
+
 /// What has to change so that the site's files are those of the backup, and the files that look the same and have to be
 /// compared. What goes comes first, a folder before what is in it.
-fn plan(list: &List, now: &Listing, config: bool) -> (Vec<Line>, Vec<Line>) {
+fn plan(list: &List, now: &Listing, config: Config) -> (Vec<Line>, Vec<Line>) {
     let (mut out, mut look) = (vec![], vec![]);
     for root in rows(&list.roots).filter_map(|r| r["id"].as_str()) {
         let line = |kind, path: &str, mode, file| Line {
@@ -786,7 +811,8 @@ fn plan(list: &List, now: &Listing, config: bool) -> (Vec<Line>, Vec<Line>) {
         let mut names: Vec<&str> = there.keys().copied().chain(odd_names).collect();
         names.sort_unstable();
         for p in names {
-            if !want.contains_key(p) && p != CONFIG && p != NEVER && !inside(&raw(p), &gone) {
+            let stays = p == NEVER || (p == CONFIG && config != Config::Decided);
+            if !want.contains_key(p) && !stays && !inside(&raw(p), &gone) {
                 out.push(line("gone", p, 0, 0));
             }
         }
@@ -806,14 +832,15 @@ fn plan(list: &List, now: &Listing, config: bool) -> (Vec<Line>, Vec<Line>) {
             .enumerate()
             .filter(|(_, f)| f.root == root)
         {
-            if f.path == NEVER || (f.path == CONFIG && !config) {
+            if f.path == NEVER || (f.path == CONFIG && config == Config::Stays) {
                 continue;
             }
             let same = there
                 .get(f.path.as_str())
                 .is_some_and(|t| (t.size, t.mode) == (f.size, f.mode));
             let l = line("file", &f.path, f.mode, i);
-            if same && !inside(&raw(&f.path), &whole) {
+            let decided = f.path == CONFIG && config == Config::Decided;
+            if same && !decided && !inside(&raw(&f.path), &whole) {
                 look.push(l);
             } else {
                 out.push(l);
@@ -899,6 +926,13 @@ struct No {
 }
 
 impl No {
+    fn of(said: &Value) -> Option<Self> {
+        Some(No {
+            error: said["error"].as_str()?.into(),
+            at: said["at"].as_str().unwrap_or_default().into(),
+        })
+    }
+
     fn text(&self) -> String {
         let at = &self.at;
         let table = |what: &str| {
@@ -934,6 +968,9 @@ impl No {
             "gone" => "What was sent to the site isn't there any more.".into(),
             "busy" => "The site is still at the last step. Try again in a few minutes.".into(),
             "not_allowed" => format!("The site refused {at} of the backup."),
+            "missing_part" if at == CONFIG => "There is no wp-config.php that fits: the site has none for this database, and the backup has none either.".into(),
+            "config_unreadable" => "The wp-config.php of the backup doesn't fit the backup: it names other tables, or its login can't be changed. Restore the site by hand, as the guide says.".into(),
+            "other_database" => "Something of this restore is in another database already, and it doesn't open now. Discard this restore and begin again.".into(),
             e if at.is_empty() => format!("The site couldn't go on with the restore ({e})."),
             e => format!("The site couldn't go on with the restore at {at} ({e})."),
         }
@@ -950,6 +987,7 @@ impl No {
                 | "broken_piece"
                 | "bad_position"
                 | "missing_part"
+                | "other_database"
                 | "database"
                 | "internal"
         )
@@ -1014,6 +1052,10 @@ struct Run {
     done: u64,
     /// Keeps a run that can't be stopped any more from stopping.
     stay: watch::Sender<bool>,
+    /// Folders outside the WordPress folder that a restore by hand writes to.
+    outside: Vec<String>,
+    /// The file on the site couldn't delete itself.
+    file_left: bool,
 }
 
 impl Run {
@@ -1030,6 +1072,8 @@ impl Run {
             lost: false,
             done: 0,
             stay: watch::channel(false).0,
+            outside: vec![],
+            file_left: false,
         }
     }
 
@@ -1051,10 +1095,11 @@ impl Run {
             }
             // Cleaned up already.
             Err(End::Refused(m)) => core.restore_ended(r, "failed", &m),
+            Err(End::Wait(what, m)) => self.waits_for(what, &m),
             Err(e) => {
                 let m = match e {
                     End::Failed(m) => m,
-                    End::Damaged => "The backup doesn't read back from this computer's disk. Check it under Backups.".into(),
+                    End::Damaged => DAMAGED.into(),
                     _ => String::new(),
                 };
                 if !m.is_empty() {
@@ -1114,6 +1159,13 @@ impl Run {
             () = self.ask.stopped() => return Err(End::Stopped),
             l = lock.lock() => l,
         };
+        if self.by_hand() && self.begin_by_hand().await? {
+            match self.row.step.as_str() {
+                // Nothing of it is on the site yet, so it is sent again.
+                "switch" => self.step("load", 0)?,
+                _ => return self.lost_by_hand().await,
+            }
+        }
         let end = match self.row.step.as_str() {
             "undo" => self.back().await,
             "keep" => self.clean("keep", "kept").await,
@@ -1154,6 +1206,10 @@ impl Run {
 
     /// Have the connector put the file on the site, or a new one for the same restore.
     async fn open_door(&mut self) -> Go<()> {
+        if self.by_hand() {
+            // Only a person can.
+            return Err(End::Wait("upload", String::new()));
+        }
         let core = self.core().clone();
         let mut bytes = Zeroizing::new([0u8; 32]);
         getrandom::fill(&mut bytes[..]).expect("the system has random numbers");
@@ -1195,22 +1251,20 @@ impl Run {
         Ok(())
     }
 
-    /// One request to the file, sent at most once. `None`: ask again, perhaps for less.
-    async fn try_door(&mut self, body: &Value) -> Go<Option<Result<Value, No>>> {
+    /// Send this to the file, at most once.
+    async fn knock(
+        &mut self,
+        bytes: String,
+    ) -> Go<(Result<net::Reply, net::NetError>, std::time::Instant)> {
         self.ask.go()?;
         self.ask.could_die()?;
         let core = self.core().clone();
         let site = core.site(self.row.site_id)?;
         let secret: Option<String> = core.open_named(&secret_name(self.row.id))?;
-        let (Some(secret), false) = (secret.map(Zeroizing::new), self.row.address.is_empty())
-        else {
-            self.open_door().await?;
-            return Ok(None);
-        };
-        let cleaning = matches!(self.row.step.as_str(), "keep" | "discard");
+        let secret = Zeroizing::new(secret.unwrap_or_default());
         let turning = matches!(self.row.step.as_str(), "switch" | "undo");
         let began = std::time::Instant::now();
-        let (url, bytes) = (self.row.address.clone(), body.to_string());
+        let url = self.row.address.clone();
         let (id, at) = (site.id, site.url.clone());
         let task = tokio::spawn(async move {
             let _work = core.working().await;
@@ -1234,6 +1288,27 @@ impl Run {
             r = task => r.map_err(|_| End::Killed)?,
         };
         self.ask.could_die()?;
+        Ok((got, began))
+    }
+
+    /// One request to the file. `None`: ask again, perhaps for less.
+    async fn try_door(&mut self, body: &Value) -> Go<Option<Result<Value, No>>> {
+        self.ask.go()?;
+        let core = self.core().clone();
+        let site = core.site(self.row.site_id)?;
+        let secret: Option<String> = core.open_named(&secret_name(self.row.id))?;
+        if secret.map(Zeroizing::new).is_none() || self.row.address.is_empty() {
+            self.open_door().await?;
+            return Ok(None);
+        }
+        let cleaning = matches!(self.row.step.as_str(), "keep" | "discard");
+        let bytes = match self.typed() {
+            Some(t) if body["typed"].is_null() => {
+                with(body.clone(), json!({ "typed": t })).to_string()
+            }
+            _ => body.to_string(),
+        };
+        let (got, began) = self.knock(bytes).await?;
         let why = match got {
             Err(e) => {
                 // What is left there goes away by itself, so cleaning up waits for nothing.
@@ -1243,6 +1318,9 @@ impl Run {
                 e.message.to_owned()
             }
             Ok(reply) if reply.status == 404 => {
+                if self.by_hand() {
+                    return self.file_gone().map(Some);
+                }
                 if cleaning {
                     // It deletes itself last of all. But whether the old copy is gone too only the site knows.
                     if self.row.step == "keep" {
@@ -1264,16 +1342,15 @@ impl Run {
             Ok(reply) => match reply.json::<Value>() {
                 Some(v) if v.is_object() && reply.status == 200 => {
                     self.fresh = false;
-                    let Some(error) = v["error"].as_str() else {
+                    let Some(no) = No::of(&v) else {
                         self.busy_for = 0;
                         self.ask.answered();
                         return Ok(Some(Ok(v)));
                     };
-                    let no = No {
-                        error: error.into(),
-                        at: v["at"].as_str().unwrap_or_default().into(),
-                    };
-                    match error {
+                    if let Some(end) = self.wants_password(&no) {
+                        return Err(end);
+                    }
+                    match no.error.as_str() {
                         // The request before it, whose answer got lost, is still at work.
                         "busy" if self.busy_for < PATIENCE => {
                             self.busy_for += 1;
@@ -1321,17 +1398,24 @@ impl Run {
         let b = self.row.backup_id.map(|id| core.backup_row(id));
         let b = b.ok_or_else(|| End::Failed("The backup is gone.".into()))??;
         self.step("look", 0)?;
-        self.open_door().await?;
         let list = core.restorable(&b)?;
+        if self.by_hand() {
+            self.agreed(&list).await?;
+            self.ready = true;
+        } else {
+            self.open_door().await?;
+        }
         let mut from = core.open_store(&b)?;
         let start = self.look(&list).await?;
         let files = self.row.what != "database";
 
         self.step("compare", 0)?;
-        let plan = match files {
+        let mut plan = match files || self.config() == Config::Decided {
             true => self.compare(&list, &start).await?,
             false => vec![],
         };
+        // The database may need another wp-config.php than the site has.
+        plan.retain(|l| files || l.path == CONFIG);
         let tables = match self.row.what.as_str() {
             "files" => vec![],
             _ => tables(&list, &start),
@@ -1361,7 +1445,7 @@ impl Run {
         self.put_whole("files", lines).await?;
         drop(from);
         // A day to undo it.
-        if self.row.expires_at() < core.now() + DAY - HALF_HOUR {
+        if !self.by_hand() && self.row.expires_at() < core.now() + DAY - HALF_HOUR {
             self.open_door().await?;
             if !self.ready {
                 return failed("What was sent to the site isn't there any more.");
@@ -1373,11 +1457,8 @@ impl Run {
     /// Can it be done here at all?
     async fn look(&mut self, list: &List) -> Go<Start> {
         let refuse = |m: String| Err(End::Refused(m));
-        let start = Start::ask(&mut self.ask).await?;
+        let start = self.start(list).await?;
         let site = self.core().site(self.row.site_id)?;
-        if start.said["multisite"] == true {
-            return refuse("A network of sites can't be restored from WP Sites HQ yet.".into());
-        }
         let known = |r: &str| start.roots.iter().any(|s| s == r);
         if !rows(&list.roots).all(|r| r["id"].as_str().is_some_and(known)) {
             return refuse(
@@ -1386,7 +1467,11 @@ impl Run {
         }
         let look = self.sure(json!({ "do": "look" })).await?;
         let url = look["url"].as_str().unwrap_or_default();
-        if !same_address(url, &list.url) && !same_address(url, &site.url) {
+        let base = self.row.hand.as_ref().map_or("", |h| &h.base);
+        if ![&list.url, &site.url, base]
+            .iter()
+            .any(|a| same_address(url, a))
+        {
             return refuse(format!(
                 "The site is at {url} now, and the backup is of {}. It can only be restored to that address.",
                 list.url
@@ -1435,10 +1520,19 @@ impl Run {
         Ok(start)
     }
 
+    fn config(&self) -> Config {
+        let d = self.row.hand.as_ref().and_then(|h| h.database.as_ref());
+        match (d.map(|d| &*d.config), self.row.config) {
+            (Some("keep"), _) | (None, false) => Config::Stays,
+            (None, true) => Config::Asked,
+            _ => Config::Decided,
+        }
+    }
+
     /// The whole plan, after comparing what looks the same.
     async fn compare(&mut self, list: &List, start: &Start) -> Go<Vec<Line>> {
-        let now = self.ask.list(&start.roots).await?;
-        let (mut plan, look) = plan(list, &now, self.row.config);
+        let now = self.listing(&start.roots).await?;
+        let (mut plan, look) = plan(list, &now, self.config());
         let mut asked = vec![];
         for (i, l) in look.iter().enumerate() {
             let f = &list.files[l.file];
@@ -1719,7 +1813,10 @@ impl Run {
         loop {
             match self.door(json!({ "do": what })).await? {
                 Err(no) => return Ok(Err(no)),
-                Ok(v) if v["done"] == true => return Ok(Ok(())),
+                Ok(v) if v["done"] == true => {
+                    self.file_left = v["file_left"] == true;
+                    return Ok(Ok(()));
+                }
                 // PHP may still ask for a file that goes now, until it has read its settings again.
                 Ok(v) if v["wait"].as_u64().is_some_and(|w| w > 0) => {
                     self.core().backup_at(self.ask.id(), |b| {
@@ -1763,6 +1860,9 @@ impl Run {
                 return no.end();
             }
             return failed(no.text());
+        }
+        if self.by_hand() {
+            self.switched_by_hand()?;
         }
         let now = self.core().now();
         self.core().db(|c| {
@@ -1840,8 +1940,17 @@ impl Run {
 
     /// What was written on the site since the switch and isn't part of the restore, by what it belongs to.
     async fn changed(&mut self, since: i64) -> Go<Vec<String>> {
-        let start = Start::ask(&mut self.ask).await?;
-        let now = self.ask.list(&start.roots).await?;
+        let roots = match self.by_hand() {
+            false => Start::ask(&mut self.ask).await?.roots,
+            true => {
+                let core = self.core().clone();
+                let b = core.backup_row(self.row.backup_id.unwrap_or(0))?;
+                let list = core.restorable(&b)?;
+                let ids = rows(&list.roots).filter_map(|r| r["id"].as_str());
+                ids.map(String::from).collect()
+            }
+        };
+        let now = self.listing(&roots).await?;
         let new: Vec<_> = now.files.iter().filter(|f| f.ctime > since).collect();
         let mut out = std::collections::BTreeSet::new();
         for some in new.chunks(2000) {
@@ -1907,6 +2016,9 @@ impl Run {
     }
 
     async fn clean(&mut self, how: &'static str, end: &str) -> Go<()> {
+        if self.by_hand() {
+            return self.clean_by_hand(how, end).await;
+        }
         self.on_its_way();
         self.step(how, 0)?;
         let gone = if how == "keep" {
@@ -2005,6 +2117,7 @@ mod tests {
         });
         let mut now = Listing::default();
         (now.files, now.folders, now.problems) = (files, folders, problems.collect());
+        let config = if config { Config::Asked } else { Config::Stays };
         let (out, look) = plan(&list, &now, config);
         let look: Vec<_> = look.into_iter().map(|l| l.path).collect();
         let out = out.iter().map(|l| format!("{} {}", l.kind, l.path));
@@ -2077,7 +2190,7 @@ mod tests {
         };
         let mut now = Listing::default();
         now.problems.clone_from(&list.missing);
-        assert_eq!(plan(&list, &now, false), (vec![], vec![]));
+        assert_eq!(plan(&list, &now, Config::Stays), (vec![], vec![]));
     }
 
     #[test]

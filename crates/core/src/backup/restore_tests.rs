@@ -8,13 +8,13 @@ use super::restore::{IN_THE_WAY, Restore, What};
 use super::run_tests::{PATIENCE, Setup, idle, made};
 use super::*;
 
-type Now = (
+pub(super) type Now = (
     BTreeMap<String, (Vec<u8>, i64)>,
     BTreeMap<String, Vec<String>>,
 );
 
 /// Every file and row the site has now.
-fn now(s: &Setup) -> Now {
+pub(super) fn now(s: &Setup) -> Now {
     let mut out = Now::default();
     s.fake(|f| {
         let files = f.files.iter();
@@ -31,7 +31,7 @@ fn now(s: &Setup) -> Now {
 }
 
 /// Somebody was at the site.
-fn damage(s: &Setup) {
+pub(super) fn damage(s: &Setup) {
     s.fake(|f| {
         f.now += 100;
         f.write("wp-content/uploads/shell.php", b"<?php evil();".to_vec());
@@ -50,17 +50,17 @@ fn damage(s: &Setup) {
     });
 }
 
-struct Shop {
-    s: Setup,
-    core: Arc<Core>,
-    backup: i64,
-    good: Now,
-    bad: Now,
+pub(super) struct Shop {
+    pub(super) s: Setup,
+    pub(super) core: Arc<Core>,
+    pub(super) backup: i64,
+    pub(super) good: Now,
+    pub(super) bad: Now,
 }
 
 impl Shop {
     /// A site with a backup, which was damaged since.
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let (s, core) = Setup::new().await;
         // One row that is longer than a request takes.
         s.fake(|f| {
@@ -87,7 +87,7 @@ impl Shop {
         }
     }
 
-    fn name(&self) -> String {
+    pub(super) fn name(&self) -> String {
         self.core.site(self.s.id).unwrap().name
     }
 
@@ -103,20 +103,20 @@ impl Shop {
         id
     }
 
-    fn row(&self, id: i64) -> Restore {
+    pub(super) fn row(&self, id: i64) -> Restore {
         let all = self.core.restores().unwrap();
         all.into_iter()
             .find(|r| r.id == id)
             .expect("a restore of today")
     }
 
-    fn state(&self, id: i64) -> (String, String) {
+    pub(super) fn state(&self, id: i64) -> (String, String) {
         let r = self.row(id);
         (r.step, r.state)
     }
 
     #[track_caller]
-    fn is(&self, want: &Now, when: &str) {
+    pub(super) fn is(&self, want: &Now, when: &str) {
         let got = now(&self.s);
         let names = |a: &Now, b: &Now| {
             let files =
@@ -137,7 +137,7 @@ impl Shop {
         );
     }
 
-    fn nothing_left(&self) {
+    pub(super) fn nothing_left(&self) {
         self.s.fake(|f| {
             assert!(f.door.is_none() && f.work.is_none() && !f.maintenance);
         });
@@ -415,7 +415,7 @@ async fn killed_while_keeping_it_goes_on_with_that() {
     killed_anywhere("keep", "on", 1, 1).await;
 }
 
-fn damage_again(s: &Setup, bad: &Now) {
+pub(super) fn damage_again(s: &Setup, bad: &Now) {
     s.fake(|f| {
         f.files.clear();
         for (p, (data, mtime)) in &bad.0 {
@@ -892,6 +892,12 @@ async fn no_other_way_leads_to_a_restore() {
         "backup.restore",
         "backups",
         "restores",
+        "restore.by_hand",
+        "restore.file",
+        "restore.uploaded",
+        "restore.confirm",
+        "restore.password",
+        "restore.hand_look",
     ] {
         for params in [
             json!({}),

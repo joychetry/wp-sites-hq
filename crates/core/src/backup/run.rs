@@ -55,6 +55,8 @@ pub(super) enum End {
     Killed,
     /// A restore can't work on this site, however often it is tried.
     Refused(String),
+    /// A restore by hand goes on when a person has done this (`restores.waits`), and what to tell them.
+    Wait(&'static str, String),
 }
 
 pub(super) type Go<T> = Result<T, End>;
@@ -93,6 +95,11 @@ pub(super) struct Asking {
     failures: u32,
     /// The table or file it is at.
     at: String,
+    /// A person is looking at it: few tries, and being offline is an answer too.
+    pub(super) quick: bool,
+    /// Why a quick one gave up: this computer is offline, or the site's plugin said no.
+    pub(super) offline: bool,
+    pub(super) refused: bool,
 }
 
 pub(super) fn wait_for(failures: u32) -> Duration {
@@ -114,6 +121,9 @@ impl Asking {
             good: 0,
             failures: 0,
             at: String::new(),
+            quick: false,
+            offline: false,
+            refused: false,
         }
     }
 
@@ -165,6 +175,10 @@ impl Asking {
         if self.core.online(site, began).await {
             self.core.backup_at(self.id, |b| b.message.clear());
             return Ok(true);
+        }
+        if self.quick {
+            self.offline = true;
+            return failed("This computer is offline. Try again when it's back.");
         }
         // Not the site's fault, so it doesn't count.
         self.core.backup_at(self.id, |b| b.message = OFFLINE.into());
@@ -244,7 +258,7 @@ impl Asking {
     /// Count a failure; too many in a row end it.
     pub(super) fn failed(&mut self, why: &str) -> Go<()> {
         self.failures += 1;
-        if self.failures < FAILURES {
+        if self.failures < if self.quick { 3 } else { FAILURES } {
             return Ok(());
         }
         failed(match self.at.as_str() {
@@ -292,10 +306,14 @@ impl Asking {
                 )),
                 // The database may only be busy.
                 Err(e) if code == "cm_backup_database" => Err(again(&e.to_string())),
-                Err(e) => Err(Fault::End(refused(e.to_string()))),
+                Err(e) => {
+                    self.refused = true;
+                    Err(Fault::End(refused(e.to_string())))
+                }
             };
         }
         if let Some(m) = said["error"]["message"].as_str() {
+            self.refused = true;
             return Err(Fault::End(refused(site_said(m))));
         }
         let why = match reply.status {
@@ -316,45 +334,12 @@ impl Asking {
             loop {
                 let args = |_| json!({ "root": root, "after": after, "limit": 2000 });
                 let (page, _) = self.call("backup-list-files", args).await?;
-                let time = page["time"].as_i64().unwrap_or(0);
-                out.since = if out.since == 0 {
-                    time
-                } else {
-                    out.since.min(time)
-                };
-                for f in rows(&page["files"]) {
-                    out.files.push(FileEntry {
-                        root: root.clone(),
-                        path: text(&f["path"]),
-                        size: f["size"].as_u64().unwrap_or(0),
-                        mtime: f["mtime"].as_i64().unwrap_or(0),
-                        ctime: f["ctime"].as_i64().unwrap_or(0),
-                        mode: f["mode"].as_u64().unwrap_or(0) as u32,
-                        ..Default::default()
-                    });
-                }
-                for f in rows(&page["folders"]) {
-                    out.folders.push(FolderEntry {
-                        root: root.clone(),
-                        path: text(&f["path"]),
-                        mode: f["mode"].as_u64().unwrap_or(0) as u32,
-                    });
-                }
-                out.problems
-                    .extend(rows(&page["problems"]).map(|p| missing(p, "file", Some(root))));
-                if out.files.len() + out.folders.len() + out.problems.len() > MOST_FILES {
-                    return failed(
-                        "This site lists more than two million files, which is more than a backup can hold.",
-                    );
-                }
+                let next = out.take(root, &page, after.as_deref())?;
                 let n = out.files.len() as u64;
                 self.core.backup_at(self.id, |b| b.done = n);
-                match page["next"].as_str() {
+                match next {
                     None => break,
-                    Some(next) if after.as_deref() == Some(next) => {
-                        return failed("The site's list of files doesn't get on.");
-                    }
-                    Some(next) => after = Some(next.to_owned()),
+                    next => after = next,
                 }
             }
         }
@@ -416,6 +401,50 @@ pub(super) struct Listing {
 }
 
 impl Listing {
+    /// One page of a root, and where the next one begins.
+    pub(super) fn take(
+        &mut self,
+        root: &str,
+        page: &Value,
+        after: Option<&str>,
+    ) -> Go<Option<String>> {
+        let time = page["time"].as_i64().unwrap_or(0);
+        self.since = if self.since == 0 {
+            time
+        } else {
+            self.since.min(time)
+        };
+        for f in rows(&page["files"]) {
+            self.files.push(FileEntry {
+                root: root.into(),
+                path: text(&f["path"]),
+                size: f["size"].as_u64().unwrap_or(0),
+                mtime: f["mtime"].as_i64().unwrap_or(0),
+                ctime: f["ctime"].as_i64().unwrap_or(0),
+                mode: f["mode"].as_u64().unwrap_or(0) as u32,
+                ..Default::default()
+            });
+        }
+        for f in rows(&page["folders"]) {
+            self.folders.push(FolderEntry {
+                root: root.into(),
+                path: text(&f["path"]),
+                mode: f["mode"].as_u64().unwrap_or(0) as u32,
+            });
+        }
+        self.problems
+            .extend(rows(&page["problems"]).map(|p| missing(p, "file", Some(root))));
+        if self.files.len() + self.folders.len() + self.problems.len() > MOST_FILES {
+            return failed(
+                "This site lists more than two million files, which is more than a backup can hold.",
+            );
+        }
+        match page["next"].as_str() {
+            Some(next) if after == Some(next) => failed("The site's list of files doesn't get on."),
+            next => Ok(next.map(String::from)),
+        }
+    }
+
     /// Changed so lately that its times can't show another change.
     fn fresh(&self, ctime: i64) -> bool {
         ctime >= self.since - 1
@@ -497,6 +526,16 @@ pub(super) struct Start {
 }
 
 impl Start {
+    /// From the file of a restore by hand.
+    pub(super) fn by_hand(said: Value, roots: Vec<String>, tables: Vec<Value>) -> Self {
+        Self {
+            said,
+            roots,
+            tables,
+            left_out: vec![],
+        }
+    }
+
     pub(super) async fn ask(ask: &mut Asking) -> Go<Self> {
         let (said, _) = ask
             .call("backup-start", |_| json!({ "note": "WP Sites HQ" }))
@@ -646,7 +685,7 @@ impl Run {
             }
             Err(End::Stopped) => ("stopped", String::new(), None),
             Err(End::Failed(m) | End::Refused(m)) => ("failed", m, Some(Outcome::Failed)),
-            Err(End::Damaged) => unreachable!("handled above"),
+            Err(End::Damaged | End::Wait(..)) => unreachable!("handled above, or a restore's"),
         };
         let _ = core.backup_ended(id, state, &message);
         if let Some(outcome) = outcome {
@@ -1142,6 +1181,7 @@ impl Run {
             database: start.said["database"].clone(),
             roots: start.said["roots"].clone(),
             people: start.said["people"].clone(),
+            layout: start.said["layout"].clone(),
             files,
             folders: second.folders,
             tables: tables.collect(),

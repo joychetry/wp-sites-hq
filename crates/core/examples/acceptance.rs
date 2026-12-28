@@ -83,6 +83,10 @@
 //!   open-folder <folder> <recovery key file> [take]  look at another computer's backup folder, or take it over
 //!   restore <url> look | start <everything|files|database> | continue | undo | keep | discard | gained | show
 //!                       the newest backup back onto the site, one step of it at a time; prints what the app says of it
+//!   restore <url> by-hand <everything|files|database|continue|undo|keep|discard> <site folder> [site|backup|<login file>]
+//!                       the same for a site that can't be asked. Puts the restore file into that folder instead of a
+//!                       person, agrees to what it finds, and names that database; the login file is JSON with name,
+//!                       user, password and host
 //! These are for scripts/backup-proof.sh and scripts/restore-proof.sh; those that take a url refuse a site that isn't on 127.0.0.1.
 //!
 //! This one needs no core and no site, only the backup and its recovery key:
@@ -294,6 +298,7 @@ async fn main() -> Res<()> {
             core.check_backup(newest)?;
             wait_for_backup(&core, newest, began).await
         }
+        "restore" if arg(2)? == "by-hand" => by_hand(&core, &home, &args).await,
         "restore" => {
             use monks_core::backup::{Restore, What};
             let id = site_id(&core, local(arg(1)?)?)?;
@@ -1515,6 +1520,107 @@ async fn wait_for_backup(core: &Arc<Core>, id: i64, began: std::time::Instant) -
         println!("{out}");
         return Ok(());
     }
+}
+
+/// A restore through a file. This plays the person: it uploads the file, agrees, and types the password.
+async fn by_hand(core: &Arc<Core>, home: &Path, args: &[String]) -> Res<()> {
+    use monks_core::backup::Typed;
+    let arg = |i: usize| args.get(i).map(String::as_str).ok_or("missing argument");
+    let (url, what, folder) = (local(arg(1)?)?, arg(3)?, Path::new(arg(4)?));
+    let which = args.get(5).filter(|w| matches!(&***w, "site" | "backup"));
+    let login = args.get(5).filter(|_| which.is_none());
+    let login: Option<serde_json::Value> = login
+        .map(|f| -> Res<_> { Ok(serde_json::from_slice(&std::fs::read(f)?)?) })
+        .transpose()?;
+    let of = |k: &str| {
+        login
+            .as_ref()
+            .and_then(|l| l[k].as_str())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let typed = || {
+        login
+            .is_some()
+            .then(|| Typed::new(of("name"), of("user"), of("password"), of("host")))
+    };
+    let same = |other: &str| other.trim_end_matches('/') == url.trim_end_matches('/');
+    let newest = || -> Res<_> {
+        let mut all = core.restores()?.into_iter();
+        Ok(all.find(|r| same(&r.site_url)).ok_or("no restore")?)
+    };
+    let began = std::time::Instant::now();
+    match what {
+        "continue" | "undo" | "keep" | "discard" => {
+            let r = newest()?;
+            // One that waits is gone on with by answering it.
+            match what {
+                "continue" if r.state == "waiting" => {}
+                "continue" => core.continue_restore(r.id)?,
+                "undo" => core.undo_restore(r.id)?,
+                "keep" => core.keep_restore(r.id)?,
+                _ => core.discard_restore(r.id)?,
+            }
+        }
+        _ => {
+            let all = core.backups()?.backups.into_iter();
+            let b = all
+                .filter(|b| b.state == "complete" && same(&b.site_url))
+                .max_by_key(|b| b.id);
+            let b = b.ok_or("no backup")?;
+            let look = json!(core.look_at_restore(b.id).await?);
+            println!(
+                "{}",
+                json!({ "by_hand": look["by_hand"], "reason": look["reason"], "network": look["network"] })
+            );
+            let what = serde_json::from_value(json!(what))?;
+            core.start_restore_by_hand(b.id, what, false, &b.site_name)
+                .await?;
+        }
+    }
+    // The proof kills it from here on.
+    println!("began");
+    let (mut steps, mut uploads, mut logins) = (vec![], 0, 0);
+    let r = loop {
+        let r = newest()?;
+        if steps.last() != Some(&r.step) {
+            steps.push(r.step.clone());
+        }
+        if r.busy.is_some() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            continue;
+        }
+        match (&*r.state, &*r.waits) {
+            ("waiting", "upload") if uploads < 2 => {
+                uploads += 1;
+                // Saved here and uploaded from here: the app deletes the copy it saved.
+                let saved = home.join("saved");
+                std::fs::create_dir_all(&saved)?;
+                let file = core.new_restore_file(r.id)?;
+                core.save_restore_file(r.id, &file, &saved)?;
+                std::fs::copy(saved.join(&file.name), folder.join(&file.name))?;
+                core.restore_uploaded(r.id)?;
+            }
+            ("waiting", "confirm") => {
+                let look = core.look_at_hand(r.id, which.cloned(), typed()).await?;
+                println!("{}", json!(look));
+                let Some(d) = look.database else { break r };
+                core.confirm_restore(r.id, &d.name, &d.host)?;
+            }
+            ("waiting", "login") if login.is_some() && logins < 2 => {
+                logins += 1;
+                core.restore_password(r.id, of("password"))?;
+            }
+            _ => break r,
+        }
+    };
+    let mut out = json!(r);
+    out["seconds"] = json!((began.elapsed().as_secs_f64() * 10.0).round() / 10.0);
+    out["peak_mb"] = json!(peak_mb());
+    out["steps"] = json!(steps);
+    out["uploads"] = json!(uploads);
+    println!("{out}");
+    Ok(())
 }
 
 /// Files and database of the newest backup in a folder, from the folder and the recovery key alone.

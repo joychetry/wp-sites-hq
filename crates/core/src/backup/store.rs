@@ -221,6 +221,8 @@ pub struct List {
     pub roots: serde_json::Value,
     /// The site's `people` when the backup began: its administrators and the last user id.
     pub people: serde_json::Value,
+    /// The site's `layout`: what a restore has to know when the site is down. Null in a backup of an older plugin.
+    pub layout: serde_json::Value,
     pub packs: Vec<String>,
     pub files: Vec<FileEntry>,
     pub folders: Vec<FolderEntry>,

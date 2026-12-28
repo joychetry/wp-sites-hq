@@ -7,6 +7,8 @@
 pub(crate) mod fake;
 #[cfg(test)]
 mod folder_tests;
+#[cfg(test)]
+mod hand_tests;
 pub mod keys;
 mod moved;
 pub mod notes;
@@ -45,6 +47,7 @@ use store::{SiteStore, StoreError};
 
 pub use opened::Opened;
 pub use plan::{Every, Keep, Plan, SitePlan};
+pub use restore::hand::{Chosen, Hand, HandLook, NewFile, Typed};
 pub use restore::{Gained, Restore, RestoreLook, UndoLook, What};
 pub use run::Look;
 
@@ -237,6 +240,8 @@ pub(crate) struct Backups {
     said: Mutex<String>,
     /// A folder of another computer a person looks at.
     opened: Mutex<Option<opened::Found>>,
+    /// Logins of databases that were typed in, by restore. Nowhere else.
+    typed: Mutex<HashMap<i64, restore::hand::Typed>>,
     #[cfg(test)]
     test: Mutex<Hooks>,
 }
@@ -262,6 +267,7 @@ impl Default for Backups {
             choosing: Default::default(),
             said: Default::default(),
             opened: Default::default(),
+            typed: Default::default(),
             #[cfg(test)]
             test: Default::default(),
         }
