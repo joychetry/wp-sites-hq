@@ -23,6 +23,8 @@ your content or your passwords.
   the recovery key you save is the same key in letters. Nothing goes to us. Readable
   without the key are only the site's name and address, sizes and dates. Backups stay when you
   remove a site, unless you choose to delete them too. AI apps can't see or open them.
+  A folder used by two computers also has a small file with a random name for each that says
+  it is at work there.
 - The connection check's report. **Copy the report** puts it on your clipboard and
   nowhere else: you decide who gets it. It has the site's address, versions and
   what each step found, and no passwords, user names or sign-ins.

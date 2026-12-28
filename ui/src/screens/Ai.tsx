@@ -241,7 +241,7 @@ function Plans({ plans: all, sites, onWatch, focusPlan, onConnect }: PlansProps)
               </div>
             </div>
             <div className="card-foot">
-              <span className="sum">{p.expired ? "It never runs. Remove it to clear it away." : "Nothing runs until you confirm."}</span>
+              <span className="sum">{p.expired ? "It never runs. Remove it to clear it away." : `Nothing runs until you confirm.${p.items.some((i) => /^update_(plugin|theme|core)$/.test(i.action.do)) ? " Backups before an update are made as set in Settings." : ""}`}</span>
               {p.expired ? (
                 <Button disabled={busy === p.id} aria-label={`Remove ${p.title}`} onClick={() => decide(p, false)}>
                   Remove

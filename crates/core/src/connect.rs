@@ -1315,7 +1315,7 @@ impl Core {
         let weak: Weak<Self> = Arc::downgrade(self);
         let _ = self.close_unfinished_jobs();
         if !self.headless {
-            self.resume_backups();
+            self.after_a_move();
         }
         // The first home page round and the first check of every site.
         self.starting.store(2, Ordering::SeqCst);
@@ -1348,6 +1348,7 @@ impl Core {
         tokio::spawn(async move {
             while let Some(core) = queue.upgrade() {
                 core.run_queue();
+                core.run_backup_schedule();
                 core.a_wait_ended();
                 drop(core);
                 tokio::time::sleep(crate::fleet::QUEUE_EVERY).await;

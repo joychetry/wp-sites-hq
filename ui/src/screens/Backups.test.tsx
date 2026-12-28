@@ -3,7 +3,8 @@ import { render as draw, screen, fireEvent, within, waitFor } from "@testing-lib
 import type { ReactElement, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Backup, BackupBusy, Backups as All } from "../api";
-import { bySite, onDisk, running, said, when } from "../backups";
+import { backedUpFirst, bySite, keepWords, onDisk, planWords, running, said, when } from "../backups";
+import { JobSheet } from "../components/JobSheet";
 import { HeadSlot } from "../components/ui";
 import { choose, site } from "../test-fixtures";
 import { Backups, took } from "./Backups";
@@ -24,19 +25,22 @@ const B = site({ id: 2, name: "Blog", url: "https://blog.test" });
 const BASIC = site({ id: 3, name: "Basic", url: "https://basic.test", mode: "basic" });
 const backup = (over: Partial<Backup> = {}): Backup => ({
   id: 1, site_id: 1, site_name: "Shop", site_url: "https://shop.test", folder: "shop", why: "you", state: "complete", files: 10, tables: 3, rows: 40, bytes: 2048, new_bytes: 1024,
-  started_at: NOW - 60, ended_at: NOW - 30, checked_at: NOW - 30, damaged: false, notes: [], message: "", ...over,
+  started_at: NOW - 60, ended_at: NOW - 30, checked_at: NOW - 30, damaged: false, keep: false, odd_clock: false, notes: [], message: "", ...over,
 });
-const busy = (over: Partial<BackupBusy> = {}): BackupBusy => ({ id: 9, site_id: 1, doing: "files", done: 42, total: 100, message: "", stopping: false, ...over });
-const base: All = { folder: "/home/anna/Backups", ready: true, can_choose: false, free: 5e9, has_key: true, key_saved_at: 1, backups: [], busy: [], used: {} };
+const busy = (over: Partial<BackupBusy> = {}): BackupBusy => ({ id: 9, site_id: 1, doing: "files", done: 42, total: 100, message: "", stopping: false, scheduled: false, ...over });
+const base: All = { folder: "/home/anna/Backups", ready: true, can_choose: false, free: 5e9, has_key: true, key_saved_at: 1, backups: [], busy: [], plans: [], keep: { days: 7, weeks: 4, months: 3, updates: 7 }, first: "day", message: "", used: {} };
 
 let data: All;
 let refuse: Record<string, string>;
+let answers: Record<string, unknown>;
 const KEY = "DEMO-0000-1111";
 beforeEach(() => {
   data = base;
   refuse = {};
+  answers = {};
   mockInvoke.mockImplementation(async (cmd: string) => {
     if (refuse[cmd]) throw refuse[cmd];
+    if (cmd in answers) return answers[cmd];
     if (cmd === "backups_list") return data;
     if (cmd === "backup_look") return { files: 10, bytes: 2048, tables: 3, seconds: 200, slow: false, big: false, left_out: [{ level: "info", title: "Caches", why: "Made again.", names: ["wp-content/cache"], more: 0 }], free: 5e9 };
     if (cmd === "backup_recovery_key") return KEY;
@@ -64,6 +68,25 @@ test("a backup that isn't whole never reads as one that is", () => {
   // The last good one is only named when there is one: a damaged one doesn't count.
   expect(said(backup({ id: 2, state: "failed", message: "Full." }), [{ ...good, damaged: true }]).detail).toBe("Full.");
   expect(said(backup({ state: "stopped" }), []).word).toBe("Stopped");
+});
+
+test("read back says only what was read back, and when", () => {
+  const ended_at = NOW - 86400;
+  expect(said(backup({ ended_at, checked_at: ended_at }), [])).toEqual({ tone: "ok", word: "Checked", detail: `All of it read back ${when(ended_at)}.` });
+  expect(said(backup({ ended_at, checked_at: NOW }), []).word).toBe("Checked");
+  const before = ended_at - 9 * 86400;
+  expect(said(backup({ ended_at, checked_at: before }), [])).toEqual({ tone: "ok", word: "Complete", detail: `Its new part was read back ${when(ended_at)}, the older parts ${when(before)}.` });
+  // Taken over from another computer.
+  expect(said(backup({ ended_at, checked_at: null }), [])).toEqual({ tone: "info", word: "Complete", detail: "Not read back on this computer yet. Choose Check to do that." });
+});
+
+test("what's in a backup says the same of it", async () => {
+  data = { ...base, backups: [backup({ id: 3 }), backup({ id: 2, checked_at: NOW - 9 * 86400 }), backup({ id: 1, checked_at: null })] };
+  page();
+  fireEvent.click(within(await row("Shop")).getByRole("button", { name: "Open the backups of Shop" }));
+  for (const b of await screen.findAllByRole("button", { name: /^What’s in it/ })) fireEvent.click(b);
+  const said = screen.getAllByText("Read back").map((t) => t.nextElementSibling!.textContent);
+  expect(said).toEqual([`All of it ${when(NOW - 30)}`, `New part ${when(NOW - 30)}, older parts ${when(NOW - 9 * 86400)}`, "Not on this computer yet"]);
 });
 
 test("what runs says how far it is, and why it waits", () => {
@@ -212,12 +235,159 @@ test("removing a site keeps its backups unless the box says otherwise", async ()
   expect(calls("site_remove")).toEqual([]);
 });
 
-test("Settings shows the folder, and offers another one only while it is empty", async () => {
+test("Settings shows the folder, and moving it asks first once there are backups", async () => {
   data = { ...base, backups: [backup()] };
   render(<Settings theme="light" setTheme={() => {}} density="comfortable" setDensity={() => {}} onReports={() => {}} onCheck={() => {}} />);
   expect(await screen.findByText("/home/anna/Backups")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Choose another folder" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Move to another folder" }));
+  expect(calls("backup_choose_folder")).toEqual([]);
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
   expect(calls("backup_recovery_key")).toEqual([]);
   fireEvent.click(screen.getByRole("button", { name: /Show the recovery key/ }));
   expect(await screen.findByRole("group", { name: "Recovery key" })).toHaveTextContent("DEMO00001111");
+});
+
+const settings = () => render(<Settings theme="light" setTheme={() => {}} density="comfortable" setDensity={() => {}} onReports={() => {}} onCheck={() => {}} />);
+
+test("which sites are backed up before an update", () => {
+  const all = (over: Partial<All>): All => ({ ...base, ...over });
+  const old = backup({ started_at: NOW - 90000 });
+  const ids = (b: All, first: "day" | "always" | "never") => backedUpFirst([A, B, BASIC], b, first).map((s) => s.id);
+  // Only a complete one of the last 24 hours will do, and a site nobody backs up isn't started by itself.
+  expect(ids(all({ backups: [backup()] }), "day")).toEqual([]);
+  expect(ids(all({ backups: [old] }), "day")).toEqual([1]);
+  expect(ids(all({ backups: [backup({ state: "incomplete" }), old] }), "day")).toEqual([1]);
+  expect(ids(all({ backups: [backup({ damaged: true })] }), "day")).toEqual([1]);
+  expect(ids(all({ plans: [{ site_id: 2, every: "day", hour: 2, weekday: 1, next: null }] }), "day")).toEqual([2]);
+  expect(ids(all({ backups: [backup()] }), "always")).toEqual([1, 2]);
+  expect(ids(all({ backups: [old] }), "never")).toEqual([]);
+});
+
+test("a schedule and what is kept, in words", () => {
+  expect(planWords(undefined)).toBe("Off");
+  expect(planWords({ every: "day", hour: 2, weekday: 1 })).toBe("Every day at 02:00");
+  expect(planWords({ every: "week", hour: 14, weekday: 7 })).toBe("Sundays at 14:00");
+  expect(keepWords({ days: 7, weeks: 4, months: 1, updates: 7 })).toBe("All of the last 7 days, then one a week for 4 weeks and one a month for 1 month");
+  expect(keepWords({ days: 1, weeks: 0, months: 3, updates: 7 })).toBe("All of the last 1 day, then one a month for 3 months");
+});
+
+test("a schedule that would delete some says how many, and nothing is saved before the yes", async () => {
+  data = { ...base, backups: [backup(), backup({ id: 2, started_at: NOW - 90000 })] };
+  answers.backups_to_go = 4;
+  page({ open: 1 });
+  const dialog = await screen.findByRole("dialog", { name: "Shop" });
+  expect(within(dialog).getByRole("button", { name: "Save the schedule" })).toBeDisabled();
+  choose(within(dialog).getByRole("combobox", { name: "Back up by itself" }), "week");
+  choose(within(dialog).getByRole("combobox", { name: "On" }), "5");
+  choose(within(dialog).getByRole("combobox", { name: "At" }), "23");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save the schedule" }));
+  const ask = await within(dialog).findByRole("alertdialog");
+  expect(ask).toHaveTextContent("4 backups will be deleted.");
+  expect(within(ask).getByRole("button", { name: "Change nothing" })).toHaveFocus();
+  expect(calls("backup_plan")).toEqual([]);
+  fireEvent.click(within(ask).getByRole("button", { name: "Save, and delete these 4" }));
+  await waitFor(() => expect(calls("backup_plan")).toEqual([{ id: 1, plan: { every: "week", hour: 23, weekday: 5 }, agreed: 4 }]));
+});
+
+test("Keep is switched on and off", async () => {
+  data = { ...base, backups: [backup(), backup({ id: 2, keep: true, started_at: NOW - 90000 })] };
+  page({ open: 1 });
+  const keep = within(await screen.findByRole("dialog", { name: "Shop" })).getAllByRole("button", { name: /^Keep the backup/ });
+  expect(keep.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
+  keep.forEach((b) => fireEvent.click(b));
+  expect(calls("backup_keep")).toEqual([{ id: 1, on: true }, { id: 2, on: false }]);
+});
+
+test("a move that failed says why", async () => {
+  data = { ...base, backups: [backup()], message: "The new folder has no room left." };
+  page();
+  expect(await screen.findByRole("alert")).toHaveTextContent("The backups weren’t moved. The new folder has no room left.");
+});
+
+test("while the backups move nothing else starts", async () => {
+  data = { ...base, backups: [backup()], busy: [busy({ id: 0, site_id: null, doing: "move" })] };
+  page({ open: 1 });
+  expect(await screen.findByText("Moving")).toBeInTheDocument();
+  for (const b of screen.getAllByRole("button", { name: /^Back up now/, hidden: true })) expect(b).toBeDisabled();
+  expect(within(screen.getByRole("dialog")).getByRole("button", { name: /^Delete the backup/ })).toBeDisabled();
+});
+
+test("Settings: fewer to keep is asked about, more is not", async () => {
+  data = { ...base, backups: [backup()] };
+  answers.backups_to_go = 23;
+  settings();
+  const days = await screen.findByRole("spinbutton", { name: /^Every backup of the last/ });
+  fireEvent.change(days, { target: { value: "2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save the numbers" }));
+  const ask = await screen.findByRole("alertdialog");
+  expect(ask).toHaveTextContent("23 backups will be deleted.");
+  fireEvent.click(within(ask).getByRole("button", { name: "Change nothing" }));
+  expect(calls("backups_keep")).toEqual([]);
+  fireEvent.change(days, { target: { value: "0" } });
+  expect(screen.getByRole("button", { name: "Save the numbers" })).toBeDisabled();
+  answers.backups_to_go = 0;
+  fireEvent.change(days, { target: { value: "9" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save the numbers" }));
+  await waitFor(() => expect(calls("backups_keep")).toEqual([{ keep: { ...base.keep, days: 9 }, agreed: 0 }]));
+});
+
+test("another computer's folder: a wrong key changes nothing, the right one shows it, and only a click takes over", async () => {
+  data = { ...base, backups: [] };
+  const at = { folder: "/media/old", unreadable: 0, mine: false };
+  answers.backup_folder_open = { ...at, sites: [{ name: "Cafe", url: "https://cafe.test", opens: false, backups: [] }] };
+  settings();
+  fireEvent.click(await screen.findByRole("button", { name: /Open a backup folder/ }));
+  const dialog = await screen.findByRole("dialog", { name: "Open a backup folder" });
+  expect(await within(dialog).findByText("Needs its key")).toBeInTheDocument();
+  expect(within(dialog).queryByRole("button", { name: "Use this folder here" })).toBeNull();
+  refuse.backup_folder_open = "This key doesn't open these backups. Compare it with what you saved.";
+  fireEvent.change(within(dialog).getByRole("textbox", { name: "Recovery key" }), { target: { value: "ABCD" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Open with this key" }));
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("Compare it with what you saved.");
+  refuse = {};
+  answers.backup_folder_open = { ...at, sites: [
+    { name: "Cafe", url: "https://cafe.test", opens: true, backups: [{ started_at: NOW - 90000, complete: true, bytes: 2048 }] },
+    { name: "Shop", url: "https://shop.test", opens: false, backups: [] },
+  ] };
+  fireEvent.click(within(dialog).getByRole("button", { name: "Open with this key" }));
+  // Which sites open and which don't.
+  expect(await within(dialog).findByRole("list", { name: "Sites the key opens" })).toHaveTextContent("Cafe1 backup");
+  expect(within(dialog).getByRole("list", { name: "Sites made with another key" })).toHaveTextContent("Shop");
+  expect(calls("backup_folder_take")).toEqual([]);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Use this folder here" }));
+  await waitFor(() => expect(calls("backup_folder_take")).toHaveLength(1));
+});
+
+test("an update says who is backed up first, sends the choice, and runs without one only after a second yes", async () => {
+  data = { ...base, backups: [backup({ started_at: NOW - 90000 })] };
+  const action = { do: "update_plugin" as const, plugin: "a/a.php" };
+  const item = { id: 1, site_id: 1, site_name: "Shop", action, label: "Update A", from_version: "1", to_version: "2", state: "skipped", message: "Not run: the backup before it failed. The disk is full.", no_backup: true };
+  answers.job_start = answers.job_get = { id: 5, title: "Updates", created_at: NOW, finished_at: NOW, proposed_by: "human", agent_app: null, confirmed_at: NOW, declined_at: null, expired: false, items: [item] };
+  const rows = [{ change: { site_id: 1, action }, label: "Update A", site: "Shop", from: "1", to: "2" }];
+  render(<JobSheet state={{ title: "Updates", rows, start: "confirm" }} sites={[A]} onClose={() => {}} />);
+  expect(await screen.findByText("Shop is backed up first. If that fails, it isn't updated.")).toBeInTheDocument();
+  choose(screen.getByRole("combobox", { name: "Back up first" }), "always");
+  fireEvent.click(screen.getByRole("button", { name: /^(Run|Update|Confirm)/ }));
+  await waitFor(() => expect(calls("job_start")).toEqual([{ title: "Updates", changes: [{ site_id: 1, action }], backup: "always" }]));
+  fireEvent.click(await screen.findByRole("button", { name: "Run without a backup" }));
+  expect(calls("job_start")).toHaveLength(1);
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Run without a backup?" })).getByRole("button", { name: "Run without a backup" }));
+  await waitFor(() => expect(calls("job_start")[1]).toMatchObject({ backup: "never" }));
+});
+
+test("a site's panel names what its last backup lacks, and nothing of one that is whole", async () => {
+  const panel = async (over: Partial<Backup>) => {
+    data = { ...base, backups: [backup(over)] };
+    const drawn = render(<Sites sites={[A]} groups={[]} focusId={1} setFocusId={() => {}} onAdd={() => {}} onSignInAgain={() => {}} onBackups={() => {}} />);
+    const said = (await screen.findByText("Last backup")).nextElementSibling!;
+    await waitFor(() => expect(said).toHaveTextContent(when(NOW - 60)));
+    const text = said.textContent;
+    drawn.unmount();
+    return text;
+  };
+  expect(await panel({})).toBe(when(NOW - 60));
+  expect(await panel({ checked_at: NOW - 9 * 86400 })).toBe(when(NOW - 60));
+  expect(await panel({ checked_at: null })).toBe(`${when(NOW - 60)}. Complete`);
+  expect(await panel({ damaged: true })).toBe(`${when(NOW - 60)}. Not complete`);
 });

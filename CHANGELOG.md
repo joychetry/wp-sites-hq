@@ -23,9 +23,15 @@ All notable changes to WP Sites HQ. The format follows
 - AI apps keep to the same rules and can't change them. `held` in their answers says which rule stops a change.
 - **AI apps can never back up or restore a site.** WP Sites HQ refuses every site tool called backup or restore when an AI app asks, and doesn't show them to it, whatever the site says about them. Bringing back an earlier version of a post still works as before.
 - **Backups.** Copy a site's files and database to this computer, encrypted. Start one under **Backups**; the next one copies only what changed. It goes on after a stop, a lost connection or a crash. Needs the WP Sites HQ plugin on the site.
-- Every backup is read back from the disk before it is called complete, and names what isn't in it and why. A backup something is missing from says **Not complete**.
+- What is new in a backup is read back from the disk before it is called complete, and older parts again after 30 days. **Checked** means everything in it was read back. Each names what isn't in it and why. A backup something is missing from says **Not complete**.
 - **Recovery key.** The first backup makes one. Save it outside this computer: if the computer is lost, only that key opens your backups.
-- Choose the backup folder, also on another disk, before the first backup. The app leaves 100 MB free and deletes nothing by itself. Removing a site asks whether its backups go too.
+- Choose the backup folder, also on another disk. The app leaves 100 MB free. Without a schedule it deletes nothing by itself. Removing a site asks whether its backups go too.
+- **Backups on a schedule.** Every day or every week at the hour you choose, for each site. One that was missed while this computer was off is made once, when it is back.
+- **How many are kept** is up to you, under Settings. Old ones are deleted only after a new complete backup. The newest complete one and those you mark **Keep** always stay. The app says how many will go before it deletes more than now.
+- **A backup before an update**, when there is none of the last 24 hours, always, or never. If it fails, that site isn't updated, unless you choose to go on without one.
+- **Move the backup folder** to another disk. The copy is read back before the old one is deleted.
+- **Open the backup folder of another computer** with its recovery key: look at what is in it, then use it on this one.
+- Alerts tells you when backups fail or stop happening, also by email, Slack or Discord. The kind is called **Backups**.
 - Restoring a backup comes with the next update.
 - **Alerts.** The bell at the top lists what needs you until it is fixed: a site that is down, a known vulnerability, a certificate or domain close to its end, a site that needs a new sign-in. Each has one button to the place that fixes it.
 - Each problem is told once with a desktop notice, and new ones found together share one. A site that keeps going down and up is told as that, not each time. A certificate is told at 14 days, 3 days and when it has ended; a domain at 30 days, 7 days and when it has ended. The first start after this update tells everything already open in one notice.

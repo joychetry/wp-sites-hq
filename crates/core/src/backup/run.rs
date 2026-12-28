@@ -512,8 +512,8 @@ struct Rest {
 pub(super) struct Run {
     ask: Asking,
     list_name: String,
-    /// More than a day old: the tables start over.
-    over: bool,
+    /// The tables here are this run's own, however long they take, and not what one before it left.
+    own_tables: bool,
     key: Arc<BackupKey>,
     root: PathBuf,
     /// Why a file the site lists isn't here.
@@ -526,16 +526,11 @@ pub(super) struct Run {
 }
 
 impl Run {
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one caller, right above in mod.rs"
-    )]
     pub(super) fn new(
         core: Arc<Core>,
         id: i64,
         site_id: i64,
         list_name: String,
-        over: bool,
         key: Arc<BackupKey>,
         root: PathBuf,
         stop: watch::Receiver<bool>,
@@ -543,7 +538,7 @@ impl Run {
         Self {
             ask: Asking::new(core, id, site_id, stop),
             list_name,
-            over,
+            own_tables: false,
             key,
             root,
             lost: HashMap::new(),
@@ -559,6 +554,11 @@ impl Run {
 
     pub(super) async fn go(mut self) {
         let (core, id, site) = (self.core().clone(), self.ask.id, self.ask.site_id);
+        let what = match core.backup_row(id).map(|b| b.why).as_deref() {
+            Ok("schedule") => "Made a backup on its schedule",
+            Ok("update") => "Made a backup before an update",
+            _ => "Made a backup",
+        };
         let end = match self.attempt(false).await {
             // Something in the folder changed since it was written. What this run wrote is thrown away, and what older
             // backups hold is read before it is used again.
@@ -573,18 +573,14 @@ impl Run {
         let (state, message, outcome) = match end {
             Err(End::Killed) => return,
             Ok("complete") => {
-                core.record(Actor::Human, Some(site), "Made a backup", Outcome::Done, "");
+                core.record(Actor::Human, Some(site), what, Outcome::Done, "");
+                core.backup_over(site, "complete");
                 return;
             }
             Ok(_) => {
                 let detail = "It isn't complete: Backups says what is missing.";
-                core.record(
-                    Actor::Human,
-                    Some(site),
-                    "Made a backup",
-                    Outcome::Failed,
-                    detail,
-                );
+                core.record(Actor::Human, Some(site), what, Outcome::Failed, detail);
+                core.backup_over(site, "incomplete");
                 return;
             }
             Err(End::Stopped) => ("stopped", String::new(), None),
@@ -593,14 +589,15 @@ impl Run {
         };
         let _ = core.backup_ended(id, state, &message);
         if let Some(outcome) = outcome {
-            core.record(Actor::Human, Some(site), "Made a backup", outcome, &message);
+            core.record(Actor::Human, Some(site), what, outcome, &message);
         }
+        core.backup_over(site, state);
     }
 
     /// An error of the disk, told apart from a disk that isn't there any more.
     fn broke(&self, e: StoreError) -> End {
         match e {
-            StoreError::Io(_) if !store::root_ready(&self.root) => {
+            StoreError::Io(_) | StoreError::Held if !store::root_ready(&self.root) => {
                 End::Failed(StoreError::Gone(self.root.display().to_string()).to_string())
             }
             StoreError::Damaged => End::Damaged,
@@ -654,7 +651,7 @@ impl Run {
         };
         // Two sites at a time, and never while something changes this one.
         let say = |m: &str| core.backup_at(id, |b| b.message = m.into());
-        say("Two other backups are running. This one is next.");
+        say("Two other backups are running. This one waits for its turn.");
         let _turn = tokio::select! {
             _ = stopped() => return Err(End::Stopped),
             t = core.backups.turns.acquire() => t.expect("never closed"),
@@ -669,8 +666,24 @@ impl Run {
         self.step("start", 0);
         let start = Start::ask(&mut self.ask).await?;
 
-        let dir = store::make_site(&self.root, &site.name, site_id, &site.url, &self.key)
-            .map_err(|e| self.broke(e))?;
+        // The folder this site has here already, whatever it was called when that was made.
+        let used = core.db(|c| {
+            let sql = "site_id = ?1 AND site_url = ?2 AND folder <> ''";
+            select(c, sql, params![site_id, site.url])
+        })?;
+        let used = used.into_iter().map(|b| PathBuf::from(b.folder));
+        let mut mine = None;
+        for d in used.filter(|d| d.parent() == Some(&*self.root)) {
+            if store::is_of(&d, &site.url, &self.key).map_err(|e| self.broke(e))? {
+                mine = Some(d);
+                break;
+            }
+        }
+        let dir = match mine {
+            Some(d) => d,
+            None => store::make_site(&self.root, &site.name, site_id, &site.url, &self.key)
+                .map_err(|e| self.broke(e))?,
+        };
         let folder = dir.display().to_string();
         core.db(|c| {
             c.execute(
@@ -685,13 +698,22 @@ impl Run {
         })?;
         let previous = before.iter().find(|b| b.state == "complete" && !b.damaged);
         let careful = careful || before.iter().any(|b| b.damaged);
-        let open = || SiteStore::open(&dir, self.key.clone());
+        // A damaged one says nothing about its parts, nor does a time that is still to come.
+        let now = core.now();
+        let read = before.iter().filter(|b| !b.damaged).filter_map(|b| {
+            let at = b.checked_at.filter(|at| *at <= now)?;
+            Some((b.list.clone(), at))
+        });
+        let read = read.collect();
+        let me = core.backup_me()?;
+        let open = || SiteStore::open(&dir, self.key.clone(), &me);
         let begin = |s| {
             Writer::begin(
                 s,
                 &self.list_name,
                 previous.map(|b| b.list.as_str()),
                 careful,
+                &read,
             )
         };
         let mut w = open().and_then(begin).map_err(|e| self.broke(e))?;
@@ -699,40 +721,41 @@ impl Run {
         {
             w.room = core.backups.test.lock().unwrap().room;
         }
-        if std::mem::take(&mut self.over) {
-            self.save(&mut w, vec![Record::NoTable(None)])?;
-        }
 
         self.step("list", 0);
         let first = self.ask.list(&start.roots).await?;
-        let want = self.wanted(&mut w, &first);
+        let want = self.wanted(&mut w, &first)?;
         self.room_for(&w, &want, &start)?;
         let bytes = want.iter().map(Want::left).sum::<u64>() + start.bytes();
         self.step("files", bytes);
         self.read_files(&mut w, want, &first).await?;
         self.core().backup_at(id, |b| b.doing = "rows");
+        self.start_over_if_old(&mut w, &start).await?;
         self.read_tables(&mut w, &start).await?;
         // The database names files that came while it was read.
         self.step("again", 0);
         let second = self.ask.list(&start.roots).await?;
-        let want = self.wanted(&mut w, &second);
+        // The site's own clock, which only ever keeps this app from deleting something.
+        let odd = (second.since - core.now()).abs() > super::DAY;
+        let want = self.wanted(&mut w, &second)?;
         self.done = 0;
         self.step("again", want.iter().map(Want::left).sum());
         self.read_files(&mut w, want, &second).await?;
 
-        let list = self.list(&w, &site, start, second);
-        self.finish(w, list, &before, id).await
+        let mut list = self.list(&w, &site, start, second);
+        list.odd_clock = odd;
+        self.finish(w, list, id).await
     }
 
     /// The files that aren't here yet as they are on the site.
-    fn wanted(&self, w: &mut Writer, l: &Listing) -> VecDeque<Want> {
+    fn wanted(&self, w: &mut Writer, l: &Listing) -> Go<VecDeque<Want>> {
         let mut want = VecDeque::new();
         for f in &l.files {
-            if !w.unchanged(f) {
+            if !w.unchanged(f).map_err(|e| self.broke(e))? {
                 want.push_back(Want::new(f.clone(), w.begun(f)));
             }
         }
-        want
+        Ok(want)
     }
 
     fn room_for(&self, w: &Writer, want: &VecDeque<Want>, start: &Start) -> Go<()> {
@@ -873,6 +896,25 @@ impl Run {
             .failed("The site's answers didn't have what was asked for.")?;
         self.ask.shrink();
         self.ask.sleep(wait_for(self.idle)).await
+    }
+
+    /// Tables a run before this one began too long ago would be of another time of day than the rest. Asked once, right
+    /// before the tables go on, as the files may have taken long. By the site's clock alone, which dates the tables too.
+    async fn start_over_if_old(&mut self, w: &mut Writer, start: &Start) -> Go<()> {
+        if std::mem::replace(&mut self.own_tables, true) {
+            return Ok(());
+        }
+        let Some(from) = w.tables.values().map(|t| t.from).min() else {
+            return Ok(());
+        };
+        let args = |_| json!({ "root": start.roots[0], "after": null, "limit": 1 });
+        let (page, _) = self.ask.call("backup-list-files", args).await?;
+        let now = page["time"].as_i64().unwrap_or(0);
+        // Also when the clock was set back since.
+        if !(0..=super::TABLES_GO_ON_FOR).contains(&(now - from)) {
+            self.save(w, vec![Record::NoTable(None)])?;
+        }
+        Ok(())
     }
 
     async fn read_tables(&mut self, w: &mut Writer, start: &Start) -> Go<()> {
@@ -1058,17 +1100,13 @@ impl Run {
         }
     }
 
-    async fn finish(
-        &mut self,
-        mut w: Writer,
-        mut list: List,
-        before: &[super::Backup],
-        id: i64,
-    ) -> Go<&'static str> {
+    async fn finish(&mut self, mut w: Writer, mut list: List, id: i64) -> Go<&'static str> {
         let core = self.core().clone();
         let row = core.backup_row(id)?;
         let now = core.now();
         (list.started_at, list.ended_at) = (row.started_at, now);
+        list.why = row.why.clone();
+        let odd = list.odd_clock;
         let notes = notes::of_list(&list);
         let whole = notes.first().is_none_or(|n| n.level != Level::Bad);
         let counts = (
@@ -1078,8 +1116,13 @@ impl Run {
             (list.files.iter().map(|f| f.size).sum::<u64>()
                 + list.tables.iter().map(|t| t.bytes).sum::<u64>()) as i64,
         );
-        let read = before.iter().filter_map(|b| b.checked_at).max();
+        let read = w.read_since(&list);
         let full = read.is_none_or(|at| now - at >= READ_ALL_EVERY);
+        let checked = match read {
+            // Something old was not read now, and `ended_at` would say it was.
+            Some(at) if !full && at != i64::MAX => at.min(now - 1),
+            _ => now,
+        };
         self.step("save", counts.3 as u64);
         let done = std::cell::Cell::new(0);
         let go = |n: u64| {
@@ -1090,7 +1133,7 @@ impl Run {
         let made = match w.finish(list, full, &go) {
             Ok(m) => m,
             Err(StoreError::Damaged) => {
-                let _ = w.settle();
+                let _ = w.settle().and_then(|s| s.tidy());
                 return Err(End::Damaged);
             }
             Err(e) => return Err(self.broke(e)),
@@ -1100,7 +1143,7 @@ impl Run {
         core.db(|c| {
             c.execute(
                 "UPDATE backups SET state = ?2, files = ?3, tables = ?4, rows = ?5, bytes = ?6, new_bytes = ?7, ended_at = ?8,
-                        checked_at = ?9, notes = ?10, message = '', damaged = 0 WHERE id = ?1",
+                        checked_at = ?9, notes = ?10, message = '', damaged = 0, odd_clock = ?11 WHERE id = ?1",
                 params![
                     id,
                     state,
@@ -1110,14 +1153,21 @@ impl Run {
                     counts.3,
                     made.written as i64,
                     now,
-                    if made.all_read { Some(now) } else { read },
+                    checked,
                     serde_json::to_string(&notes).expect("plain data"),
+                    odd,
                 ],
             )
         })?;
         self.could_die()?;
         // It is made; what is left over goes next time if it can't now.
-        let _ = w.settle();
+        if let Ok(store) = w.settle() {
+            let _ = if whole && !odd {
+                core.let_go(&store, id)
+            } else {
+                store.tidy()
+            };
+        }
         core.backups_changed();
         Ok(state)
     }

@@ -5,8 +5,16 @@
 
 #[cfg(test)]
 pub(crate) mod fake;
+#[cfg(test)]
+mod folder_tests;
 pub mod keys;
+mod moved;
 pub mod notes;
+mod opened;
+pub mod place;
+pub mod plan;
+#[cfg(test)]
+mod plan_tests;
 mod run;
 #[cfg(test)]
 mod run_tests;
@@ -32,6 +40,8 @@ use keys::BackupKey;
 use notes::Note;
 use store::{SiteStore, StoreError};
 
+pub use opened::Opened;
+pub use plan::{Every, Keep, Plan, SitePlan};
 pub use run::Look;
 
 /// The vault's name of the one key. Not `site:<id>:…`: a removed site's backups stay readable.
@@ -40,8 +50,12 @@ const SETTINGS: &str = "backups";
 const DAY: i64 = 86_400;
 /// Everything in a site's newest backup is read back this often.
 const READ_ALL_EVERY: i64 = 30 * DAY;
-/// An unfinished backup older than this starts over, with the content it has.
+/// An unfinished backup older than this counts as one of the day it goes on.
 const GOES_ON_FOR: i64 = DAY;
+/// Going on after a stop, the database starts over when its first table was begun longer ago than this.
+const TABLES_GO_ON_FOR: i64 = 15 * 60;
+const MOVES: &str = "The backup folder is being moved. Wait until that is done.";
+const NO_BACKUP: &str = "Not run: the backup before it ";
 const NEEDS_PLUGIN: &str = "Backups need the WP Sites HQ plugin on the site.";
 const KEY_UNREADABLE: &str = "The key of your backups can't be read from this computer's keychain. Unlock it and try again. Nothing was changed.";
 
@@ -58,6 +72,64 @@ struct Settings {
     folder: Option<PathBuf>,
     /// When a person said the recovery key is somewhere safe.
     key_saved_at: Option<i64>,
+    /// Tells this app from others on the same folder. Made with the first store it opens.
+    app: String,
+    keep: Keep,
+    /// Before an update, unless a person says otherwise for a job.
+    first: First,
+    /// A backup was due and the folder wasn't there.
+    gone: bool,
+    /// The backups are being copied there.
+    moving: Option<moved::Moving>,
+    /// They were copied from there, and it is being cleared.
+    leaving: Option<PathBuf>,
+}
+
+/// Whether a site is backed up before it is updated.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum First {
+    /// When it has no complete backup of the last 24 hours.
+    #[default]
+    Day,
+    Always,
+    Never,
+}
+
+impl First {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            First::Day => "day",
+            First::Always => "always",
+            First::Never => "never",
+        }
+    }
+
+    pub(crate) fn parse(s: &str) -> Self {
+        match s {
+            "always" => First::Always,
+            "never" => First::Never,
+            _ => First::Day,
+        }
+    }
+}
+
+/// Why a backup is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Why {
+    You,
+    Schedule,
+    Update,
+}
+
+impl Why {
+    fn as_str(self) -> &'static str {
+        match self {
+            Why::You => "you",
+            Why::Schedule => "schedule",
+            Why::Update => "update",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -78,8 +150,14 @@ pub struct Backup {
     pub new_bytes: i64,
     pub started_at: i64,
     pub ended_at: Option<i64>,
+    /// Every part of it was read back from the disk then or later. When that is before `ended_at`, only its new part was
+    /// read when it was made. `None`: not known, as with one that was taken over from another computer.
     pub checked_at: Option<i64>,
     pub damaged: bool,
+    /// A person marked it to stay.
+    pub keep: bool,
+    /// Its date can't be trusted, so it is never deleted by itself.
+    pub odd_clock: bool,
     pub notes: Vec<Note>,
     pub message: String,
 }
@@ -88,6 +166,11 @@ impl Backup {
     /// It has a list, so there is something to open.
     fn finished(&self) -> bool {
         matches!(self.state.as_str(), "complete" | "incomplete")
+    }
+
+    /// It would bring the site back whole.
+    fn good(&self) -> bool {
+        self.state == "complete" && !self.damaged
     }
 }
 
@@ -103,6 +186,8 @@ pub struct Busy {
     /// Why it waits.
     pub message: String,
     pub stopping: bool,
+    /// It runs because it was time.
+    pub scheduled: bool,
     #[serde(skip)]
     folder: String,
     #[serde(skip)]
@@ -122,6 +207,12 @@ pub struct Overview {
     pub key_saved_at: Option<i64>,
     pub backups: Vec<Backup>,
     pub busy: Vec<Busy>,
+    /// The sites that are backed up by themselves.
+    pub plans: Vec<SitePlan>,
+    pub keep: Keep,
+    pub first: First,
+    /// Why the folder wasn't moved the last time.
+    pub message: String,
     /// Bytes on the disk by site folder.
     pub used: HashMap<String, u64>,
 }
@@ -136,6 +227,12 @@ pub(crate) struct Backups {
     turns: Semaphore,
     /// Made once, also when two sites want the first backup at the same moment.
     making: Mutex<()>,
+    /// Marking one to stay and choosing which ones go never happen at once.
+    choosing: Mutex<()>,
+    /// Why the folder didn't move.
+    said: Mutex<String>,
+    /// A folder of another computer a person looks at.
+    opened: Mutex<Option<opened::Found>>,
     #[cfg(test)]
     test: Mutex<Hooks>,
 }
@@ -158,6 +255,9 @@ impl Default for Backups {
             used: Default::default(),
             turns: Semaphore::new(2),
             making: Default::default(),
+            choosing: Default::default(),
+            said: Default::default(),
+            opened: Default::default(),
             #[cfg(test)]
             test: Default::default(),
         }
@@ -165,7 +265,7 @@ impl Default for Backups {
 }
 
 const COLUMNS: &str = "id, site_id, site_name, site_url, folder, list, why, state, files, tables, rows, bytes, new_bytes, \
-     started_at, ended_at, checked_at, damaged, notes, message";
+     started_at, ended_at, checked_at, damaged, notes, message, keep, odd_clock";
 
 fn backup(r: &Row) -> rusqlite::Result<Backup> {
     Ok(Backup {
@@ -188,6 +288,8 @@ fn backup(r: &Row) -> rusqlite::Result<Backup> {
         damaged: r.get(16)?,
         notes: serde_json::from_str(&r.get::<_, String>(17)?).unwrap_or_default(),
         message: r.get(18)?,
+        keep: r.get(19)?,
+        odd_clock: r.get(20)?,
     })
 }
 
@@ -236,6 +338,25 @@ impl Core {
         Ok((s.folder.unwrap_or_else(|| self.home.join("backups")), own))
     }
 
+    /// The backup folder is there, or it is the app's own and the first backup makes it.
+    fn folder_there(&self) -> Result<bool, SiteError> {
+        let (root, own) = self.backup_root()?;
+        Ok(store::root_ready(&root) || (own && self.db(|c| select(c, "1", []))?.is_empty()))
+    }
+
+    /// This app's name in the folders it shares with others.
+    fn backup_me(&self) -> Result<String, SiteError> {
+        let app = self.db(|c| {
+            let mut s = settings(c)?;
+            if s.app.is_empty() {
+                s.app = store::random_name();
+                save_settings(c, &s)?;
+            }
+            Ok(s.app)
+        })?;
+        Ok(place::name_of(&app, &self.home))
+    }
+
     fn backup_row(&self, id: i64) -> Result<Backup, SiteError> {
         self.db(|c| select(c, "id = ?1", [id]))?
             .pop()
@@ -270,9 +391,10 @@ impl Core {
 
     /// Everything the Backups page shows. Reads the disk.
     pub fn backups(&self) -> Result<Overview, SiteError> {
-        let (root, own) = self.backup_root()?;
+        let (root, _) = self.backup_root()?;
         let backups = self.db(|c| select(c, "1", []))?;
-        let ready = store::root_ready(&root) || (own && backups.is_empty());
+        let set = self.db(settings)?;
+        let ready = self.folder_there()?;
         let (has_key, key_saved_at) = self.db(|c| {
             let sql = "SELECT EXISTS (SELECT 1 FROM credentials WHERE name = ?1)";
             Ok((
@@ -311,28 +433,37 @@ impl Core {
             key_saved_at,
             backups,
             busy,
+            plans: self.backup_plans()?,
+            keep: set.keep,
+            first: set.first,
+            message: self.backups.said.lock().unwrap().clone(),
             used,
         })
     }
 
-    /// Use another folder for backups, while nothing is in the one there is, or when it is gone.
-    pub fn set_backup_folder(&self, picked: &Path) -> Result<(), SiteError> {
+    /// Use another folder for backups. The ones there are move to it, unless their folder is gone.
+    pub fn set_backup_folder(self: &Arc<Self>, picked: &Path) -> Result<(), SiteError> {
+        if self.backups.busy.lock().unwrap().contains_key(&moved::MOVE) {
+            return Err(plain(MOVES));
+        }
         let (root, own) = self.backup_root()?;
         let empty = self.db(|c| select(c, "1", []))?.is_empty();
         if !empty && store::root_ready(&root) {
-            return Err(plain(
-                "There are backups in the folder you have now. Moving them comes with a later update.",
-            ));
+            return self.move_backups(picked);
         }
         if !picked.is_dir() {
             return Err(plain("That folder isn't there."));
         }
-        // Not between a person's own files.
-        let bare = std::fs::read_dir(picked).is_ok_and(|mut d| d.next().is_none());
-        let to = if store::root_ready(picked) || bare {
+        if !empty && self.same_backups(picked)? {
+            self.backups_changed();
+            return Ok(());
+        }
+        let to = if store::root_ready(picked) {
             picked.to_owned()
+        } else if store::root_ready(&picked.join(moved::OWN)) {
+            picked.join(moved::OWN)
         } else {
-            picked.join("WP Sites HQ backups")
+            self.backup_target(picked)?
         };
         store::make_root(&to)?;
         if !own || to != root {
@@ -347,6 +478,11 @@ impl Core {
         }
         self.backups_changed();
         Ok(())
+    }
+
+    /// The backups are being copied to another folder: not a moment to restart the app by itself.
+    pub(crate) fn backups_move(&self) -> bool {
+        self.backups.busy.lock().unwrap().contains_key(&moved::MOVE)
     }
 
     /// The recovery key, for the window alone.
@@ -387,6 +523,11 @@ impl Core {
 
     /// Back up a site now, or go on with what an unfinished backup has. Answers as soon as it is under way.
     pub fn back_up(self: &Arc<Self>, site_id: i64) -> Result<i64, SiteError> {
+        self.begin_backup(site_id, Some(Why::You))
+    }
+
+    /// `why`: `None` goes on with one for the reason it has.
+    fn begin_backup(self: &Arc<Self>, site_id: i64, why: Option<Why>) -> Result<i64, SiteError> {
         let site = self.site(site_id)?;
         if site.mode != Mode::ClassicMonks {
             return Err(plain(NEEDS_PLUGIN));
@@ -394,22 +535,31 @@ impl Core {
         if site.sign_in_again {
             return Err(SiteError::SignInAgain);
         }
-        let (root, own) = self.backup_root()?;
-        if own && self.db(|c| select(c, "1", []))?.is_empty() {
-            store::make_root(&root)?;
-        }
-        if !store::root_ready(&root) {
+        let (root, _) = self.backup_root()?;
+        if !self.folder_there()? {
             return Err(StoreError::Gone(root.display().to_string()).into());
         }
+        store::make_root(&root)?;
         let key = self.backup_key(true)?.expect("made when there is none");
         let mut busy = self.backups.busy.lock().unwrap();
+        if busy.contains_key(&moved::MOVE) {
+            return Err(plain(MOVES));
+        }
         if busy.values().any(|b| b.site_id == Some(site_id)) {
             return Err(plain(format!(
                 "A backup of {} is running already.",
                 site.name
             )));
         }
+        // The site is back, or its folder came from another computer.
+        self.db(|c| {
+            c.execute(
+                "UPDATE backups SET site_id = ?1 WHERE site_id IS NULL AND site_url = ?2",
+                params![site_id, site.url],
+            )
+        })?;
         let now = self.now();
+        let why = why.map(Why::as_str);
         let mut old = self.db(|c| {
             select(
                 c,
@@ -419,42 +569,42 @@ impl Core {
         })?;
         // One in a folder that isn't used any more can't go on.
         old.retain(|b| b.folder.is_empty() || Path::new(&b.folder).parent() == Some(&*root));
-        let (id, name, over) = match old.into_iter().next() {
+        let (id, name) = match old.into_iter().next() {
             Some(b) => {
-                let over = now - b.started_at > GOES_ON_FOR;
+                // Also when the clock was set back since.
+                let over = !(0..=GOES_ON_FOR).contains(&(now - b.started_at));
                 self.db(|c| {
                     c.execute(
                         "UPDATE backups SET state = 'running', message = '', ended_at = NULL, site_name = ?2, site_url = ?3,
-                                started_at = CASE WHEN ?4 THEN ?5 ELSE started_at END
+                                started_at = CASE WHEN ?4 THEN ?5 ELSE started_at END, why = coalesce(?6, why)
                          WHERE id = ?1",
-                        params![b.id, site.name, site.url, over, now],
+                        params![b.id, site.name, site.url, over, now, why],
                     )
                 })?;
-                (b.id, b.list, over)
+                (b.id, b.list)
             }
             None => {
                 let name = store::random_name();
                 let id = self.db(|c| {
                     c.execute(
                         "INSERT INTO backups (site_id, site_name, site_url, list, why, state, started_at)
-                         VALUES (?1, ?2, ?3, ?4, 'you', 'running', ?5)",
-                        params![site_id, site.name, site.url, name, now],
+                         VALUES (?1, ?2, ?3, ?4, ?6, 'running', ?5)",
+                        params![site_id, site.name, site.url, name, now, why.unwrap_or("you")],
                     )?;
                     Ok(c.last_insert_rowid())
                 })?;
-                (id, name, false)
+                (id, name)
             }
         };
         let (stop, stopped) = watch::channel(false);
-        busy.insert(
-            id,
-            new_busy(id, Some(site_id), "waiting", String::new(), stop),
-        );
+        let mut entry = new_busy(id, Some(site_id), "waiting", String::new(), stop);
+        entry.scheduled = self.backup_row(id)?.why == "schedule";
+        busy.insert(id, entry);
         drop(busy);
         self.backups_changed();
         let core = self.clone();
         self.on_its_own_thread(id, async move {
-            run::Run::new(core, id, site_id, name, over, key, root, stopped)
+            run::Run::new(core, id, site_id, name, key, root, stopped)
                 .go()
                 .await;
         });
@@ -531,12 +681,110 @@ impl Core {
         let busy: Vec<i64> = self.backups.busy.lock().unwrap().keys().copied().collect();
         for b in all.into_iter().filter(|b| !busy.contains(&b.id)) {
             let r = match b.site_id {
-                Some(site) => self.back_up(site).map(drop),
+                Some(site) => self.begin_backup(site, None).map(drop),
                 None => Err(plain("The site was removed while its backup ran.")),
             };
             if let Err(e) = r {
                 let _ = self.backup_ended(b.id, "failed", &e.to_string());
             }
+        }
+    }
+
+    // --- Before an update
+
+    pub(crate) fn backup_first(&self) -> Result<First, SiteError> {
+        Ok(self.db(settings)?.first)
+    }
+
+    /// Whether sites are backed up before their updates, unless a person says otherwise for a job.
+    pub fn set_backup_first(&self, first: First) -> Result<(), SiteError> {
+        self.db(|c| {
+            let s = Settings {
+                first,
+                ..settings(c)?
+            };
+            save_settings(c, &s)
+        })?;
+        self.record(
+            Actor::Human,
+            None,
+            "Changed when sites are backed up before an update",
+            Outcome::Done,
+            match first {
+                First::Day => "Without a complete backup of the last 24 hours.",
+                First::Always => "Before every update.",
+                First::Never => "Never.",
+            },
+        );
+        self.backups_changed();
+        Ok(())
+    }
+
+    /// Whether an update of this site has to wait for a backup. A site nobody ever backed up doesn't get its first one,
+    /// which can take hours, unless a person said always.
+    pub(crate) fn backup_needed(&self, site_id: i64, first: First) -> bool {
+        let plugin = self
+            .site(site_id)
+            .is_ok_and(|s| s.mode == Mode::ClassicMonks);
+        if first == First::Never || !plugin {
+            return false;
+        }
+        if first == First::Always {
+            return true;
+        }
+        let now = self.now();
+        let made = self.db(|c| {
+            let sql = "site_id = ?1 AND state IN ('complete', 'incomplete')";
+            select(c, sql, [site_id])
+        });
+        let planned = || {
+            let plans = self.backup_plans().unwrap_or_default();
+            plans.iter().any(|p| p.site_id == site_id)
+        };
+        // Not known whether there is one: then one is made.
+        made.is_ok_and(|all| {
+            let fresh =
+                |b: &Backup| b.good() && !b.odd_clock && (now - DAY..=now).contains(&b.started_at);
+            (!all.is_empty() || planned()) && !all.iter().any(fresh)
+        })
+    }
+
+    fn backup_runs(&self, site_id: i64) -> bool {
+        let busy = self.backups.busy.lock().unwrap();
+        busy.values().any(|b| b.site_id == Some(site_id))
+    }
+
+    /// Make one now, or wait for the one that runs. Says why the update can't go on.
+    pub(crate) async fn backup_before(self: &Arc<Self>, site_id: i64) -> Result<(), String> {
+        let running = {
+            let busy = self.backups.busy.lock().unwrap();
+            let mine = |b: &&Busy| b.site_id == Some(site_id) && b.doing != "check";
+            busy.values().find(mine).map(|b| b.id)
+        };
+        let id = match running {
+            Some(id) => id,
+            None => {
+                // One that is being read back is done soon.
+                while self.backup_runs(site_id) {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                self.begin_backup(site_id, Some(Why::Update))
+                    .map_err(|e| format!("{NO_BACKUP}failed. {e}"))?
+            }
+        };
+        while self.backups.busy.lock().unwrap().contains_key(&id) {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let b = self
+            .backup_row(id)
+            .map_err(|e| format!("{NO_BACKUP}failed. {e}"))?;
+        match b.state.as_str() {
+            "complete" if !b.damaged => Ok(()),
+            "stopped" => Err(format!("{NO_BACKUP}was stopped.")),
+            "failed" => Err(format!("{NO_BACKUP}failed. {}", b.message)),
+            _ => Err(format!(
+                "{NO_BACKUP}isn't complete: Backups says what is missing."
+            )),
         }
     }
 
@@ -562,6 +810,9 @@ impl Core {
                 || (x.site_id.is_some() && x.site_id == b.site_id)
                 || (!x.folder.is_empty() && x.folder == b.folder)
         };
+        if busy.contains_key(&moved::MOVE) {
+            return Err(plain(MOVES));
+        }
         match busy.values().find(same) {
             Some(x) if x.doing == "check" => Err(plain(
                 "A backup of this site is being checked. Wait until that is done.",
@@ -577,7 +828,11 @@ impl Core {
         let key = self.backup_key(false)?;
         let key =
             key.ok_or_else(|| plain("The key of this backup isn't on this computer any more."))?;
-        Ok(SiteStore::open(Path::new(&b.folder), key)?)
+        Ok(SiteStore::open(
+            Path::new(&b.folder),
+            key,
+            &self.backup_me()?,
+        )?)
     }
 
     /// Read everything of a backup back from the disk. Answers as soon as it is under way.
@@ -681,7 +936,8 @@ impl Core {
         self.folder_in_use(&b)?;
         let dir = Path::new(&b.folder);
         // A person may have deleted the site's folder by hand; the list of backups can follow. Not when the disk is away.
-        let by_hand = dir.parent().is_some_and(store::root_ready) && !dir.exists();
+        let by_hand =
+            dir.parent().is_some_and(store::root_ready) && matches!(dir.try_exists(), Ok(false));
         if !b.folder.is_empty() && !by_hand {
             self.open_store(&b)?.delete(&b.list)?;
         }
@@ -727,6 +983,7 @@ fn new_busy(
         total: 0,
         message: String::new(),
         stopping: false,
+        scheduled: false,
         folder,
         stop,
     }

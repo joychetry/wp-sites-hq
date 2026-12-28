@@ -5,6 +5,7 @@ import { FilePicker, Slider } from "../components/controls";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import "../styles/screens/settings.css";
 import { api, useAppUpdate, useAutostart, useBackups, useRules, type AppSettings, type GscStatus, type Imported, type Rule, type Site, type SiteInventory } from "../api";
+import { BeforeUpdates, KeepBackups, MoveBackups, OpenBackupFolder } from "../components/BackupFolder";
 import { Channels } from "../components/Channels";
 import { fileSize } from "../components/MediaPicker";
 import { RecoveryKeySheet } from "../components/RecoveryKey";
@@ -307,6 +308,7 @@ const NOTICES: [keyof AppSettings["notices"], string][] = [
   ["certificate", "A certificate is about to end"],
   ["domain", "A domain is about to end"],
   ["sign_in", "A site needs a new sign-in"],
+  ["backup", "Backups fail or stop happening"],
 ];
 
 function Notices({ s, busy, save }: ReportSettings & { s: AppSettings }) {
@@ -535,7 +537,8 @@ type Props = {
 /** Where backups go, and the key that opens them without this computer. */
 function BackupSettings() {
   const { data, error } = useBackups();
-  const [key, setKey] = useState(false);
+  const [open, setOpen] = useState<"key" | "move" | "other" | null>(null);
+  const moving = !!data?.busy.some((b) => b.doing === "move");
   const choose = () => api.backupChooseFolder().then((ok) => ok && toast("Backups go to this folder now."), fail);
   return (
     <Card icon="history" title="Backups" id="set-backups">
@@ -547,24 +550,30 @@ function BackupSettings() {
           {data &&
             (!data.ready
               ? "The folder isn't there. Connect the disk or choose another folder."
-              : data.can_choose
-                ? data.free != null && `${fileSize(data.free)} free.`
-                : `${data.free != null ? `${fileSize(data.free)} free. ` : ""}Your backups are in it. Moving them to another folder comes with a later update.`)}
+              : `${data.free != null ? `${fileSize(data.free)} free. ` : ""}${moving ? "Your backups are being moved to another folder now." : data.message || ""}`)}
         </small>
       </div>
       <div className="row acts-row">
-        {data && (data.can_choose || !data.ready) && (
-          <Button small onClick={choose}>
-            Choose another folder
+        {data && (
+          <Button small disabled={moving} onClick={() => (data.can_choose ? choose() : setOpen("move"))}>
+            {data.can_choose ? "Choose another folder" : "Move to another folder"}
           </Button>
         )}
-        <Button small onClick={() => setKey(true)}>
+        <Button small onClick={() => setOpen("other")}>
+          Open a backup folder
+          <Glyph name="folder" />
+        </Button>
+        <Button small onClick={() => setOpen("key")}>
           Show the recovery key
           <Glyph name="lock" />
         </Button>
       </div>
       {data?.has_key && <small className="lockline">{data.key_saved_at ? `You saved the recovery key on ${day(data.key_saved_at)}.` : "You haven't saved the recovery key yet. If this computer is lost, only that key opens your backups."}</small>}
-      {key && <RecoveryKeySheet saved={data?.key_saved_at != null} onClose={() => setKey(false)} />}
+      {data && <KeepBackups data={data} />}
+      {data && <BeforeUpdates data={data} />}
+      {open === "key" && <RecoveryKeySheet saved={data?.key_saved_at != null} onClose={() => setOpen(null)} />}
+      {open === "other" && <OpenBackupFolder onClose={() => setOpen(null)} />}
+      {open === "move" && data && <MoveBackups data={data} onClose={() => setOpen(null)} />}
     </Card>
   );
 }

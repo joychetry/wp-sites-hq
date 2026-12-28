@@ -55,16 +55,20 @@ Honest limits of a desktop app, and of this first beta:
   computer. Read-only access from other devices may come later.
 - **Backups can't be put back yet.** The app makes, checks and deletes them;
   restoring comes with the next update. Until then, keep your host's backups too.
-- **Backups start when you start them,** on this computer, with the app running. There is
-  no schedule yet, and nothing is deleted by itself.
+- **Backups run only while this computer is on** and WP Sites HQ is open or in the tray.
+  One that was missed is made once, when it is back.
+- **Old backups are only told apart from new ones by date.** When the clocks of this
+  computer and a site are more than a day apart, that backup is marked and nothing is
+  deleted. On a site that runs on this computer, both clocks are the same one, so the
+  app can't notice that it is wrong. The newest complete backup stays in any case.
 - **A backup is not of one moment.** A busy site changes while it is copied. Each table
   is read in parts, so rows of two tables can be minutes apart. The app says how long
   the database took and which tables have no key. For a shop, choose a quiet hour.
 - **Not everything on a site is in a backup:** links, folders outside WordPress, database
   views and triggers, for example. [Backups](backups.md) has the list, and each backup
   names what it left out.
-- **The backup folder can't be moved from the app yet.** Choose it before the first
-  backup.
+- **Two computers with one backup folder** each see only the backups they made or took
+  over. On a disk that is synced with a delay, use one folder per computer.
 - **WordPress updates are checked but not undone.** A plugin or theme that breaks
   a page is put back. WordPress itself isn't: its update can change the
   database. The app says what broke and stops the other WordPress updates in that

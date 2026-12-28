@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::activity::{Actor, Outcome};
+use crate::backup::First;
 use crate::connect::{AppPassword, SiteError, plain, rest_url};
 use crate::net::{self, Retry};
 use crate::packages::installed_message;
@@ -257,6 +258,18 @@ impl Action {
                         ..
                     }
             )
+    }
+
+    /// Puts new code on the site, so a backup from before it is worth having.
+    fn wants_backup(&self) -> bool {
+        let over = matches!(
+            self,
+            Action::InstallZip {
+                overwrite: true,
+                ..
+            }
+        );
+        over || self.updates().is_some()
     }
 
     /// The Classic Monks tool and its arguments.
@@ -797,6 +810,9 @@ pub struct JobItem {
     /// An update rule holds it as things are now: it would not run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub held: Option<Held>,
+    /// Not run, as the backup before it failed. A person may run it without one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_backup: bool,
 }
 
 /// A plugin a person can turn off to get a site going again.
@@ -823,6 +839,10 @@ pub struct Job {
     pub expired: bool,
     /// A person chose the time: the update window doesn't hold it.
     pub run_now: bool,
+    /// Whether sites are backed up before their updates. `None`: an agent's plan nobody confirmed, or one of an older
+    /// version. What a person set up goes then.
+    #[serde(skip)]
+    pub backup: Option<First>,
     pub items: Vec<JobItem>,
 }
 
@@ -881,6 +901,7 @@ const BROKE_SITE: &str = "Not run: an earlier change broke this site.";
 const STOPPED_EARLIER: &str = "Not run: an earlier change stopped unexpectedly.";
 const CLOSED_BEFORE: &str = "Not run: WP Sites HQ closed before it changed anything.";
 const NOT_QUEUED: &str = "Nothing in this job waits for an update window any more.";
+const BACKING_UP: &str = "Backing up the site first.";
 const CANCELLED: &str = "Not run: you cancelled it.";
 const WAITS_OFFLINE: &str =
     "This computer is offline. It starts when it's back, if the update window is still open.";
@@ -900,7 +921,7 @@ const CLOSED: &str = "WP Sites HQ closed before this finished. Check the site, t
 
 fn job_items(conn: &Connection, job: i64) -> rusqlite::Result<Vec<JobItem>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT id, site_id, site_name, action, label, from_version, to_version, state, message, queued_for
+        "SELECT id, site_id, site_name, action, label, from_version, to_version, state, message, queued_for, no_backup
          FROM job_items WHERE job_id = ?1 ORDER BY id",
     )?;
     stmt.query_map([job], |r| {
@@ -929,6 +950,7 @@ fn job_items(conn: &Connection, job: i64) -> rusqlite::Result<Vec<JobItem>> {
             landed: false,
             queued_for: r.get(9)?,
             held: None,
+            no_backup: r.get(10)?,
         })
     })?
     .collect()
@@ -938,7 +960,7 @@ fn get_job(conn: &Connection, id: i64) -> rusqlite::Result<Option<Job>> {
     conn.query_row(
         "SELECT id, title, created_at, finished_at, proposed_by, confirmed_at, declined_at,
                 proposed_by = 'agent' AND confirmed_at IS NULL AND declined_at IS NULL
-                AND created_at <= unixepoch() - ?2, agent_app, run_now
+                AND created_at <= unixepoch() - ?2, agent_app, run_now, backup
          FROM jobs WHERE id = ?1",
         params![id, PLAN_TTL],
         |r| {
@@ -953,6 +975,7 @@ fn get_job(conn: &Connection, id: i64) -> rusqlite::Result<Option<Job>> {
                 expired: r.get(7)?,
                 agent_app: r.get(8)?,
                 run_now: r.get(9)?,
+                backup: r.get::<_, Option<String>>(10)?.map(|b| First::parse(&b)),
                 items: Vec::new(),
             })
         },
@@ -1160,8 +1183,34 @@ impl Core {
         title: &str,
         changes: Vec<Change>,
     ) -> Result<Job, SiteError> {
+        self.start_job_backed(title, changes, None).await
+    }
+
+    /// The same, with what the person chose about backups for this one.
+    pub async fn start_job_backed(
+        self: &Arc<Self>,
+        title: &str,
+        changes: Vec<Change>,
+        first: Option<First>,
+    ) -> Result<Job, SiteError> {
         let id = self.insert_job(title, &changes, Actor::Human, None)?;
+        self.set_first(id, first)?;
         self.start_or_queue(id)
+    }
+
+    /// Note what goes for a job a person started or confirmed: their choice, or what they set up.
+    fn set_first(&self, id: i64, first: Option<First>) -> Result<(), SiteError> {
+        let first = match first {
+            Some(f) => f,
+            None => self.backup_first()?,
+        };
+        self.db(|c| {
+            c.execute(
+                "UPDATE jobs SET backup = ?2 WHERE id = ?1",
+                params![id, first.as_str()],
+            )
+        })?;
+        Ok(())
     }
 
     /// An AI agent's plan: recorded, shown in the app, and left waiting for a
@@ -1228,6 +1277,7 @@ impl Core {
     /// grant. Only the window calls this; the socket can't reach it.
     pub async fn confirm_plan(self: &Arc<Self>, id: i64) -> Result<Job, SiteError> {
         let job = self.decide_plan(id, "confirmed_at")?;
+        self.set_first(id, None)?;
         self.record(
             Actor::Human,
             None,
@@ -1576,7 +1626,6 @@ impl Core {
     }
 
     async fn run_job(self: Arc<Self>, id: i64, sites: Vec<i64>) {
-        let _work = self.working().await;
         // Taken before the changes are read, so whoever asks twice starts them once.
         let (sites, wordpress) = {
             let mut running = self.running.lock().unwrap();
@@ -1588,7 +1637,12 @@ impl Core {
         let mut of = std::collections::HashMap::new();
         for &site in &sites {
             let (core, wordpress) = (self.clone(), wordpress.clone());
-            let task = set.spawn(async move { core.run_site(id, site, &wordpress).await });
+            let task = set.spawn(async move {
+                // The backup does its own site work, so nothing is held while it runs.
+                core.back_up_first(id, site).await;
+                let _work = core.working().await;
+                core.run_site(id, site, &wordpress).await
+            });
             of.insert(task.id(), site);
         }
         while let Some(done) = set.join_next_with_id().await {
@@ -1617,6 +1671,49 @@ impl Core {
             }
         }
         self.finish_job(id);
+    }
+
+    /// Back a site up before this job updates it, if it should be. When that fails nothing of the job runs there.
+    async fn back_up_first(self: &Arc<Self>, id: i64, site: i64) {
+        let Ok(job) = self.job(id) else { return };
+        let mut items = job.waiting().remove(&site).unwrap_or_default();
+        items.retain(|i| i.state == ItemState::Waiting);
+        if !items
+            .iter()
+            .any(|i| i.held.is_none() && i.action.wants_backup())
+        {
+            return;
+        }
+        let first = job.backup.or_else(|| self.backup_first().ok());
+        if !self.backup_needed(site, first.unwrap_or_default()) {
+            return;
+        }
+        // Started by itself while this computer is offline: `run_site` says that it waits.
+        if items.iter().any(|i| i.queued_for.is_some())
+            && let Ok(s) = self.site(site)
+            && !self.reaches(&s).await
+        {
+            return;
+        }
+        for i in &items {
+            self.mark(i.id, ItemState::Waiting, BACKING_UP);
+        }
+        let Err(why) = self.backup_before(site).await else {
+            return;
+        };
+        for i in &items {
+            let n = self.db(|c| {
+                c.execute(
+                    "UPDATE job_items SET state = 'skipped', message = ?2, queued_for = NULL, no_backup = 1
+                     WHERE id = ?1 AND state = 'waiting'",
+                    params![i.id, why],
+                )
+            });
+            if n.is_ok_and(|n| n == 1) {
+                self.record(job.runner(), Some(site), &i.label, Outcome::Refused, &why);
+            }
+        }
+        let _ = self.changed.send(Changed::Jobs);
     }
 
     /// One site's changes in a job, one after another.
@@ -1776,6 +1873,12 @@ impl Core {
             .entry(id)
             .or_default()
             .clone()
+    }
+
+    /// A job changes this site now.
+    pub(crate) fn job_runs_on(&self, site: i64) -> bool {
+        let running = self.running.lock().unwrap();
+        running.values().any(|r| r.sites.contains(&site))
     }
 
     pub(crate) fn mark(&self, item: i64, state: ItemState, message: &str) {

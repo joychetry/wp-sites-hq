@@ -22,6 +22,68 @@ You can close the window: a backup goes on in the tray. The next backup of the s
 site copies only what changed. Two sites are backed up at a time, and never while a
 job runs on the same site.
 
+## On a schedule
+
+Open a site under **Backups** and choose **Every day** or **Every week**, the hour, and
+for a week the day. It is off until you do. Scheduled backups run one after another,
+while WP Sites HQ is open or in the tray.
+
+If this computer was off or asleep at that time, one backup is made when it is back,
+however many were missed. If one fails, it is tried once more an hour later.
+
+## How many are kept
+
+For sites with a schedule, the app deletes old backups by itself: right after a new
+complete one, never before. Under **Settings > Backups** you set how many stay. At
+first that is every backup of the last 7 days, then one a week for 4 weeks and one a
+month for 3 months. Backups from before an update stay 7 days. Only days, weeks and
+months that have a backup are counted, so a computer that was off for a month loses
+nothing.
+
+- The newest complete backup is never deleted.
+- **Keep**, on a backup, means it stays until you delete it.
+- A failed or incomplete backup never takes the place of a good one.
+- If the app can't read the whole list of what is there, or the clocks of this computer
+  and the site are more than a day apart, it deletes nothing.
+- Backups of a site without a schedule stay until you delete them.
+
+When you lower the numbers, or give a schedule to a site that has old backups, the app
+first says how many will go, and asks.
+
+## Before an update
+
+The app backs a site up before it updates it, when there is no complete backup of the
+last 24 hours. This is for sites you already back up: it doesn't start the first backup
+of a site by itself. Under **Settings > Backups** you can choose **Always** or **Never**,
+and in the review of an update you can choose for that one time.
+
+If the backup fails, that site's updates don't run. You can try again, or choose **Run
+without a backup**.
+
+## Another folder, another computer
+
+**Move to another folder**, in Settings, copies your backups, reads them back, switches,
+and only then deletes the old ones. If it is stopped, or this computer goes off, the
+old folder is still whole, or the new one is, and the app knows which.
+
+**Open a backup folder** opens the folder of another computer with its recovery key, for
+example when that computer is lost. You see its sites and backups, and nothing in it
+is changed. If it has backups made with different keys, the app says which sites this
+one opens. Choose **Use this folder here** to go on with it on this computer: new
+backups go there, and old ones are deleted by the rules above. That needs a computer
+that has no backups with another key.
+
+Two computers can use the same folder, for example on a network disk. Only
+one works on a site's backups at a time. The other says so, and a scheduled backup is
+tried again an hour later. Each deletes only the backups it made or took over.
+
+## When backups go wrong
+
+Alerts tells you once when a site's backups keep failing or stopped happening, when an
+update didn't run because its backup failed, and when the backup folder isn't there.
+After this computer was off, one notice says that backups are catching up. In
+**Notices** and **Alerts elsewhere** the kind is called **Backups**.
+
 ## The recovery key
 
 Your backups can be opened by this computer, and by one more thing: the recovery key,
@@ -34,18 +96,22 @@ on this computer. Whoever has it can read your backups. You find it again under
 
 ## What the words mean
 
-- **Checked**: everything in the backup was read back from the disk and is as it was
-  written. This happens at the end of every backup, for what is new, and for all of it
-  every 30 days. **Check** does it now.
+- **Checked**: everything in the backup was read back from the disk since it was made,
+  and is as it was written. **Check** does it now. A backup that shares nothing with
+  older ones is checked when it is made, and so is one with parts that weren't read back
+  for 30 days.
+- **Complete**: nothing is missing, and what was new in it was read back when it was made.
+  What it shares with older backups was read back before that; the app says when. One you
+  took over from another computer wasn't read back on this one until you choose **Check**.
 - **Complete, with a note**: the site can be rebuilt from it, but something you may
   want to know about isn't in it. Open it and choose **What's in it**.
 - **Not complete**: something every site needs is missing, a table couldn't be read,
   or parts of it can't be read back from the disk. Don't count on this one.
 - **Failed**: it didn't get to the end. The reason is beside it, with the last backup that
   is still good.
-- **Stopped**: what it has stays, and **Go on** continues from there. After a day, the
-  database is read from the start again, so its tables belong together. The same
-  happens after a crash or a power cut.
+- **Stopped**: what it has stays, and **Go on** continues from there. If the
+  database was begun more than 15 minutes before, it is read from the start again, so
+  its tables belong together. The same happens after a crash or a power cut.
 
 ## What isn't in a backup
 
@@ -66,8 +132,8 @@ that came or went can be missing or be in it twice, and the backup says so.
 
 The app stops before the disk is full: it leaves 100 MB free. A backup that doesn't fit
 fails and the ones you have stay good. The same content is kept once, so ten backups of
-a site take little more than one. Nothing is deleted by itself: delete the ones you
-don't need.
+a site take little more than one. Without a schedule nothing is deleted by
+itself: delete the ones you don't need.
 
 If the folder is on a disk that isn't connected, the app says so and deletes nothing.
 Connect the disk and go on.
@@ -79,6 +145,7 @@ choose **Delete them too**.
 
 - The WP Sites HQ plugin on the site, in a version that can make backups. Basic mode
   can't.
-- This computer on and online. Backups start when you start them: there is no
-  schedule yet.
-- AI apps can't list, start, read or delete backups, and never see the recovery key.
+- This computer on and online, with WP Sites HQ open or in the tray.
+- AI apps can't list, start, skip, read or delete backups, and never see the recovery
+  key. When you confirm an update an AI app planned, the backup before it is made as you
+  set it, whatever the plan says.

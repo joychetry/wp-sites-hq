@@ -467,9 +467,14 @@ fn job_cancel(state: State<'_, AppCore>, id: i64) -> Res<Job> {
 
 /// The human confirmed these changes in the window: run them.
 #[tauri::command]
-async fn job_start(state: State<'_, AppCore>, title: String, changes: Vec<Change>) -> Res<Job> {
+async fn job_start(
+    state: State<'_, AppCore>,
+    title: String,
+    changes: Vec<Change>,
+    backup: Option<monks_core::backup::First>,
+) -> Res<Job> {
     core(&state)?
-        .start_job(&title, changes)
+        .start_job_backed(&title, changes, backup)
         .await
         .map_err(|e| e.to_string())
 }
@@ -1944,6 +1949,13 @@ fn main() {
             backups::backup_recovery_key,
             backups::backup_key_saved,
             backups::backup_choose_folder,
+            backups::backup_plan,
+            backups::backup_keep,
+            backups::backups_to_go,
+            backups::backups_keep,
+            backups::backups_before_update,
+            backups::backup_folder_open,
+            backups::backup_folder_take,
             site_check,
             site_open,
             site_set_group,

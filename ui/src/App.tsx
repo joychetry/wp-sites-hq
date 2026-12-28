@@ -315,6 +315,7 @@ export default function App({ open: opened }: { open?: Open }) {
     if (!scoped.some((s) => s.id === a.site_id)) guarded(() => setScope(""));
     if (a.kind === "broke") return openSite(a.site_id!);
     if (a.kind === "missed") return setSection("Updates");
+    if (a.kind === "backup") return setSection("Backups");
     setSection(a.kind === "vulnerability" ? "Security" : "Monitoring");
   };
   // A site from a list has nothing to renew yet: it is added for real by its first sign-in.

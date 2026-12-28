@@ -26,6 +26,7 @@ const GROUPS: [string, string[]][] = [
   ["Certificates and domains", ["certificate", "domain"]],
   ["Sign-in needed", ["sign_in"]],
   ["Updates", ["broke", "missed"]],
+  ["Backups", ["backup"]],
 ];
 
 const WEBHOOK = {

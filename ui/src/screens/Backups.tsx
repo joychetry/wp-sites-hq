@@ -3,8 +3,9 @@
 // nothing outside this window can.
 import "../styles/screens/backups.css";
 import { useEffect, useRef, useState } from "react";
-import { api, noTools, useBackups, type Backup, type BackupLook, type BackupNote, type Backups as All, type Site } from "../api";
-import { bySite, finished, lastGood, NEEDS_PLUGIN, OFFLINE_BACKUPS, onDisk, RESTORE_LATER, running, said, when, type SiteBackups } from "../backups";
+import { api, noTools, useBackups, type Backup, type BackupLook, type BackupNote, type BackupPlan, type Backups as All, type Site } from "../api";
+import { bySite, clock, finished, keepWords, lastGood, NEEDS_PLUGIN, OFFLINE_BACKUPS, onDisk, planWords, readWhole, RESTORE_LATER, running, said, WEEKDAYS, when, type SiteBackups } from "../backups";
+import { AskToDelete, OpenBackupFolder } from "../components/BackupFolder";
 import { Select } from "../components/controls";
 import { Empty, Progress, Skeleton, toast } from "../components/feedback";
 import { fileSize } from "../components/MediaPicker";
@@ -38,6 +39,7 @@ export function Backups({ sites, everySite = true, open, onAdd }: Props) {
   const [first, setFirst] = useState<{ site: Site | null } | null>(null);
   const [opened, setOpened] = useState<string | null>(open == null ? null : `s${open}`);
   const [key, setKey] = useState(false);
+  const [other, setOther] = useState(false);
 
   if (!data) {
     return (
@@ -86,6 +88,12 @@ export function Backups({ sites, everySite = true, open, onAdd }: Props) {
             }
           >
             <p>WP Sites HQ copies files and the database to this computer, encrypted. Nothing goes to us.</p>
+            <p>
+              Do you have backups from another computer?{" "}
+              <button type="button" className="link" onClick={() => setOther(true)}>
+                Open a backup folder
+              </button>
+            </p>
             {sites.length > 0 && !can.length && <p>{sites.every((s) => s.mode === "basic") ? NEEDS_PLUGIN : "Sign in to a site again, on Sites, to back it up."}</p>}
           </Empty>
         </section>
@@ -115,13 +123,13 @@ export function Backups({ sites, everySite = true, open, onAdd }: Props) {
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <Row key={r.key} row={r} ready={data.ready} onStart={start} onOpen={() => setOpened(r.key)} />
+                  <Row key={r.key} row={r} plan={data.plans.find((p) => p.site_id === r.site?.id)} ready={data.ready && !moves(data)} onStart={start} onOpen={() => setOpened(r.key)} />
                 ))}
               </tbody>
             </table>
             <p className="card-foot legend-foot" id="backups-legend">
               <span>
-                <b>Checked</b> means everything in the backup was read back from the disk. Size is the site&rsquo;s, before it is packed. Backups run while WP Sites HQ is open or in the tray.{" "}
+                <b>Checked</b> means everything in the backup was read back from the disk. <b>Complete</b> means nothing is missing, and what was new in it was read back when it was made. Size is the site&rsquo;s, before it is packed. Backups run while WP Sites HQ is open or in the tray. One that was missed is made once, when it is back.{" "}
                 {RESTORE_LATER}
               </span>
             </p>
@@ -131,14 +139,40 @@ export function Backups({ sites, everySite = true, open, onAdd }: Props) {
       {first && <FirstBackup site={first.site} sites={can} data={data} onChoose={chooseFolder} onClose={() => setFirst(null)} />}
       {sheet && <OneSite row={sheet} data={data} onStart={start} onClose={() => setOpened(null)} />}
       {key && <RecoveryKeySheet saved={data.key_saved_at != null} onClose={() => setKey(false)} />}
+      {other && <OpenBackupFolder onClose={() => setOther(false)} />}
     </Page>
   );
 }
 
+/** The folder itself is on its way to another place, and nothing else is done meanwhile. */
+const moves = (d: All) => d.busy.some((b) => b.doing === "move");
+
 function Callouts({ data, onKey, onFolder, onRetry }: { data: All; onKey: () => void; onFolder: () => void; onRetry: () => void }) {
   const offline = data.busy.some((b) => b.message === OFFLINE_BACKUPS);
+  const move = data.busy.find((b) => b.doing === "move");
+  const at = move && running(move);
   return (
     <>
+      {move && at && (
+        <section className="card bk-now" aria-label="Moving the backups">
+          <div>
+            <b role="status">{at.word.replace(/ \d+%$/, "")}</b>
+            <span className="dim-2">{at.detail}. The old folder is used until all of it is there.</span>
+            <Button small disabled={move.stopping} onClick={() => api.backupStop(move.id).catch(fail)}>
+              Stop
+            </Button>
+          </div>
+          <Progress label="Move" value={at.pct ?? 0} max={100} />
+        </section>
+      )}
+      {!move && data.message && (
+        <div className="callout danger" role="alert">
+          <Glyph name="alert" />
+          <span>
+            <b>The backups weren&rsquo;t moved.</b> {data.message}
+          </span>
+        </div>
+      )}
       {!data.ready && (
         <div className="callout danger bk-gone" role="alert">
           <Glyph name="folder" />
@@ -185,6 +219,7 @@ function Stats({ rows, data }: { rows: SiteBackups[]; data: All }) {
   const lately = rows.flatMap((r) => r.all).filter((b) => (b.ended_at ?? 0) > since);
   const done = lately.filter((b) => b.state === "complete").length;
   const bad = lately.filter((b) => b.state === "failed" || b.state === "incomplete").length;
+  const runs = data.busy.filter((b) => b.doing !== "move").length;
   const used = Object.values(data.used).reduce((a, b) => a + b, 0);
   return (
     <section className="stats bk-stats" aria-label="Your backups at a glance">
@@ -200,7 +235,7 @@ function Stats({ rows, data }: { rows: SiteBackups[]; data: All }) {
         <p className="stat-n">
           <strong>{done}</strong> done{bad > 0 && `, ${bad} failed`}
         </p>
-        <p className="stat-note">{data.busy.length ? `${data.busy.length} running now.` : "None running now."}</p>
+        <p className="stat-note">{runs ? `${runs} running now.` : "None running now."}</p>
       </div>
       <div className="stat">
         <h2 className="label">Space used</h2>
@@ -254,7 +289,7 @@ function State({ row }: { row: SiteBackups }) {
 /** "Back up now", or what goes on from the last try. */
 const startWord = (all: Backup[]) => (all[0]?.state === "failed" ? "Try again" : all[0]?.state === "stopped" ? "Go on" : "Back up now");
 
-function Row({ row: r, ready, onStart, onOpen }: { row: SiteBackups; ready: boolean; onStart: (s: Site) => void; onOpen: () => void }) {
+function Row({ row: r, plan, ready, onStart, onOpen }: { row: SiteBackups; plan?: BackupPlan; ready: boolean; onStart: (s: Site) => void; onOpen: () => void }) {
   const why = blocked(r.site);
   const last = r.all.find(finished);
   const word = startWord(r.all);
@@ -270,7 +305,10 @@ function Row({ row: r, ready, onStart, onOpen }: { row: SiteBackups; ready: bool
           </span>
         </span>
       </td>
-      <td>{last ? dayTime(last.started_at) : <span className="dim">None</span>}</td>
+      <td>
+        {last ? dayTime(last.started_at) : <span className="dim">None</span>}
+        {r.site && !(why && !plan) && <span className="sub">{plan ? planWords(plan) : "No schedule"}</span>}
+      </td>
       <td>{last ? fileSize(last.bytes) : <span className="dim">Not known</span>}</td>
       <td>{why && !r.all.length ? <span className="dim">{why}</span> : <State row={r} />}</td>
       <td className="act">
@@ -286,7 +324,7 @@ function Row({ row: r, ready, onStart, onOpen }: { row: SiteBackups; ready: bool
               </Button>
             )
           )}
-          {r.all.length > 0 && (
+          {(r.all.length > 0 || (r.site && !why)) && (
             <Button small arrow aria-label={`Open the backups of ${r.name}`} onClick={onOpen}>
               Open
             </Button>
@@ -343,9 +381,9 @@ function OneSite({ row: r, data, onStart, onClose }: { row: SiteBackups; data: A
       onClose={onClose}
       footer={
         <>
-          <span className="sum">{why ?? (data.ready ? "" : "The backup folder isn't there.")}</span>
+          <span className="sum">{why ?? (moves(data) ? "The backups are being moved." : data.ready ? "" : "The backup folder isn't there.")}</span>
           {!why && (
-            <Button kind="primary" disabled={!data.ready || !!r.busy} onClick={() => onStart(r.site!)}>
+            <Button kind="primary" disabled={!data.ready || !!r.busy || moves(data)} onClick={() => onStart(r.site!)}>
               {startWord(r.all)}
             </Button>
           )}
@@ -353,6 +391,7 @@ function OneSite({ row: r, data, onStart, onClose }: { row: SiteBackups; data: A
       }
     >
       <div className="bk-one">
+        {r.site && <Schedule key={r.site.id} site={r.site} data={data} why={why} />}
         {now && (
           <section className="bk-now" aria-label="Running now">
             <div>
@@ -374,11 +413,87 @@ function OneSite({ row: r, data, onStart, onClose }: { row: SiteBackups; data: A
           {r.all
             .filter((b) => b.id !== r.busy?.id || r.busy.doing === "check")
             .map((b, i) => (
-              <One key={b.id} b={b} all={r.all} busy={!!r.busy} ready={data.ready} onLeave={() => (left.current = i)} />
+              <One key={b.id} b={b} all={r.all} busy={!!r.busy} ready={data.ready && !moves(data)} onLeave={() => (left.current = i)} />
             ))}
         </ul>
       </div>
     </Sheet>
+  );
+}
+
+/** When this site is backed up by itself. Saved with a button: turning it on also deletes what is too old. */
+function Schedule({ site, data, why }: { site: Site; data: All; why: string | null }) {
+  const now = data.plans.find((p) => p.site_id === site.id);
+  const was: BackupPlan = now ?? { every: "off", hour: 2, weekday: 1 };
+  const [want, setWant] = useState<BackupPlan | null>(null);
+  const [ask, setAsk] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const plan = want ?? was;
+  const same = plan.every === was.every && (plan.every === "off" || (plan.hour === was.hour && (plan.every === "day" || plan.weekday === was.weekday)));
+  if (why && !now) return null;
+  const save = async (agreed: number | null) => {
+    setBusy(true);
+    try {
+      const n = agreed ?? (now || plan.every === "off" ? 0 : await api.backupsToGo({ id: site.id }));
+      if (agreed == null && n > 0) setAsk(n);
+      else {
+        await api.backupPlan(site.id, { every: plan.every, hour: plan.hour, weekday: plan.weekday }, n);
+        setAsk(null);
+        setWant(null);
+        toast(plan.every === "off" ? `${site.name} is backed up only when you start it.` : `${site.name}: ${planWords(plan).toLowerCase()}.`);
+      }
+    } catch (e) {
+      setAsk(null);
+      fail(e);
+    }
+    setBusy(false);
+  };
+  const off = busy || ask != null;
+  return (
+    <section className="bk-plan" aria-label="Schedule">
+      <div className="row">
+        <label className="field-label">
+          Back up by itself
+          <Select aria-label="Back up by itself" value={plan.every} disabled={off} onChange={(e) => setWant({ ...plan, every: e.target.value as BackupPlan["every"] })}>
+            <option value="off">Off</option>
+            <option value="day">Every day</option>
+            <option value="week">Every week</option>
+          </Select>
+        </label>
+        {plan.every === "week" && (
+          <label className="field-label">
+            On
+            <Select aria-label="On" value={String(plan.weekday)} disabled={off} onChange={(e) => setWant({ ...plan, weekday: Number(e.target.value) })}>
+              {WEEKDAYS.map((d, i) => (
+                <option key={d} value={String(i + 1)}>
+                  {d}
+                </option>
+              ))}
+            </Select>
+          </label>
+        )}
+        {plan.every !== "off" && (
+          <label className="field-label">
+            At
+            <Select aria-label="At" value={String(plan.hour)} disabled={off} onChange={(e) => setWant({ ...plan, hour: Number(e.target.value) })}>
+              {Array.from({ length: 24 }, (_, h) => (
+                <option key={h} value={String(h)}>
+                  {clock(h)}
+                </option>
+              ))}
+            </Select>
+          </label>
+        )}
+        <Button small disabled={same || off} onClick={() => save(null)}>
+          Save the schedule
+        </Button>
+      </div>
+      {ask != null && <AskToDelete n={ask} what="With a schedule, older ones go after the next complete backup." onNo={() => setAsk(null)} onYes={() => save(ask)} />}
+      <p className="dim-2">
+        {now?.next ? `Next: ${dayTime(now.next)}. ` : ""}
+        {plan.every === "off" ? "Backups you start yourself stay until you delete them." : `Kept: ${keepWords(data.keep)[0].toLowerCase()}${keepWords(data.keep).slice(1)}. You can change that in Settings.`}
+      </p>
+    </section>
   );
 }
 
@@ -404,9 +519,16 @@ function One({ b, all, busy, ready, onLeave }: { b: Backup; all: Backup[]; busy:
     <li>
       <div className="bk-top">
         <b>{at}</b>
-        <Status pill tone={s.tone}>
-          {s.word}
-        </Status>
+        <span className="row nowrap">
+          {b.keep && (
+            <Status pill tone="info">
+              Kept
+            </Status>
+          )}
+          <Status pill tone={s.tone}>
+            {s.word}
+          </Status>
+        </span>
       </div>
       <p className="dim-2">
         {WHY[b.why]}
@@ -418,7 +540,8 @@ function One({ b, all, busy, ready, onLeave }: { b: Backup; all: Backup[]; busy:
           <p>
             {finished(b) ? "This backup is deleted for good. " : "What it has so far is deleted. "}
             {all.length > 1 && "Your other backups of this site stay whole. "}
-            {b === lastGood(all) && "It is the newest complete one."}
+            {b === lastGood(all) && "It is the newest complete one. "}
+            {b.keep && "You marked it Keep."}
           </p>
           <div className="row">
             <Button small autoFocus onClick={() => setSure(false)}>
@@ -439,6 +562,10 @@ function One({ b, all, busy, ready, onLeave }: { b: Backup; all: Backup[]; busy:
               </Button>
               <Button small disabled={busy || !ready} aria-label={`Check the backup from ${at}`} onClick={() => api.backupCheck(b.id).catch(fail)}>
                 Check
+              </Button>
+              <Button small disabled={!ready} aria-pressed={b.keep} aria-label={`Keep the backup from ${at}`} data-tip={b.keep ? "It stays until you delete it. Press to let it go with the older ones." : "It is never deleted by itself."} onClick={() => api.backupKeep(b.id, !b.keep).catch(fail)}>
+                Keep
+                {b.keep && <Glyph name="check" />}
               </Button>
             </>
           )}
@@ -467,7 +594,7 @@ function One({ b, all, busy, ready, onLeave }: { b: Backup; all: Backup[]; busy:
             </div>
             <div>
               <dt>Read back</dt>
-              <dd>{b.checked_at ? dayTime(b.checked_at) : "Not yet"}</dd>
+              <dd>{!b.checked_at || !b.ended_at ? "Not on this computer yet" : readWhole(b) ? `All of it ${when(b.checked_at)}` : `New part ${when(b.ended_at)}, older parts ${when(b.checked_at)}`}</dd>
             </div>
           </dl>
           <h3>Not in it</h3>

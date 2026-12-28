@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::fake::{self, NOW, Trick};
 use super::keys::Kind;
@@ -11,12 +11,25 @@ use super::*;
 use crate::testsite::TestSite;
 use crate::{CredentialStore, Options};
 
-struct Setup {
-    home: tempfile::TempDir,
-    keychain: Arc<CredentialStore>,
-    site: TestSite,
-    clock: (crate::rules::Clock, Arc<Mutex<jiff::Zoned>>),
-    id: i64,
+pub(super) struct Setup {
+    pub(super) home: tempfile::TempDir,
+    pub(super) keychain: Arc<CredentialStore>,
+    pub(super) site: TestSite,
+    pub(super) clock: (crate::rules::Clock, Arc<Mutex<jiff::Zoned>>),
+    pub(super) id: i64,
+    /// Asked whether this computer is online: it isn't.
+    offline: String,
+}
+
+/// How long a test waits for something that always comes, also on a slow computer.
+pub(super) const PATIENCE: Duration = Duration::from_secs(120);
+
+/// An address that hangs up on everybody. A closed port would do too, but Windows tries one for two seconds each time.
+async fn nobody() -> String {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", l.local_addr().unwrap());
+    tokio::spawn(async move { while l.accept().await.is_ok() {} });
+    url
 }
 
 fn browser(url: &str) -> std::io::Result<()> {
@@ -26,7 +39,7 @@ fn browser(url: &str) -> std::io::Result<()> {
 }
 
 impl Setup {
-    async fn new() -> (Self, Arc<Core>) {
+    pub(super) async fn new() -> (Self, Arc<Core>) {
         let site = TestSite::start().await;
         site.state().backup = Some(fake::Site::default());
         let mut s = Self {
@@ -35,30 +48,40 @@ impl Setup {
             site,
             clock: crate::rules::Clock::fake("2027-03-01T10:00:00[UTC]"),
             id: 0,
+            offline: nobody().await,
         };
         let core = s.start().await;
         s.id = core.add_site_oauth(&s.site.url, browser).await.unwrap().id;
         (s, core)
     }
 
-    async fn start(&self) -> Arc<Core> {
+    pub(super) async fn start(&self) -> Arc<Core> {
         let opts = Options {
             keychain: Ok(self.keychain.clone()),
             clock: self.clock.0.clone(),
             feeds: crate::security::Feeds {
-                online: vec!["http://127.0.0.1:9/".into()],
+                online: vec![self.offline.clone()],
                 ..Default::default()
             },
             ..Default::default()
         };
-        Core::start(self.home.path(), opts).await.unwrap()
+        // The thread of a run that just ended can hold the app before this one a moment longer.
+        let since = Instant::now();
+        loop {
+            match Core::start(self.home.path(), opts.clone()).await {
+                Err(crate::CoreError::Lock(_)) if since.elapsed() < PATIENCE => {
+                    tokio::time::sleep(Duration::from_millis(10)).await
+                }
+                r => return r.unwrap(),
+            }
+        }
     }
 
-    fn fake(&self, f: impl FnOnce(&mut fake::Site)) {
+    pub(super) fn fake(&self, f: impl FnOnce(&mut fake::Site)) {
         f(self.site.state().backup.as_mut().unwrap());
     }
 
-    fn before(
+    pub(super) fn before(
         &self,
         f: impl FnMut(&mut fake::Site, &str, &serde_json::Value) -> Trick + Send + 'static,
     ) {
@@ -68,38 +91,75 @@ impl Setup {
         });
     }
 
-    fn later(&self, days: i64) {
+    pub(super) fn later(&self, days: i64) {
+        self.pass(days * 86_400);
+    }
+
+    fn pass(&self, seconds: i64) {
         use jiff::ToSpan;
         let mut now = self.clock.1.lock().unwrap();
-        *now = now.checked_add((days * 24).hours()).unwrap();
+        *now = now.checked_add(seconds.seconds()).unwrap();
+        self.fake(|f| f.now += seconds);
+    }
+
+    /// The next backup is stopped at the `n`th question for rows, and each question takes the site so many `seconds`.
+    fn stop_at(&self, core: &Arc<Core>, n: usize, seconds: i64) {
+        let (c, site) = (Arc::downgrade(core), self.id);
+        self.before(move |f, tool, _| {
+            if tool == "backup-read-rows" {
+                f.now += seconds;
+                if f.count(tool) == n {
+                    let core = c.upgrade().unwrap();
+                    let id = {
+                        let busy = core.backups.busy.lock().unwrap();
+                        let mut all = busy.values();
+                        all.find(|b| b.site_id == Some(site)).map(|b| b.id)
+                    };
+                    // Not while it is locked: the backup's own thread would panic on that, and end all tests.
+                    core.stop_backup(id.unwrap());
+                }
+            }
+            Trick::None
+        });
+    }
+
+    /// How many tables each question for rows asked for from their start.
+    fn begun(&self) -> Vec<usize> {
+        let mut all = vec![];
+        self.fake(|f| {
+            for (_, args) in f.calls.iter().filter(|c| c.0 == "backup-read-rows") {
+                let tables = args["tables"].as_array().unwrap().iter();
+                all.push(tables.filter(|t| t["after"].is_null()).count());
+            }
+        });
+        all
     }
 }
 
-async fn idle(core: &Core) {
-    for _ in 0..3000 {
-        if core.backups.busy.lock().unwrap().is_empty() {
+pub(super) async fn idle(core: &Core) {
+    idle_within(core, PATIENCE).await;
+}
+
+async fn idle_within(core: &Core, limit: Duration) {
+    let since = Instant::now();
+    loop {
+        // A copy: nothing may panic while it is locked, as the backup's own thread needs it to end.
+        let busy: Vec<Busy> = (core.backups.busy.lock().unwrap().values().cloned()).collect();
+        if busy.is_empty() {
             return;
         }
+        assert!(since.elapsed() < limit, "still busy: {busy:?}");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!(
-        "still busy: {:?}",
-        core.backups
-            .busy
-            .lock()
-            .unwrap()
-            .values()
-            .collect::<Vec<_>>()
-    );
 }
 
-async fn made(core: &Arc<Core>, site: i64) -> Backup {
+pub(super) async fn made(core: &Arc<Core>, site: i64) -> Backup {
     let id = core.back_up(site).unwrap();
     idle(core).await;
     core.backup_row(id).unwrap()
 }
 
-type Contents = (
+pub(super) type Contents = (
     BTreeMap<String, (Vec<u8>, i64, u32)>,
     BTreeMap<String, (String, String, u64)>,
 );
@@ -111,7 +171,7 @@ fn list_of(core: &Core, b: &Backup) -> (SiteStore, List) {
 }
 
 /// Every file and table as it comes out of the backup again.
-fn contents(core: &Core, b: &Backup) -> Contents {
+pub(super) fn contents(core: &Core, b: &Backup) -> Contents {
     let (mut store, list) = list_of(core, b);
     let mut read = |kind, pieces: &[store::Piece]| {
         let all = pieces
@@ -136,7 +196,7 @@ fn contents(core: &Core, b: &Backup) -> Contents {
     (files, tables.collect())
 }
 
-fn on_site(s: &Setup) -> Contents {
+pub(super) fn on_site(s: &Setup) -> Contents {
     let st = s.site.state();
     let site = st.backup.as_ref().unwrap();
     let files = site
@@ -160,6 +220,17 @@ fn notes_of(b: &Backup) -> Vec<(Level, &str)> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_test_that_gives_up_leaves_the_others_running() {
+    let (_s, core) = Setup::new().await;
+    let entry = new_busy(9, None, "check", String::new(), watch::channel(false).0);
+    core.backups.busy.lock().unwrap().insert(9, entry);
+    let c = core.clone();
+    let gave_up = tokio::spawn(async move { idle_within(&c, Duration::ZERO).await });
+    assert!(gave_up.await.unwrap_err().is_panic());
+    assert!(!core.backups.busy.is_poisoned());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_backup_holds_the_site_and_the_next_one_only_what_changed() {
     let (s, core) = Setup::new().await;
     let b = made(&core, s.id).await;
@@ -176,7 +247,6 @@ async fn a_backup_holds_the_site_and_the_next_one_only_what_changed() {
 
     s.fake(|f| {
         f.calls.clear();
-        f.now += 86_400;
         f.write("wp-content/uploads/new.jpg", vec![7; 100]);
         f.now += 10;
         f.files.remove("empty.txt");
@@ -202,6 +272,10 @@ async fn a_backup_holds_the_site_and_the_next_one_only_what_changed() {
     );
     // Older pieces weren't read again, and it says since when they were.
     assert_eq!(c.checked_at, b.checked_at);
+    // By hand all of it is.
+    core.check_backup(c.id).unwrap();
+    idle(&core).await;
+    assert_eq!(core.backup_row(c.id).unwrap().checked_at, c.ended_at);
     // After 30 days they are.
     s.later(31);
     let d = made(&core, s.id).await;
@@ -213,6 +287,47 @@ async fn a_backup_holds_the_site_and_the_next_one_only_what_changed() {
     core.delete_backup(d.id).unwrap();
     assert!(!std::path::Path::new(&d.folder).exists());
     assert!(core.backups().unwrap().backups.is_empty());
+}
+
+/// Only backups that share a part with it say when that part was read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_takes_no_time_from_one_it_shares_nothing_with() {
+    let (s, core) = Setup::new().await;
+    let a = made(&core, s.id).await;
+    // Every file and table is another one.
+    s.fake(|f| {
+        for (path, file) in &mut f.files {
+            file.data = format!("now {path}").into_bytes();
+            file.ctime += 1000;
+        }
+        let tables = f.tables.iter_mut();
+        tables.for_each(|(name, t)| t.rows = vec![format!("INSERT INTO `{name}` VALUES (1);\n")]);
+    });
+    s.later(1);
+    let b = made(&core, s.id).await;
+    assert_eq!(b.checked_at, b.ended_at, "nothing in it is old");
+    s.later(1);
+    core.check_backup(a.id).unwrap();
+    idle(&core).await;
+    let a = core.backup_row(a.id).unwrap();
+    assert!(a.checked_at > b.checked_at);
+    s.later(1);
+    let c = made(&core, s.id).await;
+    assert_eq!(c.checked_at, b.checked_at);
+    // Made in the same second as the one before, it still isn't one that was read whole.
+    let d = made(&core, s.id).await;
+    core.check_backup(d.id).unwrap();
+    idle(&core).await;
+    let e = made(&core, s.id).await;
+    assert!(e.checked_at < e.ended_at, "{e:?}");
+    // One nobody read here, as after taking over a folder: then all of it is.
+    // Nor is a time that is still to come one, from when the clock was wrong.
+    for at in ["NULL", "ended_at + 9999999"] {
+        core.db(|c| c.execute(&format!("UPDATE backups SET checked_at = {at}"), []))
+            .unwrap();
+        let f = made(&core, s.id).await;
+        assert_eq!(f.checked_at, f.ended_at, "{at}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -285,46 +400,93 @@ async fn killed_once_anywhere_it_still_equals_an_unbroken_one() {
     assert!(at > 30, "{at}");
 }
 
+/// Every row of the site says when it was written, so a mix of two times shows.
+fn write_rows(s: &Setup, time: &str) {
+    s.fake(|f| {
+        for (name, t) in &mut f.tables {
+            for (i, row) in t.rows.iter_mut().enumerate() {
+                *row = format!("INSERT INTO `{name}` VALUES ({i},'row {i} of the {time}');\n");
+            }
+        }
+    });
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn stopping_keeps_what_is_there_and_a_day_later_the_tables_start_over() {
+async fn stopping_keeps_what_is_there_and_a_quarter_of_an_hour_later_the_tables_start_over() {
+    // The tables begin 5 minutes into the run, which is stopped 10 minutes after that: the limit counts from their start.
+    for (id, wait, over) in [(1, 300, false), (2, 301, true), (3, -601, true)] {
+        let (s, core) = Setup::new().await;
+        write_rows(&s, "morning");
+        s.stop_at(&core, 3, 300);
+        let b = made(&core, s.id).await;
+        assert_eq!((b.id, b.state.as_str()), (1, "stopped"), "{id}");
+        assert!(core.check_backup(1).is_err(), "nothing to check yet");
+        let morning = on_site(&s);
+        write_rows(&s, "evening");
+        s.pass(wait);
+        s.before(|_, _, _| Trick::None);
+        let b = made(&core, s.id).await;
+        assert_eq!((b.id, b.state.as_str()), (1, "complete"), "{id}");
+        let (files, tables) = contents(&core, &b);
+        assert_eq!(files, on_site(&s).0, "{id}");
+        s.fake(|f| assert_eq!(f.count("backup-read-files"), 0, "{id}: no file twice"));
+        assert_eq!(s.begun()[0] == 11, over, "{id}: {:?}", s.begun());
+        if over {
+            assert_eq!(tables, on_site(&s).1, "{id}: all of one time");
+        } else {
+            assert_eq!(
+                tables["wp_users"], morning.1["wp_users"],
+                "{id}: it went on"
+            );
+        }
+    }
+}
+
+/// The limit is for what a run before left. The files of the run that goes on count, its own tables don't.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_that_take_long_age_the_tables_before_them() {
     let (s, core) = Setup::new().await;
-    let c = Arc::downgrade(&core);
-    s.before(move |f, tool, _| {
-        if tool == "backup-read-rows" && f.count(tool) == 3 {
-            c.upgrade().unwrap().stop_backup(1);
-        }
-        Trick::None
-    });
-    let b = made(&core, s.id).await;
-    assert_eq!((b.id, b.state.as_str()), (1, "stopped"));
-    assert!(core.check_backup(1).is_err(), "nothing to check yet");
-    // The same day: no file twice, and the tables go on.
-    s.before(|_, _, _| Trick::None);
-    let b = made(&core, s.id).await;
-    assert_eq!((b.id, b.state.as_str()), (1, "complete"));
-    assert_eq!(contents(&core, &b), on_site(&s));
-    s.fake(|f| {
-        assert_eq!(f.count("backup-read-files"), 0);
-        let first = f.calls.iter().find(|c| c.0 == "backup-read-rows").unwrap();
-        assert!(first.1["tables"].as_array().unwrap().len() < 11);
-    });
-    // Two days: rows of then and now don't mix.
-    let c = Arc::downgrade(&core);
-    s.before(move |f, tool, _| {
-        if tool == "backup-read-rows" && f.count(tool) == 3 {
-            c.upgrade().unwrap().stop_backup(2);
-        }
-        Trick::None
-    });
+    s.stop_at(&core, 3, 0);
     assert_eq!(made(&core, s.id).await.state, "stopped");
-    s.later(2);
-    s.before(|_, _, _| Trick::None);
-    let b = made(&core, s.id).await;
-    assert_eq!((b.id, b.state.as_str()), (2, "complete"));
-    s.fake(|f| {
-        let first = f.calls.iter().find(|c| c.0 == "backup-read-rows").unwrap();
-        assert_eq!(first.1["tables"].as_array().unwrap().len(), 11);
+    s.fake(|f| f.write("wp-content/uploads/new.jpg", vec![7; 100]));
+    s.before(|f, tool, _| {
+        if tool == "backup-read-files" {
+            f.now += 1000;
+        }
+        Trick::None
     });
+    assert_eq!(made(&core, s.id).await.state, "complete");
+    assert_eq!(s.begun()[0], 11);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_database_stopped_again_and_again_still_ends_and_takes_no_more_room() {
+    let (whole, core) = Setup::new().await;
+    let unbroken = made(&core, whole.id).await;
+    let (s, core) = Setup::new().await;
+    // Each answer takes longer than the limit, and so does each stop.
+    for n in [6, 2, 4, 3] {
+        s.stop_at(&core, n, 1000);
+        assert_eq!(made(&core, s.id).await.state, "stopped");
+        assert_eq!(s.begun()[0], 11);
+    }
+    s.stop_at(&core, usize::MAX, 1000);
+    let b = made(&core, s.id).await;
+    assert_eq!((b.id, b.state.as_str()), (1, "complete"), "{}", b.message);
+    assert_eq!(contents(&core, &b), on_site(&s));
+    let begun = s.begun();
+    assert_eq!(
+        begun.iter().filter(|n| **n == 11).count(),
+        1,
+        "over once, then on to the end: {begun:?}"
+    );
+    // The notes and packs of five runs, but no row twice.
+    let packs = |b: &Backup| -> u64 {
+        let dir = std::path::Path::new(&b.folder).join("packs");
+        let all = std::fs::read_dir(dir).unwrap();
+        all.map(|e| e.unwrap().metadata().unwrap().len()).sum()
+    };
+    assert_eq!(packs(&b), packs(&unbroken));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -452,7 +614,7 @@ async fn a_site_that_only_fails_ends_it_and_says_where() {
 #[tokio::test(flavor = "multi_thread")]
 async fn offline_waits_and_does_not_count() {
     let (s, core) = Setup::new().await;
-    // Nothing else answers either: the address that tells is closed.
+    // Nothing else answers either: the address that tells hangs up.
     let mut n = 0;
     s.before(move |_, tool, _| {
         n += usize::from(tool == "backup-read-files");
@@ -752,6 +914,7 @@ async fn a_damaged_part_is_found_told_and_not_used_again() {
     );
     let c = made(&core, s.id).await;
     assert_eq!((c.state.as_str(), c.damaged), ("complete", false));
+    assert_eq!(c.checked_at, c.ended_at, "the damaged ones say nothing");
     core.check_backup(c.id).unwrap();
     idle(&core).await;
     assert!(!core.backup_row(c.id).unwrap().damaged);
@@ -815,7 +978,7 @@ async fn the_key_is_made_once_and_kept() {
     // It opens what is on the disk by itself.
     let b = core.backup_row(1).unwrap();
     let other = Arc::new(BackupKey::from_recovery(&key).unwrap());
-    SiteStore::open(std::path::Path::new(&b.folder), other)
+    SiteStore::open(std::path::Path::new(&b.folder), other, "me")
         .unwrap()
         .read_list(&b.list)
         .unwrap();
@@ -851,6 +1014,9 @@ async fn agents_get_nothing_of_backups_and_the_recovery_key_is_nowhere_else() {
     said.push(serde_json::to_string(&core.activity_log(None).unwrap()).unwrap());
     said.push(serde_json::to_string(&core.backups().unwrap()).unwrap());
     let name = core.site(s.id).unwrap().name;
+    // As it is in JSON, where each `\` of Windows is two.
+    let folder = serde_json::to_string(&b.folder).unwrap();
+    let folder = folder.trim_matches('"');
     for method in crate::ipc::SOCKET_METHODS.iter().chain(&[
         "backups.list",
         "backup.start",
@@ -873,7 +1039,7 @@ async fn agents_get_nothing_of_backups_and_the_recovery_key_is_nowhere_else() {
                 Err(e) => e.to_string(),
             };
             assert!(
-                !got.contains(&b.folder) && !got.contains(&b.list),
+                !got.contains(folder) && !got.contains(&b.folder) && !got.contains(&b.list),
                 "{method}: {got}"
             );
             said.push(got);
@@ -942,7 +1108,6 @@ async fn a_folder_with_a_persons_files_gets_one_of_its_own() {
     // There are backups in it now.
     assert!(core.set_backup_folder(&core.home.join("nowhere")).is_err());
     let other = tempfile::tempdir().unwrap();
-    assert!(core.set_backup_folder(other.path()).is_err());
     // Gone, it can be another one; the old backups are remembered.
     std::fs::rename(&own, picked.path().join("away")).unwrap();
     core.set_backup_folder(other.path()).unwrap();

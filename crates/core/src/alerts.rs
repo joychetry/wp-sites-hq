@@ -39,6 +39,7 @@ pub struct Notices {
     pub certificate: bool,
     pub domain: bool,
     pub sign_in: bool,
+    pub backup: bool,
 }
 
 impl Default for Notices {
@@ -49,6 +50,7 @@ impl Default for Notices {
             certificate: true,
             domain: true,
             sign_in: true,
+            backup: true,
         }
     }
 }
@@ -61,6 +63,7 @@ impl Notices {
             "certificate" => self.certificate,
             "domain" => self.domain,
             "sign_in" => self.sign_in,
+            "backup" => self.backup,
             _ => true,
         }
     }
@@ -124,7 +127,7 @@ pub(crate) fn count(n: usize, one: &str) -> String {
 }
 
 /// "25 minutes", "2 hours", "3 days".
-fn lasted(secs: i64) -> String {
+pub(crate) fn lasted(secs: i64) -> String {
     let secs = secs.max(0) as usize;
     match secs {
         0..60 => "less than a minute".into(),
@@ -346,6 +349,18 @@ fn problems(c: &Connection, now: i64) -> rusqlite::Result<Vec<Problem>> {
                 tidy(&title, 100)
             ),
             since: r.get(2)?,
+        });
+    }
+    for t in crate::backup::plan::troubles(c, now)? {
+        out.push(Problem {
+            key: t.key,
+            kind: "backup",
+            site: t.site,
+            severity: "warning",
+            stage: 0,
+            title: t.title,
+            body: tidy(&t.body, 400),
+            since: t.since,
         });
     }
     // Refused for good, so it stopped by itself. Turned off by a person, it has no error.
@@ -575,7 +590,7 @@ fn words(told: &[(Row, String)], first: bool) -> Option<Notice> {
         _ => r.title.clone(),
     };
     let line = |a: &(Row, String)| match &*a.0.kind {
-        "down" | "sign_in" => title(a),
+        "down" | "sign_in" | "backup" => title(a),
         _ if a.1.is_empty() => title(a),
         _ => format!("{} ({})", title(a), a.1),
     };

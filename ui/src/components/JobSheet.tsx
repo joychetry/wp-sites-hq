@@ -2,7 +2,10 @@
 // Every change goes the same way (plan 5.7): choose what changes on which site,
 // review it, then watch it run, site by site.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, isQueued, oldPlugin, useJob, type Change, type JobItem, type Site, type SiteInventory } from "../api";
+import { api, isQueued, oldPlugin, useBackups, useJob, type BackupFirst, type Backups, type Change, type JobItem, type Site, type SiteInventory } from "../api";
+import { backedUpFirst } from "../backups";
+import { FIRST } from "./BackupFolder";
+import { Select } from "./controls";
 import { toast } from "./feedback";
 import { Button, Details, Glyph, type GlyphName } from "./ui";
 import { Sheet } from "./Sheet";
@@ -104,14 +107,54 @@ export function checksLine(sites: Site[]): string {
   return `Each site's home page is checked before and after, and the pages you added on ${with_.length} of ${sites.length} sites.`;
 }
 
+type First = { data: Backups | null; first: BackupFirst; setFirst: (f: BackupFirst) => void };
+
+/** Puts new code on the site. */
+const isUpdate = ({ change: { action: a } }: PlanRow) => UPDATES.includes(a.do) || (a.do === "install_zip" && !!a.overwrite);
+
+/** Which sites are backed up before their updates, and the choice for this once. */
+function BackupLine({ on, data, first, setFirst }: First & { on: Site[] }) {
+  const can = on.filter((s) => s.mode !== "basic");
+  if (!data || can.length === 0) return null;
+  const will = backedUpFirst(can, data, first);
+  const none = can.filter((s) => !data.backups.some((b) => b.site_id === s.id) && !will.includes(s));
+  return (
+    <div className="jobbackup">
+      <Glyph name="history" />
+      <div>
+        <p role="status">
+          {will.length === 0
+            ? first === "never"
+              ? "No site is backed up first."
+              : none.length === can.length
+                ? `${can.length === 1 ? `${can[0].name} has` : "These sites have"} no backups, so none is made first.`
+                : `${can.length === 1 ? `${can[0].name} has` : "The sites you back up have"} a complete backup of the last 24 hours.`
+            : `${will.length === 1 ? `${will[0].name} is` : `${will.length} sites are`} backed up first. If that fails, ${will.length === 1 ? "it isn't" : "that site isn't"} updated.`}
+        </p>
+        <label className="row">
+          <span>Back up first</span>
+          <Select aria-label="Back up first" className="sm" value={first} onChange={(e) => setFirst(e.target.value as BackupFirst)}>
+            {FIRST.map(([v, words]) => (
+              <option key={v} value={v}>
+                {v === "never" ? "Not this time" : words}
+              </option>
+            ))}
+          </Select>
+        </label>
+      </div>
+    </div>
+  );
+}
+
 /** Under the review's list: what is checked, and what can't be put back. */
-function Checks({ rows, sites, onShowOld }: { rows: PlanRow[]; sites: Site[]; onShowOld?: () => void }) {
-  const updates = rows.filter(({ change: { action: a } }) => UPDATES.includes(a.do) || (a.do === "install_zip" && a.overwrite));
+function Checks({ rows, sites, onShowOld, backup }: { rows: PlanRow[]; sites: Site[]; onShowOld?: () => void; backup: First }) {
+  const updates = rows.filter(isUpdate);
   const on = sites.filter((s) => updates.some((r) => r.change.site_id === s.id));
   if (on.length === 0) return null;
   const old = on.filter((s) => oldPlugin(s) && updates.some((r) => r.change.site_id === s.id && r.change.action.do !== "update_core"));
   return (
     <div className="jobchecks">
+      <BackupLine on={on} {...backup} />
       <p>
         <Glyph name="shield" />
         <span>{checksLine(on)}</span>
@@ -215,6 +258,8 @@ export function JobSheet({ state, inventory, sites = [], onShowOld, onClose, onB
   const [jobId, setJobId] = useState<number | null>(fromPlan ? null : state.jobId);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const { data: backups } = useBackups();
+  const [first, setFirst] = useState<BackupFirst | null>(null);
   const chosen = rows.filter((_, i) => picked.has(i) && !isHeld(i));
   const bySite = useMemo(() => bySiteOf(rows, (i) => !isHeld(i)), [rows, inventory]);
   // One change of a site that has to wait makes the site's others wait, so their order stays.
@@ -234,11 +279,11 @@ export function JobSheet({ state, inventory, sites = [], onShowOld, onClose, onB
       return next;
     });
 
-  const start = async (changes: Change[], title: string) => {
+  const start = async (changes: Change[], title: string, backup?: BackupFirst) => {
     setBusy(true);
     setError(null);
     try {
-      const job = await api.startJob(title, changes);
+      const job = await api.startJob(title, changes, backup);
       setJobId(job.id);
       setStep("progress");
     } catch (e) {
@@ -328,7 +373,7 @@ export function JobSheet({ state, inventory, sites = [], onShowOld, onClose, onB
               kind={danger ? "danger" : "primary"}
               arrow={!danger}
               disabled={busy || chosen.length === 0}
-              onClick={() => start(chosen.map((r) => r.change), title)}
+              onClick={() => start(chosen.map((r) => r.change), title, first ?? undefined)}
             >
               {busy ? "Starting…" : nothing ? "Nothing to run" : confirmLabel}
             </Button>
@@ -413,7 +458,7 @@ export function JobSheet({ state, inventory, sites = [], onShowOld, onClose, onB
             </section>
           ))}
           <OnHold rows={held} />
-          <Checks rows={chosen} sites={sites} onShowOld={onShowOld} />
+          <Checks rows={chosen} sites={sites} onShowOld={onShowOld} backup={{ data: backups, first: first ?? backups?.first ?? "day", setFirst }} />
         </div>
       )}
     </Sheet>
@@ -425,7 +470,7 @@ type ProgressProps = {
   title: string;
   pick: boolean;
   onClose: () => void;
-  onRetry: (changes: Change[], title: string) => void;
+  onRetry: (changes: Change[], title: string, backup?: BackupFirst) => void;
 };
 
 function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
@@ -443,6 +488,7 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
   // Nothing runs until the window opens.
   const idle = queued.length > 0 && !items.some((i) => i.state === "running" || (i.state === "waiting" && !isQueued(i)));
   const [asking, setAsking] = useState(false);
+  const [without, setWithout] = useState(false);
   const [busy, setBusy] = useState(false);
   const act = async (what: () => Promise<unknown>) => {
     setBusy(true);
@@ -454,6 +500,8 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
   // An update that is installed but broke a page can't be tried again; its row has the way out.
   const again = failed.filter((i) => i.site_id != null && !i.landed);
   const retry = over && again.length > 0;
+  // Their backup failed, so they never ran. A person may do without one.
+  const bare = over ? items.filter((i) => i.no_backup && i.site_id != null) : [];
   const summary = !job
     ? "Starting…"
     : over
@@ -488,7 +536,7 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
       footer={
         <>
           <span className="grow" />
-          <Button kind={over && !retry ? "primary" : undefined} onClick={onClose}>
+          <Button kind={over && !retry && !bare.length ? "primary" : undefined} onClick={onClose}>
             {over ? "Close" : "Hide this panel"}
           </Button>
           {queued.length > 0 && !over && (
@@ -498,6 +546,14 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
               </Button>
               <Button kind="primary" disabled={busy} onClick={() => setAsking(true)}>
                 Run now
+              </Button>
+            </>
+          )}
+          {bare.length > 0 && (
+            <>
+              <Button onClick={() => setWithout(true)}>Run without a backup</Button>
+              <Button kind={retry ? undefined : "primary"} arrow onClick={() => onRetry(bare.map((i) => ({ site_id: i.site_id!, action: i.action })), `Try again: ${title}`)}>
+                Back up and try again
               </Button>
             </>
           )}
@@ -557,7 +613,7 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
               ? [i.to_version && `now ${i.to_version}`, i.message !== "Done." && i.message]
               : i.state === "failed" || i.state === "rolled_back" || i.state === "skipped"
                 ? [raw ? plainReason(i) : i.message]
-                : [(i.state === "running" || isQueued(i)) && i.message, i.held && `Won't run: ${i.held.reason}`, i.from_version && i.to_version && `${i.from_version} → ${i.to_version}`];
+                : [(i.state === "running" || i.state === "waiting") && i.message, i.held && `Won't run: ${i.held.reason}`, i.from_version && i.to_version && `${i.from_version} → ${i.to_version}`];
           return (
             <li key={i.id} className={i.state}>
               <Glyph name={STATE_ICON[i.state]} />
@@ -601,6 +657,25 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
           );
         })}
       </ul>
+      {without && (
+        <Sheet
+          dialog
+          title="Run without a backup?"
+          onClose={() => setWithout(false)}
+          footer={
+            <>
+              <Button onClick={() => setWithout(false)}>Don&rsquo;t run it</Button>
+              <Button kind="danger" onClick={() => onRetry(bare.map((i) => ({ site_id: i.site_id!, action: i.action })), title, "never")}>
+                Run without a backup
+              </Button>
+            </>
+          }
+        >
+          <p>
+            {plural(bare.length, "change")} on {plural(new Set(bare.map((i) => i.site_id)).size, "site")} will run with no fresh backup. A plugin or theme that breaks the site is put back; WordPress itself and changes to the database are not.
+          </p>
+        </Sheet>
+      )}
       {asking && queued.length > 0 && (
         <Sheet
           dialog

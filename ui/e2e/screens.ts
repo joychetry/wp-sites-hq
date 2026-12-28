@@ -26,6 +26,25 @@ const backupsOf = (site: string) => async (page: Page) => {
   await page.getByRole("button", { name: `Open the backups of ${site}` }).click();
   await page.getByRole("dialog").waitFor();
 };
+const backupSettings = async (page: Page) => {
+  await nav("Settings")(page);
+  await page.getByRole("heading", { name: "Backups" }).evaluate((h) => h.scrollIntoView({ block: "start" }));
+};
+/** A backup folder of another computer, and what this key opens of it. */
+const otherFolder = (key?: string) => async (page: Page) => {
+  await backupSettings(page);
+  await page.getByRole("button", { name: "Open a backup folder" }).click();
+  if (!key) return page.getByRole("dialog").locator(".skel").waitFor({ state: "detached" });
+  await page.getByRole("textbox", { name: "Recovery key" }).fill(key);
+  await page.getByRole("button", { name: "Open with this key" }).click();
+  await (key === "WRONG" ? page.getByRole("alert") : page.getByRole("list", { name: "Sites the key opens" })).waitFor();
+};
+const updateAll = async (page: Page, run = false) => {
+  await nav("Updates")(page);
+  await page.getByRole("button", { name: /^Update all/ }).click();
+  await page.getByRole("button", { name: /^Review/ }).click();
+  if (run) await page.getByRole("button", { name: /^Update \d+ now/ }).click();
+};
 /** The first backup of all, at what it would hold. */
 const firstBackup = (answers = true) => async (page: Page) => {
   await nav("Backups")(page);
@@ -528,7 +547,7 @@ export const SCREENS: Screen[] = [
     ...(f === "autostart" ? [{ name: "settings-autostart", fixture: f, open: nav("Settings") }] : [{ name: `overview-${f}`, fixture: f }, { name: `sites-${f}`, fixture: f, open: nav("Sites") }]),
   ]),
   { name: "backups", open: nav("Backups") },
-  ...["running", "offline", "gone", "key", "none", "error", "loading"].map((f): Screen => ({ name: `backups-${f}`, fixture: `bk-${f}`, open: nav("Backups") })),
+  ...["running", "offline", "moving", "move-failed", "gone", "key", "none", "error", "loading"].map((f): Screen => ({ name: `backups-${f}`, fixture: `bk-${f}`, open: nav("Backups") })),
   { name: "backups-no-sites", fixture: "empty", open: nav("Backups") },
   { name: "backups-site", open: backupsOf("MC A") },
   { name: "backups-site-inside", open: (page) => backupsOf("MC A")(page).then(() => page.getByRole("button", { name: /^What’s in it/ }).last().click()).then(() => page.getByText("wp-content/cache").scrollIntoViewIfNeeded()) },
@@ -542,7 +561,46 @@ export const SCREENS: Screen[] = [
   { name: "backups-first-where", fixture: "bk-none", open: (page) => firstBackup()(page).then(() => page.getByRole("button", { name: "Next" }).click()) },
   { name: "backups-first-key", fixture: "bk-none", open: firstKey },
   { name: "backups-recovery-key", fixture: "bk-key", open: (page) => nav("Backups")(page).then(() => page.getByRole("button", { name: "Save the recovery key" }).click()).then(() => page.getByRole("group", { name: "Recovery key" }).waitFor()) },
-  { name: "backups-settings", open: (page) => nav("Settings")(page).then(() => page.getByRole("heading", { name: "Backups" }).evaluate((h) => h.scrollIntoView({ block: "start" }))) },
+  { name: "backups-settings", open: backupSettings },
+  { name: "backups-schedule-off", fixture: "bk-ask", open: backupsOf("MC A") },
+  { name: "backups-schedule-week", open: backupsOf("Portfolio") },
+  { name: "backups-schedule-ask", fixture: "bk-ask", open: async (page) => {
+    await backupsOf("MC A")(page);
+    await choose(page.getByRole("combobox", { name: "Back up by itself" }), { value: "day" });
+    await page.getByRole("button", { name: "Save the schedule" }).click();
+    await page.getByRole("alertdialog").waitFor();
+  } },
+  { name: "backups-schedule-never", fixture: "bk-ask", open: backupsOf("Portfolio") },
+  { name: "backups-site-moving", fixture: "bk-moving", open: backupsOf("MC A") },
+  { name: "backups-move", open: (page) => backupSettings(page).then(() => page.getByRole("button", { name: "Move to another folder" }).click()) },
+  { name: "backups-settings-moving", fixture: "bk-moving", open: backupSettings },
+  { name: "backups-settings-ask", fixture: "bk-ask", open: async (page) => {
+    await backupSettings(page);
+    await page.getByRole("spinbutton", { name: /^Every backup of the last/ }).fill("2");
+    await page.getByRole("button", { name: "Save the numbers" }).click();
+    await page.getByRole("alertdialog").scrollIntoViewIfNeeded();
+  } },
+  { name: "backups-before-update", open: async (page) => {
+    await backupSettings(page);
+    await choose(page.getByRole("combobox", { name: "Back up a site before it is updated" }), { value: "always" });
+    await page.getByText("Also sites that were never backed up.").scrollIntoViewIfNeeded();
+  } },
+  { name: "backups-other-locked", fixture: "bk-other", open: otherFolder() },
+  { name: "backups-other-wrong", fixture: "bk-other", open: otherFolder("WRONG") },
+  { name: "backups-other-part", fixture: "bk-other", open: otherFolder("DEMO") },
+  { name: "backups-other-all", fixture: "bk-other-all", open: otherFolder("DEMO") },
+  { name: "backups-other-mine", fixture: "bk-other-mine", open: otherFolder() },
+  { name: "backups-other-none", fixture: "bk-other-none", open: otherFolder() },
+  { name: "backups-review", open: (page) => updateAll(page).then(() => page.getByRole("combobox", { name: "Back up first" }).scrollIntoViewIfNeeded()) },
+  { name: "backups-review-never", open: async (page) => {
+    await updateAll(page);
+    await choose(page.getByRole("combobox", { name: "Back up first" }), { value: "never" });
+    await page.getByText("No site is backed up first.").scrollIntoViewIfNeeded();
+  } },
+  { name: "backups-job-first", fixture: "bk-job-first", open: (page) => updateAll(page, true).then(() => page.getByText("Backing up the site first.").waitFor()) },
+  { name: "backups-job-none", fixture: "bk-job-none", open: (page) => updateAll(page, true).then(() => page.getByRole("button", { name: "Back up and try again" }).waitFor()) },
+  { name: "backups-job-without", fixture: "bk-job-none", open: (page) => updateAll(page, true).then(() => page.getByRole("button", { name: "Run without a backup" }).click()) },
+  { name: "backups-alerts", fixture: "bk-alerts", open: alerts },
   { name: "backups-sites-remove", open: async (page) => {
     await nav("Sites")(page);
     await page.getByRole("button", { name: "Remove from WP Sites HQ" }).click();

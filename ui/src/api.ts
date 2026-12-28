@@ -195,7 +195,7 @@ export type AppSettings = {
   agentedseo: boolean;
   auto_update: boolean;
   /** Which kinds a desktop notice is shown for. Off: listed under Alerts, not told. */
-  notices: { down: boolean; vulnerability: boolean; certificate: boolean; domain: boolean; sign_in: boolean };
+  notices: { down: boolean; vulnerability: boolean; certificate: boolean; domain: boolean; sign_in: boolean; backup: boolean };
   /** Days a new version waits before it is run, 0 to 30. */
   update_wait: number;
   /** Fixes for known vulnerabilities wait too. */
@@ -205,7 +205,7 @@ export type AppSettings = {
 /** One problem from when it opened to when it was over. The words are the core's own. */
 export type Alert = {
   id: number;
-  /** down, vulnerability, certificate, domain or sign_in; a newer core may know more. */
+  /** down, vulnerability, certificate, domain, sign_in or backup; a newer core may know more. */
   kind: string;
   site_id: number | null;
   site: string | null;
@@ -248,10 +248,14 @@ export type Backup = {
   new_bytes: number;
   started_at: number;
   ended_at: number | null;
-  /** Everything in it was read back then or later. */
+  /** Every part of it was read back then or later. Before `ended_at`: only its new part was read when it was made. null: not known. */
   checked_at: number | null;
   /** Parts of it didn't read back. */
   damaged: boolean;
+  /** You marked it: it is never deleted by itself. */
+  keep: boolean;
+  /** This computer's clock and the site's didn't agree, so its date may be wrong. */
+  odd_clock: boolean;
   notes: BackupNote[];
   /** Why it failed. */
   message: string;
@@ -260,12 +264,28 @@ export type Backup = {
 export type BackupBusy = {
   id: number;
   site_id: number | null;
-  doing: "waiting" | "start" | "list" | "files" | "rows" | "again" | "save" | "check";
+  doing: "waiting" | "start" | "list" | "files" | "rows" | "again" | "save" | "check" | "move";
   done: number;
   total: number;
   /** Why it waits. */
   message: string;
   stopping: boolean;
+  scheduled: boolean;
+};
+/** When a site is backed up by itself. weekday: 1 is Monday, only for "week". */
+export type BackupPlan = { every: "off" | "day" | "week"; hour: number; weekday: number };
+/** How many stay: all of so many days, then one a week and one a month; those from before an update for so many days. */
+export type BackupKeep = { days: number; weeks: number; months: number; updates: number };
+/** Before an update: without a complete backup of the last 24 hours, always, or never. */
+export type BackupFirst = "day" | "always" | "never";
+/** A backup folder of another computer, as far as its key opens it. */
+export type OpenedBackups = {
+  folder: string;
+  sites: { name: string; url: string; opens: boolean; backups: { started_at: number; complete: boolean; bytes: number }[] }[];
+  /** Backups that don't open though their site does. */
+  unreadable: number;
+  /** It is the one WP Sites HQ uses already. */
+  mine: boolean;
 };
 export type Backups = {
   folder: string;
@@ -280,6 +300,11 @@ export type Backups = {
   /** Newest first. */
   backups: Backup[];
   busy: BackupBusy[];
+  plans: (BackupPlan & { site_id: number; next: number | null })[];
+  keep: BackupKeep;
+  first: BackupFirst;
+  /** Why the folder wasn't moved the last time. */
+  message: string;
   /** Bytes on the disk by site folder. */
   used: Record<string, number>;
 };
@@ -435,6 +460,8 @@ export type JobItem = {
   queued_for?: number | null;
   /** An update rule holds it as things are now: it would not run. */
   held?: Held | null;
+  /** Not run, as the backup before it failed. */
+  no_backup?: boolean;
 };
 
 export type Job = {
@@ -756,8 +783,18 @@ export const api = {
   backupDelete: (id: number) => invoke<void>("backup_delete", { id }),
   recoveryKey: () => invoke<string>("backup_recovery_key"),
   recoveryKeySaved: () => invoke<void>("backup_key_saved"),
-  /** Opens the system's folder dialog; false when it was closed. */
+  /** Opens the system's folder dialog; false when it was closed. The backups there are move to it. */
   backupChooseFolder: () => invoke<boolean>("backup_choose_folder"),
+  /** `agreed`: how many the person knows will be deleted. With more than that nothing is saved. */
+  backupPlan: (id: number, plan: BackupPlan, agreed: number) => invoke<void>("backup_plan", { id, plan, agreed }),
+  backupKeep: (id: number, on: boolean) => invoke<void>("backup_keep", { id, on }),
+  /** How many would be deleted with these numbers, or if this site had a schedule. */
+  backupsToGo: (what: { keep?: BackupKeep; id?: number }) => invoke<number>("backups_to_go", what),
+  backupsKeep: (keep: BackupKeep, agreed: number) => invoke<void>("backups_keep", { keep, agreed }),
+  backupsBeforeUpdate: (first: BackupFirst) => invoke<void>("backups_before_update", { first }),
+  /** Without a key it asks for the folder (null when that was closed); with one it opens the same folder. */
+  openBackupFolder: (key?: string) => invoke<OpenedBackups | null>("backup_folder_open", { key }),
+  takeOverBackups: () => invoke<void>("backup_folder_take"),
   check: (id?: number) => invoke<void>("site_check", { id }),
   open: (id: number) => invoke<void>("site_open", { id }),
   setGroup: (id: number, group: string | null) => invoke<Site>("site_set_group", { id, group }),
@@ -781,7 +818,8 @@ export const api = {
   /** `site`: the link came from that site, so it must point at it. */
   openLink: (url: string, site?: number) => invoke<void>("link_open", { url, site }),
   jobs: () => invoke<Job[]>("jobs_list"),
-  startJob: (title: string, changes: Change[]) => invoke<Job>("job_start", { title, changes }),
+  /** `backup`: before an update; without it as Settings say. */
+  startJob: (title: string, changes: Change[], backup?: BackupFirst) => invoke<Job>("job_start", { title, changes, backup }),
   job: (id: number) => invoke<Job>("job_get", { id }),
   postTypes: (id: number) => read<PostType[]>("content_types", { id }),
   posts: (id: number, query: Query) => invoke<Listing>("content_list", { id, query }),
