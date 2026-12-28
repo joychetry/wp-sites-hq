@@ -2003,6 +2003,8 @@ fn main() {
             backups::restore_keep,
             backups::restore_discard,
             backups::restore_undo_look,
+            backups::restore_undo_files,
+            backups::restore_undo_look_stop,
             site_check,
             site_open,
             site_set_group,

@@ -304,13 +304,33 @@ pub async fn restore_discard(state: State<'_, AppCore>, id: i64) -> Res<()> {
     core(&state)?.discard_restore(id).map_err(|e| e.to_string())
 }
 
-/// What the site got since the switch, which Undo loses, and what Undo leaves as it is.
+/// What the site got since the switch, which Undo loses.
 #[tauri::command]
 pub async fn restore_undo_look(state: State<'_, AppCore>, id: i64) -> Res<UndoLook> {
     core(&state)?
         .look_at_undo(id)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// What changed since the switch, which Undo leaves as it is. `since`: as `restore_undo_look` said.
+#[tauri::command]
+pub async fn restore_undo_files(
+    state: State<'_, AppCore>,
+    id: i64,
+    since: i64,
+) -> Res<Vec<String>> {
+    core(&state)?
+        .look_at_undo_files(id, since)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// End either of the two.
+#[tauri::command]
+pub fn restore_undo_look_stop(state: State<'_, AppCore>, id: i64) -> Res<()> {
+    core(&state)?.stop_undo_look(id);
+    Ok(())
 }
 
 #[cfg(test)]

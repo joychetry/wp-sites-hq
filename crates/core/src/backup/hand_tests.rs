@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::fake::{self, Knock};
 use super::restore::{IN_THE_WAY, What};
 use super::restore_tests::{Now, Shop, now};
-use super::run_tests::{Setup, idle, made};
+use super::run_tests::{PATIENCE, Setup, idle, made};
 use super::*;
 use crate::sites::Health;
 
@@ -191,7 +191,8 @@ async fn a_site_that_is_down_comes_back_through_a_file() {
     assert!(r.until > t.core.now() + 23 * 3600);
     let undo = t.core.look_at_undo(h.id).await.unwrap();
     assert_eq!(undo.gained.unwrap().posts, 1);
-    assert_eq!(undo.changed.unwrap(), Vec::<String>::new());
+    let files = t.core.look_at_undo_files(h.id, undo.since).await.unwrap();
+    assert_eq!(files, Vec::<String>::new());
     t.s.fake(|f| assert!(f.calls.iter().all(|c| c.0 == "backup-start")));
 
     h.done(Core::undo_restore).await;
@@ -544,7 +545,8 @@ async fn a_typed_password_is_only_in_memory_and_goes_with_every_request() {
     h.agree_to(look).await;
     h.is("check", "ready", "");
     t.is(&with_login(&t.good), "restored");
-    h.done(Core::undo_restore).await;
+    // Its look lists the files through the restore file too.
+    super::restore_tests::undone_while_it_looks(&t.s, &t.core, h.id, "files").await;
     t.is(&t.bad, "undone");
     t.s.fake(|f| {
         assert!(f.bodies.len() > 20);
@@ -934,4 +936,16 @@ async fn each_question_waits_over_a_restart() {
     }
     was_at_it("");
     h.is("begin", "stopped", "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_site_that_never_answers_is_not_waited_for_long() {
+    let t = Shop::new().await;
+    let patience = std::time::Duration::from_millis(300);
+    t.core.backups.test.lock().unwrap().asked_for = Some(patience);
+    let _go = t.s.site.hold("backup-start");
+    let look = tokio::time::timeout(PATIENCE, t.core.look_at_restore(t.backup)).await;
+    let look = look.expect("a person can go on").unwrap();
+    assert!(look.by_hand, "with a file");
+    assert_eq!(look.reason, "The site didn't answer within 2 minutes.");
 }

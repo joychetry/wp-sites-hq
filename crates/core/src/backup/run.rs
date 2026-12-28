@@ -154,6 +154,11 @@ impl Asking {
         self.stop = stay.subscribe();
     }
 
+    /// From now on this stops it.
+    pub(super) fn stopped_by(&mut self, stop: watch::Receiver<bool>) {
+        self.stop = stop;
+    }
+
     pub(super) async fn stopped(&mut self) {
         let _ = self.stop.wait_for(|s| *s).await;
     }
@@ -277,9 +282,15 @@ impl Asking {
             core.mcp_reply(&site, Grant::Operator, "tools/call", params, Retry::Write)
                 .await
         });
+        let mut task = task;
         let got = tokio::select! {
-            _ = self.stop.wait_for(|s| *s) => return Err(Fault::End(End::Stopped)),
-            r = task => r.map_err(|_| Fault::End(End::Killed))?,
+            _ = self.stop.wait_for(|s| *s) => {
+                if self.quick {
+                    tokio::spawn(give_up(self.core.clone(), id, task));
+                }
+                return Err(Fault::End(End::Stopped));
+            }
+            r = &mut task => r.map_err(|_| Fault::End(End::Killed))?,
         };
         let reply = match got {
             Ok(r) => r,
@@ -345,6 +356,15 @@ impl Asking {
         }
         Ok(out)
     }
+}
+
+/// End a task that asks a site, so that it doesn't take a place from what a person wants now. Never in the middle of a
+/// renewal of the sign-in: that would end the sign-in.
+pub(super) async fn give_up<T>(core: Arc<Core>, site: i64, task: tokio::task::JoinHandle<T>) {
+    let locks = [Grant::Operator, Grant::Agent].map(|g| core.refresh_lock(site, g));
+    let _still = (locks[0].lock().await, locks[1].lock().await);
+    task.abort();
+    let _ = task.await;
 }
 
 /// The site's own no, which asking again doesn't change.

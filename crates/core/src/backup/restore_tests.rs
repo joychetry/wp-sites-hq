@@ -1099,7 +1099,10 @@ async fn it_names_the_administrators_who_come_back() {
 async fn undo_names_what_it_leaves_and_waits_for_an_update() {
     let t = Shop::new().await;
     let id = t.begun().await;
-    let changed = async || t.core.look_at_undo(id).await.unwrap().changed.unwrap();
+    let changed = async || {
+        let since = t.core.look_at_undo(id).await.unwrap().since;
+        t.core.look_at_undo_files(id, since).await.unwrap()
+    };
     assert!(changed().await.is_empty(), "{:?}", changed().await);
     t.s.fake(|f| {
         f.now += 60;
@@ -1135,4 +1138,128 @@ async fn undo_names_what_it_leaves_and_waits_for_an_update() {
     t.core.undo_restore(id).unwrap();
     idle(&t.core).await;
     assert_eq!(t.row(id).state, "undone");
+}
+
+async fn until(what: impl Fn() -> bool) {
+    let since = Instant::now();
+    while !what() {
+        assert!(since.elapsed() < PATIENCE, "it never came to that");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
+/// Undo is pressed while the site is at `what` for somebody who looks at what the undo would lose.
+pub(super) async fn undone_while_it_looks(
+    s: &Setup,
+    core: &Arc<Core>,
+    id: i64,
+    what: &'static str,
+) {
+    let go = s.site.hold(what);
+    // Twice, as when the dialog is opened again: what was given up holds no place.
+    let looks = [0, 1].map(|_| {
+        let c = core.clone();
+        tokio::spawn(async move {
+            let look = c.look_at_undo(id).await?;
+            c.look_at_undo_files(id, look.since).await
+        })
+    });
+    until(|| s.site.state().held > 0).await;
+    s.fake(|f| f.calls.clear());
+    core.undo_restore(id).unwrap();
+    for l in looks {
+        let said = tokio::time::timeout(PATIENCE, l).await;
+        let said = said.expect("the look ends though the site hasn't answered");
+        assert_eq!(said.unwrap().unwrap_err().to_string(), "Stopped.", "{what}");
+    }
+    if !what.starts_with("backup-") {
+        // The file does one thing at a time. The undo waits that out and says nothing of it.
+        until(|| s.site.state().said_busy > 3).await;
+        assert_eq!(core.restore_row(id).unwrap().state, "running");
+        go.send_replace(true);
+    }
+    idle(core).await;
+    let r = core.restore_row(id).unwrap();
+    assert_eq!((&*r.state, &*r.message), ("undone", ""), "{what}");
+    s.fake(|f| assert_eq!(f.count("backup-list-files"), 0, "{what}: it still looks"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_ends_the_look_and_waits_for_nothing_else() {
+    let t = Shop::new().await;
+    for what in ["state", "backup-list-files", "stays"] {
+        let id = t.begun().await;
+        t.s.fake(|f| {
+            f.now += 60;
+            f.write("notes.txt", b"2".to_vec());
+        });
+        undone_while_it_looks(&t.s, &t.core, id, what).await;
+        t.nothing_left();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_look_that_is_closed_ends_and_opens_no_new_file() {
+    let t = Shop::new().await;
+    let id = t.begun().await;
+    let go = t.s.site.hold("state");
+    let c = t.core.clone();
+    let look = tokio::spawn(async move { c.look_at_undo(id).await });
+    until(|| t.s.site.state().held > 0).await;
+    t.core.stop_undo_look(id);
+    let said = tokio::time::timeout(PATIENCE, look).await.expect("it ends");
+    assert_eq!(said.unwrap().unwrap_err().to_string(), "Stopped.");
+    assert_eq!(t.state(id), ("check".into(), "ready".into()));
+    drop(go);
+
+    // A new one could come after the one an undo made meanwhile, and take its place.
+    t.s.fake(|f| f.door = None);
+    let begun = |t: &Shop| {
+        let mut n = 0;
+        t.s.fake(|f| n = f.count("restore-begin"));
+        n
+    };
+    let before = begun(&t);
+    assert!(t.core.look_at_undo(id).await.is_err());
+    assert_eq!(begun(&t), before);
+    t.core.undo_restore(id).unwrap();
+    idle(&t.core).await;
+    assert_eq!(t.row(id).state, "undone");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_does_not_wait_for_the_check_of_a_broken_site() {
+    let t = Shop::new().await;
+    for what in ["home", "get-site-snapshot", "state"] {
+        // Steps before it ask for the state too.
+        let home = t.s.site.hold("home");
+        let id = t.start();
+        until(|| t.s.site.state().held > 0).await;
+        assert_eq!(t.state(id).0, "check", "{what}");
+        let go = match what {
+            "home" => home,
+            _ => {
+                let go = t.s.site.hold(what);
+                home.send_replace(true);
+                until(|| t.s.site.state().held > 0).await;
+                go
+            }
+        };
+        t.core.undo_restore(id).unwrap();
+        // Everything is back while the site still doesn't answer, but for the one thing the file is at.
+        until(|| {
+            let mut back = 0;
+            let busy = t.s.site.state().said_busy > 3;
+            t.s.fake(|f| back = f.knocks.iter().filter(|k| *k == "undo").count());
+            back > 1 || busy
+        })
+        .await;
+        go.send_replace(true);
+        idle(&t.core).await;
+        assert_eq!(t.row(id).state, "undone", "{what}: {}", t.row(id).message);
+        t.is(&t.bad, what);
+        t.nothing_left();
+        t.s.fake(|f| f.knocks.clear());
+        t.s.site.state().said_busy = 0;
+    }
 }

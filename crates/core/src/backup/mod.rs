@@ -199,6 +199,9 @@ pub struct Busy {
     folder: String,
     #[serde(skip)]
     stop: watch::Sender<bool>,
+    /// A restore that looks at the site after the switch: a person doesn't want to wait for that and undoes it.
+    #[serde(skip)]
+    undo: watch::Sender<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -240,6 +243,8 @@ pub(crate) struct Backups {
     said: Mutex<String>,
     /// A folder of another computer a person looks at.
     opened: Mutex<Option<opened::Found>>,
+    /// What ends a look at a site that a person waits for: by the place its restore has among what is busy.
+    looks: Mutex<HashMap<i64, watch::Sender<bool>>>,
     /// Logins of databases that were typed in, by restore. Nowhere else.
     typed: Mutex<HashMap<i64, restore::hand::Typed>>,
     #[cfg(test)]
@@ -252,6 +257,8 @@ pub(crate) struct Backups {
 struct Hooks {
     /// The app is killed when this many more notes are saved.
     die_after: Option<u32>,
+    /// How long a person waits for a site that may be broken.
+    asked_for: Option<std::time::Duration>,
     /// The disk is full after so many more bytes.
     room: Option<u64>,
 }
@@ -267,6 +274,7 @@ impl Default for Backups {
             choosing: Default::default(),
             said: Default::default(),
             opened: Default::default(),
+            looks: Default::default(),
             typed: Default::default(),
             #[cfg(test)]
             test: Default::default(),
@@ -639,11 +647,16 @@ impl Core {
             struct Over(Arc<Core>, i64);
             impl Drop for Over {
                 fn drop(&mut self) {
-                    self.0.backups.busy.lock().unwrap().remove(&self.1);
+                    let was = self.0.backups.busy.lock().unwrap().remove(&self.1);
                     *self.0.backups.used.lock().unwrap() = None;
                     self.0.backups_changed();
+                    // Pressed in the moment the check was over.
+                    if was.is_some_and(|b| *b.undo.borrow()) {
+                        let _ = self.0.undo_restore(-self.1);
+                    }
                 }
             }
+            let _in = runtime.enter();
             let _over = Over(core, id);
             runtime.block_on(work);
         });
@@ -661,6 +674,24 @@ impl Core {
         if now || told.is_none_or(|t| t.elapsed().as_millis() >= 500) {
             *told = Some(Instant::now());
             self.backups_changed();
+        }
+    }
+
+    /// Begin to look at something. A look at the same that still goes on ends.
+    fn begin_look(&self, id: i64) -> watch::Receiver<bool> {
+        let (stop, stopped) = watch::channel(false);
+        let mut looks = self.backups.looks.lock().unwrap();
+        looks.retain(|_, l| !l.is_closed());
+        if let Some(old) = looks.insert(id, stop) {
+            old.send_replace(true);
+        }
+        stopped
+    }
+
+    /// Nobody waits for this look any more.
+    fn end_look(&self, id: i64) {
+        if let Some(l) = self.backups.looks.lock().unwrap().remove(&id) {
+            l.send_replace(true);
         }
     }
 
@@ -1005,5 +1036,6 @@ fn new_busy(
         scheduled: false,
         folder,
         stop,
+        undo: watch::channel(false).0,
     }
 }

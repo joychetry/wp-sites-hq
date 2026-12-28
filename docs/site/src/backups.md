@@ -76,9 +76,11 @@ Open a site under **Backups** and choose **Restore** beside a complete backup.
    - **Keep it** deletes what was there before the restore. What was new or changed
      since the backup is lost for good.
    - **Undo the restore** puts back what the restore replaced, as it was right before.
-     The app first says what is new or changed since the restore, because that goes, and
+     The app says what is new or changed since the restore, because that goes, and
      what else changed, because that stays: a plugin that was updated since keeps its
-     new version. Files that were deleted since aren't noticed.
+     new version. Files that were deleted since aren't noticed. Counting that takes a
+     large or slow site minutes. You don't have to wait for it: the button works at once,
+     also while the app is still checking the restored site.
    - If you do nothing and the site was fine, the restore is kept after 24 hours. The app
      asks the site first, and says so if it doesn't confirm it.
 

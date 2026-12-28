@@ -204,12 +204,14 @@ test.each([
 });
 
 test("Undo names what is lost, Keep it asks once more, and each says how it ended", async () => {
-  answers.restore_undo_look = { gained: { ...GAINED, posts: 1, media: 1, changed: 1, comments: 0, orders: 2 }, changed: ["the plugin shop", "files in uploads"] };
+  answers.restore_undo_look = { gained: { ...GAINED, posts: 1, media: 1, changed: 1, comments: 0, orders: 2 }, since: 77 };
+  answers.restore_undo_files = ["the plugin shop", "files in uploads"];
   const ready = restore({ step: "check", state: "ready", switched_at: NOW });
   const d = await strip(ready);
   press(d, "Undo the restore");
   expect(await within(d).findByText("New or changed since the restore, and gone for good: 2 orders, 1 new post or page, 1 new media file and 1 changed post, page or media file.")).toBeInTheDocument();
-  expect(d).toHaveTextContent("Changed since the restore, and left as it is now: the plugin shop, files in uploads.");
+  expect(await within(d).findByText("Changed since the restore, and left as it is now: the plugin shop, files in uploads.")).toBeInTheDocument();
+  expect(calls("restore_undo_files")).toEqual([{ id: 3, since: 77 }]);
   expect(d).toHaveTextContent(UNCOUNTED);
   expect(calls("restore_undo")).toEqual([]);
   press(d, "Back");
@@ -220,6 +222,62 @@ test("Undo names what is lost, Keep it asks once more, and each says how it ende
   await now([{ ...ready, state: "kept", ended_at: NOW }]);
   expect(await screen.findByText("Shop stays as it was restored.")).toBeInTheDocument();
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("Undo can be pressed at once, and what is known comes in part by part", async () => {
+  let count!: (v: unknown) => void, files!: (v: unknown) => void;
+  answers.restore_undo_look = new Promise((ok) => (count = ok));
+  answers.restore_undo_files = new Promise((ok) => (files = ok));
+  const ready = restore({ step: "check", state: "ready" });
+  const d = await strip(ready);
+  press(d, "Undo the restore");
+  const undo = within(d).getByRole("button", { name: "Undo the restore" });
+  const said = () => within(d).getAllByRole("status").map((e) => e.textContent);
+  expect(undo).toBeEnabled();
+  const regions = within(d).getAllByRole("status");
+  expect(said()).toEqual(["Still counting what is new since the restore. You can undo without waiting: what is new is lost then.", ""]);
+  await act(async () => count({ gained: { ...GAINED, comments: 0 }, since: 77 }));
+  expect(said()).toEqual(["New or changed since the restore, and gone for good: 3 orders.", "Still looking for files that changed since the restore. Undo leaves those as they are."]);
+  await act(async () => files([]));
+  expect(said()[1]).toBe("No other files changed since the restore.");
+  // Each part changes in a place that was there before, and nobody is moved.
+  expect(within(d).getAllByRole("status")).toEqual(regions);
+  expect(within(d).getByRole("button", { name: "Back" })).toHaveFocus();
+  fireEvent.click(undo);
+  expect(calls("restore_undo")).toEqual([{ id: 3 }]);
+});
+
+test("the look before an undo ends with the undo, with Back and with the dialog", async () => {
+  answers.restore_undo_look = new Promise(() => {});
+  const d = await strip(restore({ step: "check", state: "ready" }));
+  const ended = () => calls("restore_undo_look_stop").length;
+  press(d, "Undo the restore");
+  press(d, "Back");
+  expect(ended()).toBe(1);
+  press(d, "Undo the restore");
+  press(d, "Undo the restore");
+  expect([ended(), calls("restore_undo").length]).toEqual([2, 1]);
+  expect(calls("restore_undo_files")).toEqual([]);
+  // It couldn't be begun, so the question stands again.
+  await now([restore({ step: "undo", state: "running", busy: busy("undo") })]);
+  await now([restore({ step: "check", state: "ready" })]);
+  press(d, "Undo the restore");
+  fireEvent.click(within(d).getAllByRole("button", { name: "Close" })[0]);
+  expect(ended()).toBe(3);
+});
+
+test("a restored site that is still being checked can be undone", async () => {
+  answers.restore_undo_look = { gained: { ...GAINED, comments: 0 }, since: 77 };
+  answers.restore_undo_files = [];
+  const d = await strip(restore({ step: "check", busy: busy("check", { total: 0 }) }));
+  press(d, "Undo the restore");
+  expect(d).toHaveTextContent("still being checked. You can undo without waiting");
+  expect(calls("restore_undo_look")).toEqual([]);
+  // The check is over: the question stays, and now the site can be asked.
+  await now([restore({ step: "check", state: "ready" })]);
+  expect(await within(d).findByText(/gone for good: 3 orders/)).toBeInTheDocument();
+  press(d, "Undo the restore");
+  expect(calls("restore_undo")).toEqual([{ id: 3 }]);
 });
 
 test("what couldn't be counted is said, not hidden", async () => {

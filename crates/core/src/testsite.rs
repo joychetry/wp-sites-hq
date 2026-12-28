@@ -31,6 +31,13 @@ pub struct State {
     pub base: String,
     /// The connector's backup tools, and what they read.
     pub backup: Option<crate::backup::fake::Site>,
+    /// The answer to this tool, restore step or "home" waits until the test lets it go.
+    holds: Vec<(&'static str, tokio::sync::watch::Receiver<bool>)>,
+    /// So many answers waited.
+    pub held: usize,
+    /// The restore file is at a request, so it does no other, and how often it said so.
+    at_work: bool,
+    pub said_busy: usize,
     pub refreshes: usize,
     pub revoked: usize,
     pub refresh: Refresh,
@@ -231,6 +238,10 @@ impl Default for State {
         Self {
             base: String::new(),
             backup: None,
+            holds: vec![],
+            held: 0,
+            at_work: false,
+            said_busy: 0,
             refreshes: 0,
             revoked: 0,
             refresh: Refresh::Normal,
@@ -383,6 +394,15 @@ pub struct TestSite {
 }
 
 impl TestSite {
+    /// Answers to `what` wait from now on, until this says true or goes away.
+    pub fn hold(&self, what: &'static str) -> tokio::sync::watch::Sender<bool> {
+        let (go, gate) = tokio::sync::watch::channel(false);
+        let mut s = self.state();
+        s.holds = vec![(what, gate)];
+        s.held = 0;
+        go
+    }
+
     pub async fn start() -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -928,6 +948,7 @@ async fn revoke(Ax(s): Ax<Shared>, Form(f): Form<HashMap<String, String>>) -> Re
 }
 
 async fn home(Ax(s): Ax<Shared>, Query(q): Query<HashMap<String, String>>) -> Response {
+    held(&s, "home").await;
     let mut s = s.lock().unwrap();
     if s.backup.as_ref().is_some_and(|b| b.maintenance) {
         return (StatusCode::SERVICE_UNAVAILABLE, "Briefly unavailable").into_response();
@@ -977,6 +998,18 @@ fn hang_up() -> ! {
     std::panic::resume_unwind(Box::new("hang up"))
 }
 
+async fn held(s: &Shared, name: &str) {
+    let gate = {
+        let mut s = s.lock().unwrap();
+        let gate = s.holds.iter().find(|h| h.0 == name).map(|h| h.1.clone());
+        s.held += usize::from(gate.is_some());
+        gate
+    };
+    if let Some(mut g) = gate {
+        let _ = g.wait_for(|go| *go).await;
+    }
+}
+
 /// A restore file, while there is one of that name.
 async fn restore_file(
     Ax(s): Ax<Shared>,
@@ -984,6 +1017,18 @@ async fn restore_file(
     headers: axum::http::HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
+    let ask: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+    if std::mem::replace(&mut s.lock().unwrap().at_work, true) {
+        s.lock().unwrap().said_busy += 1;
+        return Json(json!({ "error": "busy", "at": "", "number": 0 })).into_response();
+    }
+    // A task of its own: like PHP it goes on when whoever asked is gone.
+    let site = s.clone();
+    let work = tokio::spawn(async move {
+        held(&site, ask["do"].as_str().unwrap_or_default()).await;
+        site.lock().unwrap().at_work = false;
+    });
+    let _ = work.await;
     let (status, said) = {
         let mut s = s.lock().unwrap();
         let base = s.base.clone();
@@ -1056,6 +1101,7 @@ fn bearer(s: &mut State, h: &HeaderMap) -> Option<u32> {
 }
 
 async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, Json(req): Json<serde_json::Value>) -> Response {
+    held(&s, req["params"]["name"].as_str().unwrap_or_default()).await;
     let mut s = s.lock().unwrap();
     if s.backup.as_ref().is_some_and(|b| b.maintenance) {
         return (StatusCode::SERVICE_UNAVAILABLE, "Briefly unavailable").into_response();

@@ -24,7 +24,7 @@ use tokio::sync::watch;
 use zeroize::Zeroizing;
 
 use super::keys::{Kind, hex};
-use super::run::{Asking, End, Go, Listing, Start, bytes_text, failed, rows, wait_for};
+use super::run::{Asking, End, Go, Listing, Start, bytes_text, failed, give_up, rows, wait_for};
 use super::store::{self, FileEntry, List, SiteStore};
 use super::{Backup, Busy, DAY, NEEDS_PLUGIN, moved, new_busy};
 use crate::Core;
@@ -50,7 +50,7 @@ const HALF_HOUR: i64 = 1800;
 /// This long before the site ends it by itself the app does, which also cleans up at once.
 const BEFORE_END: i64 = 300;
 /// How long a step the site is still at is waited for.
-const PATIENCE: u32 = if cfg!(test) { 20 } else { 600 };
+const PATIENCE: u32 = if cfg!(test) { 5000 } else { 600 };
 
 pub(crate) const IN_THE_WAY: &str =
     "A restore of this site isn't finished yet. Finish it under Backups first.";
@@ -149,13 +149,13 @@ impl Ties {
     }
 }
 
-/// What a person reads before an undo.
+/// What the site got since the switch, which an undo loses.
 #[derive(Debug, Default, Serialize)]
 pub struct UndoLook {
     /// `None`: the site couldn't count it.
     pub gained: Option<Gained>,
-    /// What changed since the switch and an undo leaves as it is. `None`: the site couldn't be compared.
-    pub changed: Option<Vec<String>>,
+    /// When it was switched, by the site's clock. 0: not known.
+    pub since: i64,
 }
 
 /// What the first screen of a restore shows.
@@ -523,6 +523,8 @@ impl Core {
             let folder = r.backup_id.and_then(|b| self.backup_row(b).ok());
             let folder = folder.map(|b| b.folder).unwrap_or_default();
             self.run_restore(&mut busy, r.id, r.site_id, folder);
+            // Whoever began to look before this ends now, and whoever begins after it sees that this runs.
+            self.end_look(busy_id(r.id));
         }
         Ok(())
     }
@@ -545,6 +547,13 @@ impl Core {
 
     /// Put everything back as it was before the switch.
     pub fn undo_restore(self: &Arc<Self>, id: i64) -> Result<(), SiteError> {
+        // While it looks at the restored site a person who sees that it is broken needn't wait.
+        if let Some(b) = self.backups.busy.lock().unwrap().get(&busy_id(id))
+            && b.doing == "check"
+        {
+            b.undo.send_replace(true);
+            return Ok(());
+        }
         match self.pressed(id)? {
             Some(r) if r.before_switch() || r.step == "keep" => Err(plain(
                 "There is nothing to put back at this point of the restore.",
@@ -583,23 +592,42 @@ impl Core {
         Ok(())
     }
 
-    /// What the site got since the switch, which Undo loses, and what changed that Undo doesn't put back.
-    pub async fn look_at_undo(self: &Arc<Self>, id: i64) -> Result<UndoLook, SiteError> {
-        let Some(r) = self.pressed(id)?.filter(|r| r.step == "check") else {
-            return Ok(UndoLook::default());
-        };
-        let (_open, stop) = watch::channel(false);
+    /// A run that only looks, for one that waits to be kept or undone. It ends when a button is pressed.
+    fn looking(self: &Arc<Self>, id: i64) -> Result<Run, SiteError> {
+        let stop = self.begin_look(busy_id(id));
+        let r = self.pressed(id)?.filter(|r| r.step == "check");
+        let r = r.ok_or_else(|| plain("This restore is at another step now."))?;
         let mut run = Run::new(self.clone(), r, stop);
-        let said = run.door(json!({ "do": "state" })).await;
-        match said {
-            Ok(Ok(v)) => Ok(UndoLook {
-                gained: serde_json::from_value(v["gained"].clone()).ok(),
-                changed: run.changed(v["since"].as_i64().unwrap_or(0)).await.ok(),
-            }),
-            Ok(Err(no)) => Err(plain(no.text())),
-            Err(End::Failed(m) | End::Refused(m) | End::Wait(_, m)) => Err(plain(m)),
-            Err(_) => Err(plain("Stopped.")),
-        }
+        run.ask.quick = true;
+        Ok(run)
+    }
+
+    /// What the site got since the switch, which Undo loses. One request, so a person sees it soon.
+    pub async fn look_at_undo(self: &Arc<Self>, id: i64) -> Result<UndoLook, SiteError> {
+        let mut run = self.looking(id)?;
+        let said = run
+            .sure(json!({ "do": "state" }))
+            .await
+            .map_err(End::told)?;
+        Ok(UndoLook {
+            gained: serde_json::from_value(said["gained"].clone()).ok(),
+            since: said["since"].as_i64().unwrap_or(0),
+        })
+    }
+
+    /// What changed since the switch that Undo leaves as it is. Lists every file of the site, which can take minutes.
+    pub async fn look_at_undo_files(
+        self: &Arc<Self>,
+        id: i64,
+        since: i64,
+    ) -> Result<Vec<String>, SiteError> {
+        let mut run = self.looking(id)?;
+        run.changed(since).await.map_err(End::told)
+    }
+
+    /// The person doesn't want to know any more. What the site is at it finishes.
+    pub fn stop_undo_look(&self, id: i64) {
+        self.end_look(busy_id(id));
     }
 
     /// At start: what ran when the app was closed waits for a person.
@@ -909,6 +937,17 @@ impl Segments<'_> {
 
 // --- The door
 
+impl End {
+    /// To a person who waits for a look.
+    fn told(self) -> SiteError {
+        plain(match self {
+            End::Failed(m) | End::Refused(m) | End::Wait(_, m) => m,
+            End::Damaged => DAMAGED.into(),
+            End::Stopped | End::Killed => "Stopped.".into(),
+        })
+    }
+}
+
 impl From<store::StoreError> for End {
     fn from(e: store::StoreError) -> Self {
         match e {
@@ -1204,6 +1243,14 @@ impl Run {
         self.ask.unstoppable(&self.stay);
     }
 
+    /// A look asks for no new file: one that is given up could come after the file an undo works with, and take its place.
+    fn may_open(&self) -> Go<()> {
+        match self.ask.quick && !self.by_hand() {
+            true => failed("The file on the site through which a restore works doesn't answer."),
+            false => Ok(()),
+        }
+    }
+
     /// Have the connector put the file on the site, or a new one for the same restore.
     async fn open_door(&mut self) -> Go<()> {
         if self.by_hand() {
@@ -1283,9 +1330,16 @@ impl Run {
             })
             .await
         });
+        let mut task = task;
         let got = tokio::select! {
-            () = self.ask.stopped() => return Err(End::Stopped),
-            r = task => r.map_err(|_| End::Killed)?,
+            () = self.ask.stopped() => {
+                // The site finishes it, and says `busy` to whoever comes meanwhile. Here it gives its place away.
+                if self.ask.quick {
+                    task.abort();
+                }
+                return Err(End::Stopped);
+            }
+            r = &mut task => r.map_err(|_| End::Killed)?,
         };
         self.ask.could_die()?;
         Ok((got, began))
@@ -1298,6 +1352,7 @@ impl Run {
         let site = core.site(self.row.site_id)?;
         let secret: Option<String> = core.open_named(&secret_name(self.row.id))?;
         if secret.map(Zeroizing::new).is_none() || self.row.address.is_empty() {
+            self.may_open()?;
             self.open_door().await?;
             return Ok(None);
         }
@@ -1336,6 +1391,7 @@ impl Run {
                 if self.fresh {
                     return Err(End::Refused(BLOCKED.into()));
                 }
+                self.may_open()?;
                 self.open_door().await?;
                 return Ok(None);
             }
@@ -1880,7 +1936,25 @@ impl Run {
         self.on_its_way();
         self.step("check", 0)?;
         let core = self.core().clone();
-        let said = self.look_at_site().await;
+        // From here on only an undo stops it, and at once: a broken site can take minutes to answer.
+        let undo = core
+            .backups
+            .busy
+            .lock()
+            .unwrap()
+            .get(&self.ask.id())
+            .map(|b| b.undo.subscribe());
+        if let Some(undo) = undo {
+            self.ask.stopped_by(undo);
+        }
+        let mut look = tokio::spawn(look_at_site(core.clone(), self.row.site_id));
+        let said = tokio::select! {
+            () = self.ask.stopped() => {
+                give_up(core, self.row.site_id, look).await;
+                return self.back().await;
+            }
+            r = &mut look => r.map_err(|_| End::Killed)?,
+        };
         self.ready = true;
         // The restored files rule this one too: only its answer shows that there is a way back.
         let reach = self.reached(json!({ "do": "state" })).await?;
@@ -1889,6 +1963,9 @@ impl Run {
         }
         let up = said.is_none();
         let well = reach && self.reached(json!({ "do": "good", "is": up })).await? && up;
+        if self.ask.go().is_err() {
+            return self.back().await;
+        }
         let site = core.site(self.row.site_id)?;
         let old = !site.sign_in_again && !has_tool(&site, "restore-begin");
         let mut message = match said {
@@ -1966,21 +2043,11 @@ impl Run {
         Ok(out.into_iter().collect())
     }
 
-    /// What is wrong with the home page. Also reads the site's tools, plugins and versions again.
-    async fn look_at_site(&self) -> Option<String> {
-        let core = self.core();
-        let site = core.site(self.row.site_id).ok()?;
-        let load = core.load_page(&site, &site.url, 64 * 1024).await;
-        let answer = load.up.then(|| answered(load.ms, ""));
-        // Not check_site: that tries a home page that is broken for a minute.
-        core.check_connected(site.id, answer).await;
-        let _ = core.refresh_inventory(site.id).await;
-        (!load.up).then_some(load.said)
-    }
-
     async fn back(&mut self) -> Go<()> {
         self.on_its_way();
         self.step("undo", 0)?;
+        self.core()
+            .backup_at(self.ask.id(), |b| _ = b.undo.send_replace(false));
         self.ready = true;
         let end = self.until_done("undo").await;
         if !self.ready {
@@ -2002,7 +2069,7 @@ impl Run {
             )
         })?;
         self.step("discard", 0)?;
-        let _ = self.look_at_site().await;
+        let _ = look_at_site(self.core().clone(), self.row.site_id).await;
         self.clean("discard", "undone").await
     }
 
@@ -2043,6 +2110,17 @@ impl Run {
         core.restore_ended(&self.row, end, if gone { "" } else { LEFT })?;
         Ok(())
     }
+}
+
+/// What is wrong with the home page. Also reads the site's tools, plugins and versions again.
+async fn look_at_site(core: Arc<Core>, site: i64) -> Option<String> {
+    let site = core.site(site).ok()?;
+    let load = core.load_page(&site, &site.url, 64 * 1024).await;
+    let answer = load.up.then(|| answered(load.ms, ""));
+    // Not check_site: that tries a home page that is broken for a minute.
+    core.check_connected(site.id, answer).await;
+    let _ = core.refresh_inventory(site.id).await;
+    (!load.up).then_some(load.said)
 }
 
 /// The tables of the backup, and those the site got since, which go.

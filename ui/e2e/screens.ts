@@ -407,6 +407,35 @@ export const SCREENS: Screen[] = [
       await page.getByRole("complementary").getByRole("button", { name: "Sign in again" }).click();
     },
   },
+  // Half a minute after the browser was opened.
+  ...([
+    ["ob", "ob-browser", connect],
+    ["add", undefined, async (page: Page) => {
+      await nav("Sites")(page);
+      await page.keyboard.press("a");
+      await page.getByRole("textbox", { name: "Site address" }).fill("https://mc-e.test");
+      await page.getByRole("button", { name: /Open the sign-in page/ }).click();
+    }],
+    ["again", undefined, async (page: Page) => {
+      await nav("Sites")(page);
+      await page.getByRole("gridcell", { name: /^WP Sites HQ Test / }).click();
+      await page.getByRole("complementary").getByRole("button", { name: "Sign in again" }).click();
+    }],
+    ["agents", "lost-page", async (page: Page) => {
+      await nav("AI")(page);
+      await page.getByRole("tab", { name: "Agent access", exact: true }).click();
+      await page.getByRole("switch", { name: "Access for MC A" }).click();
+    }],
+  ] as const).map(([name, fixture, open]): Screen => ({
+    name: `lost-page-${name}`,
+    fixture,
+    open: async (page) => {
+      await page.clock.install();
+      await open(page);
+      await page.clock.runFor(31_000);
+      await page.getByText("Did your site show another page").waitFor();
+    },
+  })),
   { name: "palette", open: (page) => page.keyboard.press("Control+k") },
   { name: "settings", open: nav("Settings") },
   { name: "alerts", open: alerts },
@@ -625,6 +654,7 @@ export const SCREENS: Screen[] = [
   ...["look", "compare", "send", "waits", "load", "switch", "check", "ready", "ready-files", "warned", "unreached", "keep-stopped", "stopped", "halfway", "undo", "undo-stopped"].map((f): Screen => ({ name: `restore-${f}`, fixture: `rs-${f}`, open: openRestore })),
   { name: "restore-undo-ask", fixture: "rs-ready", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Undo the restore" }).click()).then(() => page.getByText("2 orders, 1 comment and 1 changed").waitFor()) },
   { name: "restore-undo-blind", fixture: "rs-unreached", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Undo the restore" }).click()).then(() => page.getByText("couldn’t count").waitFor()) },
+  ...([["counting", /^Still counting/], ["counted", /^Still looking/], ["check", /^The site is still being checked/], ["ready-files", /^Changed since the restore/]] as const).map(([f, text]): Screen => ({ name: `restore-undo-${f}`, fixture: `rs-${f}`, open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Undo the restore" }).click()).then(() => page.getByText(text).waitFor()) })),
   { name: "restore-keep-ask", fixture: "rs-ready", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Keep it" }).click()) },
   { name: "restore-network", fixture: "rs-network", open: (page) => restoreBackup(page).then(() => page.getByText("network of 14 sites").waitFor()) },
   ...["down", "signin", "older", "clock", "network"].map((f): Screen => ({ name: `restore-hand-${f}`, fixture: `rs-hand-${f}`, open: (page) => restoreBackup(page).then(() => page.getByText("can’t ask the site").waitFor()) })),

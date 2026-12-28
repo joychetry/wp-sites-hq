@@ -37,6 +37,8 @@
 .rs-steps .rs-pct { margin-left: auto; }
 .rs-who { display: grid; gap: var(--sp-1); overflow-wrap: anywhere; }
 .rs-sure { display: grid; gap: var(--sp-3); padding: var(--sp-4); border-radius: var(--radius); background: var(--danger-bg); }
+/* Room for what comes in later, so the buttons under it stay where they are. */
+.rs-late { min-height: calc(2em * var(--lh)); }
 .rs .mono, .rs-long { overflow-wrap: anywhere; }
 .rs small { display: block; margin-top: 2px; font-size: var(--fs-sm); color: var(--text-2); }
 .rs-todo { counter-reset: todo; list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-4); }

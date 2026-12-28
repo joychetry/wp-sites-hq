@@ -1103,6 +1103,8 @@ const RS_STATES: Record<string, Partial<Restore>> = {
   switch: { ...at("switch", 120, 640) },
   check: { ...at("check"), switched_at: now - 5 },
   ready: { step: "check", state: "ready", switched_at: now - 600 },
+  counting: { step: "check", state: "ready", switched_at: now - 600 },
+  counted: { step: "check", state: "ready", switched_at: now - 600 },
   "ready-files": { step: "check", state: "ready", what: "files", switched_at: now - 600 },
   unreached: { step: "check", state: "ready", switched_at: now - 600, well: false, reach: false, message: "Undo can't be reached: the file on the site through which it works doesn't answer. A restored .htaccess or .user.ini, or a security plugin, may block it. Rename that file on the server, for example over FTP, then choose Check again." },
   "keep-stopped": { step: "keep", state: "stopped", switched_at: now - 90000, message: "The site didn't answer for ten minutes. The site hasn't confirmed that the restore is kept, so it stays open here. What was there before the restore may still be on the site and take room." },
@@ -1501,7 +1503,13 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return r(null);
     case "restore_undo_look":
       if (RS === "unreached") throw "The site doesn't answer.";
-      return r({ gained: { posts: 0, media: 0, changed: 1, comments: 1, orders: 2, users: 0, admins: [] }, changed: ["the plugin woocommerce", "files in uploads"] });
+      if (RS === "counting") return new Promise<T>(() => {});
+      return r({ gained: { posts: 0, media: 0, changed: 1, comments: 1, orders: 2, users: 0, admins: [] }, since: now - 600 });
+    case "restore_undo_files":
+      if (RS === "counted") return new Promise<T>(() => {});
+      return r(["the plugin woocommerce", "files in uploads"]);
+    case "restore_undo_look_stop":
+      return r(null);
     case "backup_recovery_key":
       // Not a real one: the words around it are what is looked at.
       return r("DEMO-0000-1111-2222-3333-4444-5555-6666-7777-8888-9999-AAAA-BBBB");
@@ -1998,6 +2006,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       changed();
       return r(null);
     case "agent_access_on":
+      if (fixture === "lost-page") return new Promise<T>(() => {});
       await new Promise((ok) => setTimeout(ok, 300));
       return r(edit(id, { agent_access: true }));
     case "agent_access_off":
@@ -2041,6 +2050,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       await new Promise((ok) => setTimeout(ok, 300));
       return r({ version: "1.2.0", path: "/home/me/Downloads/wp-sites-hq-1.2.0.zip" });
     case "site_connect_plugin": {
+      if (fixture === "lost-page") return new Promise<T>(() => {});
       const s = sites.find((x) => x.id === id)!;
       Object.assign(s, { mode: "classic_monks", cm_version: "1.2.0", capabilities: { ...FLEET[0].capabilities, plugin: { name: "WP Sites HQ", version: "1.2.0" } } });
       return r({ ...s });

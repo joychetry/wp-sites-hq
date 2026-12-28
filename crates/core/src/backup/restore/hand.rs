@@ -323,7 +323,16 @@ impl Core {
             String::new()
         } else {
             let args = json!({ "note": "WP Sites HQ", "since": since(list, b), "last_user": list.people["last"].as_i64().unwrap_or(0) });
-            match ask.call("backup-start", |_| args.clone()).await {
+            let said = ask.call("backup-start", |_| args.clone());
+            // Somebody whose site is broken waits for this, and the file is the way on.
+            let most = std::time::Duration::from_secs(120);
+            #[cfg(test)]
+            let most = {
+                let hooks = self.backups.test.lock().unwrap();
+                hooks.asked_for.unwrap_or(most)
+            };
+            let said = tokio::time::timeout(most, said).await;
+            match said.unwrap_or_else(|_| failed("The site didn't answer within 2 minutes.")) {
                 Ok((said, _)) => return Ok(Asked::Said(said)),
                 Err(End::Failed(_)) if ask.offline => return Err(plain(OFFLINE)),
                 // An older plugin doesn't take the question.
@@ -573,9 +582,7 @@ impl Core {
                 run.waits_for(waits, &m)?;
                 Err(plain(m))
             }
-            Err(End::Failed(m) | End::Refused(m)) => Err(plain(m)),
-            Err(End::Damaged) => Err(plain(DAMAGED)),
-            Err(_) => Err(plain("Stopped.")),
+            Err(e) => Err(e.told()),
         }
     }
 

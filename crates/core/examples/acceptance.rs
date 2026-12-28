@@ -314,7 +314,12 @@ async fn main() -> Res<()> {
             let began = std::time::Instant::now();
             match arg(2)? {
                 "look" => return line(json!(core.look_at_restore(backup()?).await?)),
-                "undo-look" => return line(json!(core.look_at_undo(newest()?.id).await?)),
+                "undo-look" => {
+                    let id = newest()?.id;
+                    let look = core.look_at_undo(id).await?;
+                    let changed = core.look_at_undo_files(id, look.since).await.ok();
+                    return line(json!({ "gained": look.gained, "changed": changed }));
+                }
                 "show" => return line(json!(newest()?)),
                 "start" => {
                     let what: What = serde_json::from_value(json!(arg(3)?))?;

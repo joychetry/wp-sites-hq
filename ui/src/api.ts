@@ -331,8 +331,8 @@ export type HandLook = {
   tables: number; gained: Gained | null; admins: string[] | null; outside: string[]; others: string[]; files_only: string;
 };
 export type DbTyped = { name: string; user: string; password: string; host: string };
-/** changed: what an undo leaves as it is by now. null: not known. */
-export type UndoLook = { gained: Gained | null; changed: string[] | null };
+/** What an undo loses. gained null: the site couldn't count it. since: when it was switched, by the site's clock; 0 when not known. */
+export type UndoLook = { gained: Gained | null; since: number };
 export type Restore = {
   id: number;
   backup_id: number | null;
@@ -859,8 +859,12 @@ export const api = {
   restoreUndo: (id: number) => invoke<void>("restore_undo", { id }),
   restoreKeep: (id: number) => invoke<void>("restore_keep", { id }),
   restoreDiscard: (id: number) => invoke<void>("restore_discard", { id }),
-  /** What the site got since the switch, which Undo loses, and what Undo leaves as it is. */
+  /** What the site got since the switch, which Undo loses. */
   restoreUndoLook: (id: number) => invoke<UndoLook>("restore_undo_look", { id }),
+  /** What changed since then and Undo leaves as it is. Lists every file of the site: minutes on a big one. */
+  restoreUndoFiles: (id: number, since: number) => invoke<string[]>("restore_undo_files", { id, since }),
+  /** Ends either of the two. */
+  restoreUndoLookStop: (id: number) => invoke<void>("restore_undo_look_stop", { id }),
   backupKeep: (id: number, on: boolean) => invoke<void>("backup_keep", { id, on }),
   /** How many would be deleted with these numbers, or if this site had a schedule. */
   backupsToGo: (what: { keep?: BackupKeep; id?: number }) => invoke<number>("backups_to_go", what),
