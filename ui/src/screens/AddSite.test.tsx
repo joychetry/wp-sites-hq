@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { AddSite, addressProblem } from "./AddSite";
+import { Ai } from "./Ai";
+import { Blocked } from "../components/blocked";
 import { site } from "../test-fixtures";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -152,4 +154,43 @@ test("signing in again to a site with a folder password warns the browser asks f
   mockInvoke.mockReturnValue(new Promise(() => {}));
   render(<AddSite again={site({ id: 2, folder_user: "staging" })} onClose={vi.fn()} onDone={vi.fn()} />);
   expect(screen.getByText("Your browser will ask for the folder password too.")).toBeInTheDocument();
+});
+
+const LOST = "Did your site show another page after you signed in? Open the page again.";
+test.each([
+  ["adding a site", "site_add_oauth", () => <AddSite onClose={vi.fn()} onDone={vi.fn()} />, () => {
+    fireEvent.change(screen.getByRole("textbox", { name: "Site address" }), { target: { value: "mc-a.local" } });
+    fireEvent.click(screen.getByRole("button", { name: /Open the sign-in page/ }));
+  }],
+  ["signing in again", "site_sign_in_again", () => <AddSite again={site({ id: 3, sign_in_again: true })} onClose={vi.fn()} onDone={vi.fn()} />, () => {}],
+  ["connecting through the plugin", "site_connect_plugin", () => <Blocked site={site({ id: 3, mode: "basic" })} reason="Connect through the plugin first." />, () => fireEvent.click(screen.getByRole("button", { name: "Connect through the plugin" }))],
+  ["access for agents", "agent_access_on", () => <Ai sites={[site({ id: 3, name: "Alpha" })]} plans={[]} onWatch={vi.fn()} />, () => {
+    fireEvent.click(screen.getByRole("tab", { name: "Agent access" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Access for Alpha" }));
+  }],
+] as const)("%s: a page that got lost after the login is said once, and opened again", async (_, cmd, what, open) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const refuse: ((e: string) => void)[] = [];
+    const opened = () => mockInvoke.mock.calls.filter((c) => c[0] === cmd).length;
+    mockInvoke.mockImplementation((c: string) => (c === cmd ? new Promise((_, no) => refuse.push(no)) : c === "sign_in_cancel" ? (refuse.at(-1)!("The sign-in was cancelled."), Promise.resolve(null)) : Promise.resolve(c.endsWith("_list") ? [] : null)));
+    render(what());
+    open();
+    await act(async () => {});
+    expect(opened()).toBe(1);
+    // The place is there from the start, so a screen reader hears what comes into it.
+    const place = document.querySelector(".lost-page")!;
+    expect(place).toHaveAttribute("role", "status");
+    act(() => void vi.advanceTimersByTime(29_000));
+    expect(place).toBeEmptyDOMElement();
+    act(() => void vi.advanceTimersByTime(2_000));
+    expect(place).toHaveTextContent(LOST);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Open the page again" })));
+    expect(opened()).toBe(2);
+    // What the first one ended with is not said.
+    expect(screen.queryByText("The sign-in was cancelled.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Open the page again" })).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
 });

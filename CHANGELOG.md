@@ -79,6 +79,7 @@ All notable changes to WP Sites HQ. The format follows
 - "Check again" and "Check all sites" stay busy until the answer is settled.
 
 ### Fixes
+- When a site shows another page after you signed in, the app says so after half a minute, and **Open the page again** goes back to the one that connects it.
 - A site with an older WP Sites HQ plugin (0.2.0 or before) whose connection is switched off was told it has no plugin. It now says where the switch is.
 - On Security, the row for WordPress itself opens to the full list of its known vulnerabilities, with a link for each, and says what to do: the version your site is offered, and how many known vulnerabilities that one still has.
 - Reports for months scanned by an earlier version don't say WordPress was compared. Make a saved report again if WordPress matters in it.

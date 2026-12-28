@@ -419,6 +419,8 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; table-layou
 .sheet footer .btn:not(.primary):not(.danger) { background: transparent; border-color: transparent; color: var(--text-2); }
 .sheet footer .btn:not(.primary):not(.danger):hover:not(:disabled) { background: var(--bg); border-color: transparent; color: var(--text); }
 .sheet footer .sum { margin-right: auto; color: var(--text-2); }
+/* Two wide buttons come after it. */
+.sheet footer .sum.whole { flex-basis: 100%; }
 /* The design's centred dialog (Add a site, Sign in again): no head line, the body flows from the head. */
 /* Centred by margin, not transform: a transform makes the dialog the box that fixed lists inside it
    (Select, date pickers) measure from, so they opened off to the side by the dialog's own offset. */
@@ -440,6 +442,8 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; table-layou
 /* A line that waits for something. Rows and meter parts of a job are "waiting" too, with their own look. */
 .waiting:not(li, i) { display: flex; align-items: center; gap: var(--sp-3); color: var(--text-2); }
 .waiting:not(li, i)::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--sel); animation: pulse 1.2s ease-in-out infinite; }
+/* Said half a minute later, on a line of its own. */
+.lost-page { flex-basis: 100%; color: var(--text); font-size: var(--fs-sm); }
 @keyframes pulse { 50% { opacity: 0.2; } }
 
 /* Jobs: plan, confirm, progress (components/JobSheet.tsx). Steps are numbered rings joined by hairlines. */

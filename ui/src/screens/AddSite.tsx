@@ -7,6 +7,7 @@ import { api, pluginName, type Folder, type Site } from "../api";
 import { Button, Glyph, Logo } from "../components/ui";
 import { ConnectionCheck, type CheckUse } from "../components/ConnectionCheck";
 import { Sheet } from "../components/Sheet";
+import { LostPage, useAttempts } from "../components/blocked";
 import "../styles/screens/addsite.css";
 
 type Mode = Site["mode"];
@@ -95,7 +96,9 @@ export function AddSite({ again, first, use, onClose, onDone }: Props) {
     }
   })();
 
+  const { begin, reopen } = useAttempts();
   const submit = async () => {
+    const counts = begin();
     setError(null);
     setBusy(basic ? "saving" : "browser");
     try {
@@ -108,6 +111,7 @@ export function AddSite({ again, first, use, onClose, onDone }: Props) {
           : await api.addBasic(url, username, password, folder);
       onDone(site);
     } catch (e) {
+      if (!counts()) return;
       setError(String(e));
       setBusy(null);
       // The site sits behind a folder password: show its boxes, on the first step.
@@ -144,7 +148,7 @@ export function AddSite({ again, first, use, onClose, onDone }: Props) {
   };
 
   const waiting = busy ? (
-    <span className="sum waiting" role="status">
+    <span className={busy === "browser" ? "sum waiting whole" : "sum waiting"} role="status">
       {busy === "browser" ? "Waiting for you in the browser" : "Checking the password…"}
     </span>
   ) : (
@@ -152,8 +156,13 @@ export function AddSite({ again, first, use, onClose, onDone }: Props) {
   );
   // A typed address with a problem can still be pressed: the press shows the problem instead of doing nothing.
   const pressable = ready || (!!url.trim() && !!problem);
-  // While the browser is open the footer holds the waiting line and the way out, nothing to press twice.
-  const primary = busy !== "browser" && (
+  // While the browser is open the footer holds the waiting line, the way out and the page once more.
+  const primary = busy === "browser" ? (
+    <Button onClick={() => reopen(submit)}>
+      Open the page again
+      <Glyph name="external" />
+    </Button>
+  ) : (
     <Button kind="primary" arrow disabled={!pressable || busy !== null} onClick={go} keys={again ? undefined : "Enter"}>
       {toStep2 ? "Next" : !basic ? (again ? "Sign in again" : "Open the sign-in page") : again ? "Sign in" : "Add the site"}
     </Button>
@@ -209,6 +218,7 @@ export function AddSite({ again, first, use, onClose, onDone }: Props) {
     >
       {errorLine}
       {children}
+      {busy === "browser" && <LostPage />}
       <button type="submit" hidden />
     </form>
   );
