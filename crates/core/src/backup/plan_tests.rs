@@ -7,7 +7,7 @@ use jiff::{ToSpan, Zoned};
 
 use super::fake::Trick;
 use super::plan::{Every, Keep, Plan};
-use super::run_tests::{Setup, contents, idle, made, on_site};
+use super::run_tests::{PATIENCE, Setup, contents, idle, made, on_site};
 use super::*;
 
 const NIGHTLY: Plan = Plan {
@@ -334,7 +334,8 @@ fn update(site_id: i64) -> Vec<Change> {
 }
 
 async fn over(core: &Core, job: i64) -> Job {
-    for _ in 0..1500 {
+    let since = Instant::now();
+    while since.elapsed() < PATIENCE {
         let j = core.job(job).unwrap();
         if j.finished_at.is_some() {
             return j;

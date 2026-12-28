@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::fake::{self, NOW, Trick};
 use super::keys::Kind;
@@ -17,6 +17,19 @@ pub(super) struct Setup {
     pub(super) site: TestSite,
     pub(super) clock: (crate::rules::Clock, Arc<Mutex<jiff::Zoned>>),
     pub(super) id: i64,
+    /// Asked whether this computer is online: it isn't.
+    offline: String,
+}
+
+/// How long a test waits for something that always comes, also on a slow computer.
+pub(super) const PATIENCE: Duration = Duration::from_secs(120);
+
+/// An address that hangs up on everybody. A closed port would do too, but Windows tries one for two seconds each time.
+async fn nobody() -> String {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", l.local_addr().unwrap());
+    tokio::spawn(async move { while l.accept().await.is_ok() {} });
+    url
 }
 
 fn browser(url: &str) -> std::io::Result<()> {
@@ -35,6 +48,7 @@ impl Setup {
             site,
             clock: crate::rules::Clock::fake("2027-03-01T10:00:00[UTC]"),
             id: 0,
+            offline: nobody().await,
         };
         let core = s.start().await;
         s.id = core.add_site_oauth(&s.site.url, browser).await.unwrap().id;
@@ -46,21 +60,21 @@ impl Setup {
             keychain: Ok(self.keychain.clone()),
             clock: self.clock.0.clone(),
             feeds: crate::security::Feeds {
-                online: vec!["http://127.0.0.1:9/".into()],
+                online: vec![self.offline.clone()],
                 ..Default::default()
             },
             ..Default::default()
         };
         // The thread of a run that just ended can hold the app before this one a moment longer.
-        for _ in 0..500 {
+        let since = Instant::now();
+        loop {
             match Core::start(self.home.path(), opts.clone()).await {
-                Err(crate::CoreError::Lock(_)) => {
+                Err(crate::CoreError::Lock(_)) if since.elapsed() < PATIENCE => {
                     tokio::time::sleep(Duration::from_millis(10)).await
                 }
                 r => return r.unwrap(),
             }
         }
-        panic!("the app before this one still runs");
     }
 
     pub(super) fn fake(&self, f: impl FnOnce(&mut fake::Site)) {
@@ -96,16 +110,13 @@ impl Setup {
                 f.now += seconds;
                 if f.count(tool) == n {
                     let core = c.upgrade().unwrap();
-                    let id = core
-                        .backups
-                        .busy
-                        .lock()
-                        .unwrap()
-                        .values()
-                        .find(|b| b.site_id == Some(site))
-                        .unwrap()
-                        .id;
-                    core.stop_backup(id);
+                    let id = {
+                        let busy = core.backups.busy.lock().unwrap();
+                        let mut all = busy.values();
+                        all.find(|b| b.site_id == Some(site)).map(|b| b.id)
+                    };
+                    // Not while it is locked: the backup's own thread would panic on that, and end all tests.
+                    core.stop_backup(id.unwrap());
                 }
             }
             Trick::None
@@ -126,21 +137,20 @@ impl Setup {
 }
 
 pub(super) async fn idle(core: &Core) {
-    for _ in 0..3000 {
-        if core.backups.busy.lock().unwrap().is_empty() {
+    idle_within(core, PATIENCE).await;
+}
+
+async fn idle_within(core: &Core, limit: Duration) {
+    let since = Instant::now();
+    loop {
+        // A copy: nothing may panic while it is locked, as the backup's own thread needs it to end.
+        let busy: Vec<Busy> = (core.backups.busy.lock().unwrap().values().cloned()).collect();
+        if busy.is_empty() {
             return;
         }
+        assert!(since.elapsed() < limit, "still busy: {busy:?}");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!(
-        "still busy: {:?}",
-        core.backups
-            .busy
-            .lock()
-            .unwrap()
-            .values()
-            .collect::<Vec<_>>()
-    );
 }
 
 pub(super) async fn made(core: &Arc<Core>, site: i64) -> Backup {
@@ -207,6 +217,17 @@ fn notes_of(b: &Backup) -> Vec<(Level, &str)> {
         .iter()
         .map(|n| (n.level, n.title.as_str()))
         .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_test_that_gives_up_leaves_the_others_running() {
+    let (_s, core) = Setup::new().await;
+    let entry = new_busy(9, None, "check", String::new(), watch::channel(false).0);
+    core.backups.busy.lock().unwrap().insert(9, entry);
+    let c = core.clone();
+    let gave_up = tokio::spawn(async move { idle_within(&c, Duration::ZERO).await });
+    assert!(gave_up.await.unwrap_err().is_panic());
+    assert!(!core.backups.busy.is_poisoned());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -548,7 +569,7 @@ async fn a_site_that_only_fails_ends_it_and_says_where() {
 #[tokio::test(flavor = "multi_thread")]
 async fn offline_waits_and_does_not_count() {
     let (s, core) = Setup::new().await;
-    // Nothing else answers either: the address that tells is closed.
+    // Nothing else answers either: the address that tells hangs up.
     let mut n = 0;
     s.before(move |_, tool, _| {
         n += usize::from(tool == "backup-read-files");
@@ -947,6 +968,9 @@ async fn agents_get_nothing_of_backups_and_the_recovery_key_is_nowhere_else() {
     said.push(serde_json::to_string(&core.activity_log(None).unwrap()).unwrap());
     said.push(serde_json::to_string(&core.backups().unwrap()).unwrap());
     let name = core.site(s.id).unwrap().name;
+    // As it is in JSON, where each `\` of Windows is two.
+    let folder = serde_json::to_string(&b.folder).unwrap();
+    let folder = folder.trim_matches('"');
     for method in crate::ipc::SOCKET_METHODS.iter().chain(&[
         "backups.list",
         "backup.start",
@@ -969,7 +993,7 @@ async fn agents_get_nothing_of_backups_and_the_recovery_key_is_nowhere_else() {
                 Err(e) => e.to_string(),
             };
             assert!(
-                !got.contains(&b.folder) && !got.contains(&b.list),
+                !got.contains(folder) && !got.contains(&b.folder) && !got.contains(&b.list),
                 "{method}: {got}"
             );
             said.push(got);

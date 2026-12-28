@@ -41,7 +41,7 @@ const LOOK_MAX: u64 = 1024 * 1024 * 1024;
 const MARK: &str = "wp-sites-hq-backups.json";
 pub(super) const ABOUT: &str = "about.json";
 /// `about.json` says a few words.
-const ABOUT_MAX: u64 = 64 * 1024;
+pub(super) const ABOUT_MAX: u64 = 64 * 1024;
 /// More backups of one site than anybody has.
 const LISTS_MAX: usize = 5000;
 

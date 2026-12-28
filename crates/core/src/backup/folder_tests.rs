@@ -482,7 +482,7 @@ async fn nothing_in_a_folder_is_believed() {
     put(&list);
     let seen = core.open_backup_folder(&root, Some(&text));
     assert_eq!(seen.unwrap_err().to_string(), WRONG, "nothing in it opens");
-    // A site that is a link to somewhere, a name with a line break, an `about.json` without an end.
+    // A site that is a link to somewhere, a name with a line break, an `about.json` that is too big.
     #[cfg(unix)]
     std::os::unix::fs::symlink(&dir, root.join("linked")).unwrap();
     let odd = root.join("odd");
@@ -490,12 +490,21 @@ async fn nothing_in_a_folder_is_believed() {
     let about = serde_json::json!({ "format": 1, "key": key.id(), "site": "a\nb\u{202e}", "url": { "x": 1 } });
     std::fs::write(odd.join("about.json"), about.to_string()).unwrap();
     std::fs::create_dir(odd.join("backups")).unwrap();
-    let huge = root.join("huge");
-    std::fs::create_dir(&huge).unwrap();
-    std::fs::File::create(huge.join("about.json"))
-        .unwrap()
-        .set_len(1 << 40)
-        .unwrap();
+    // Nothing is wrong with it but its size.
+    let big = root.join("big");
+    std::fs::create_dir_all(big.join("backups")).unwrap();
+    let mut about =
+        serde_json::json!({ "format": 1, "key": key.id(), "site": "Big", "url": "" }).to_string();
+    about += &" ".repeat(store::ABOUT_MAX as usize + 1 - about.len());
+    std::fs::write(big.join("about.json"), about).unwrap();
+    // A terabyte that takes no room, which Windows has no short way to make.
+    #[cfg(unix)]
+    {
+        let huge = root.join("huge");
+        std::fs::create_dir(&huge).unwrap();
+        let f = std::fs::File::create(huge.join("about.json")).unwrap();
+        f.set_len(1 << 40).unwrap();
+    }
     let seen = core.open_backup_folder(&root, Some(&text)).unwrap();
     let names: Vec<&str> = seen.sites.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["a b", "Shop"]);
