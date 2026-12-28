@@ -70,6 +70,25 @@ test("a backup that isn't whole never reads as one that is", () => {
   expect(said(backup({ state: "stopped" }), []).word).toBe("Stopped");
 });
 
+test("read back says only what was read back, and when", () => {
+  const ended_at = NOW - 86400;
+  expect(said(backup({ ended_at, checked_at: ended_at }), [])).toEqual({ tone: "ok", word: "Checked", detail: `All of it read back ${when(ended_at)}.` });
+  expect(said(backup({ ended_at, checked_at: NOW }), []).word).toBe("Checked");
+  const before = ended_at - 9 * 86400;
+  expect(said(backup({ ended_at, checked_at: before }), [])).toEqual({ tone: "ok", word: "Complete", detail: `Its new part was read back ${when(ended_at)}, the older parts ${when(before)}.` });
+  // Taken over from another computer.
+  expect(said(backup({ ended_at, checked_at: null }), [])).toEqual({ tone: "info", word: "Complete", detail: "Not read back on this computer yet. Choose Check to do that." });
+});
+
+test("what's in a backup says the same of it", async () => {
+  data = { ...base, backups: [backup({ id: 3 }), backup({ id: 2, checked_at: NOW - 9 * 86400 }), backup({ id: 1, checked_at: null })] };
+  page();
+  fireEvent.click(within(await row("Shop")).getByRole("button", { name: "Open the backups of Shop" }));
+  for (const b of await screen.findAllByRole("button", { name: /^What’s in it/ })) fireEvent.click(b);
+  const said = screen.getAllByText("Read back").map((t) => t.nextElementSibling!.textContent);
+  expect(said).toEqual([`All of it ${when(NOW - 30)}`, `New part ${when(NOW - 30)}, older parts ${when(NOW - 9 * 86400)}`, "Not on this computer yet"]);
+});
+
 test("what runs says how far it is, and why it waits", () => {
   expect(running(busy())).toEqual({ word: "Running 42%", detail: "Copying files", pct: 42 });
   // Never 100% while it still runs.
@@ -355,4 +374,20 @@ test("an update says who is backed up first, sends the choice, and runs without 
   expect(calls("job_start")).toHaveLength(1);
   fireEvent.click(within(await screen.findByRole("dialog", { name: "Run without a backup?" })).getByRole("button", { name: "Run without a backup" }));
   await waitFor(() => expect(calls("job_start")[1]).toMatchObject({ backup: "never" }));
+});
+
+test("a site's panel names what its last backup lacks, and nothing of one that is whole", async () => {
+  const panel = async (over: Partial<Backup>) => {
+    data = { ...base, backups: [backup(over)] };
+    const drawn = render(<Sites sites={[A]} groups={[]} focusId={1} setFocusId={() => {}} onAdd={() => {}} onSignInAgain={() => {}} onBackups={() => {}} />);
+    const said = (await screen.findByText("Last backup")).nextElementSibling!;
+    await waitFor(() => expect(said).toHaveTextContent(when(NOW - 60)));
+    const text = said.textContent;
+    drawn.unmount();
+    return text;
+  };
+  expect(await panel({})).toBe(when(NOW - 60));
+  expect(await panel({ checked_at: NOW - 9 * 86400 })).toBe(when(NOW - 60));
+  expect(await panel({ checked_at: null })).toBe(`${when(NOW - 60)}. Complete`);
+  expect(await panel({ damaged: true })).toBe(`${when(NOW - 60)}. Not complete`);
 });

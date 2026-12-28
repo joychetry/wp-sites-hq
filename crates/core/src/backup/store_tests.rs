@@ -92,6 +92,7 @@ fn backup(p: &Place, dir: &Path, name: &str, files: &[(&str, Vec<u8>)]) -> Finis
         name,
         None,
         false,
+        &unread(),
     )
     .unwrap();
     for (path, data) in files {
@@ -127,6 +128,11 @@ fn packs(dir: &Path) -> Vec<PathBuf> {
         .collect();
     v.sort();
     v
+}
+
+/// Nobody says when anything was read back.
+fn unread() -> std::collections::HashMap<String, i64> {
+    Default::default()
 }
 
 const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -320,7 +326,7 @@ fn a_run_cut_anywhere_goes_on_with_what_is_whole() {
         .map(|i| (format!("f{i:02}"), noise(i, 700 * i as usize)))
         .collect();
     let open = || SiteStore::open(&dir, p.key.clone(), "me").unwrap();
-    let mut w = Writer::begin(open(), A, None, false).unwrap();
+    let mut w = Writer::begin(open(), A, None, false, &unread()).unwrap();
     for (path, data) in &files[..8] {
         add(&mut w, path, data, 1000).unwrap();
     }
@@ -339,7 +345,7 @@ fn a_run_cut_anywhere_goes_on_with_what_is_whole() {
         std::fs::write(&journal, &j[..cut]).unwrap();
         // The pack may be longer than what was noted, never shorter: it is written first.
         std::fs::write(&pack, &k).unwrap();
-        let mut w = Writer::begin(open(), A, None, false).unwrap();
+        let mut w = Writer::begin(open(), A, None, false, &unread()).unwrap();
         let have = w.files.values().filter(|f| f.done).count();
         seen.insert(have);
         for (path, data) in &files {
@@ -366,7 +372,7 @@ fn a_run_cut_anywhere_goes_on_with_what_is_whole() {
     }
     std::fs::write(&journal, &j).unwrap();
     std::fs::write(&pack, &k[..k.len() - 1]).unwrap();
-    let w = Writer::begin(open(), A, None, false).unwrap();
+    let w = Writer::begin(open(), A, None, false, &unread()).unwrap();
     assert!(w.files.is_empty());
 }
 
@@ -381,6 +387,7 @@ fn a_full_disk_stops_it_and_the_older_backup_stays_good() {
             B,
             None,
             false,
+            &unread(),
         )
         .unwrap();
         w.room = Some(room);
@@ -396,6 +403,7 @@ fn a_full_disk_stops_it_and_the_older_backup_stays_good() {
         B,
         None,
         false,
+        &unread(),
     )
     .unwrap();
     assert!(!w.files.is_empty());
@@ -416,6 +424,7 @@ fn a_folder_that_is_gone_is_never_made_again() {
         A,
         None,
         false,
+        &unread(),
     )
     .unwrap();
     add(&mut w, "one", &noise(1, 100), PIECE).unwrap();
@@ -442,6 +451,7 @@ fn a_folder_that_is_gone_is_never_made_again() {
         A,
         None,
         false,
+        &unread(),
     )
     .unwrap();
     assert_eq!(w.files.len(), 1);
@@ -676,7 +686,7 @@ fn a_pack_that_is_held_is_not_a_damaged_one() {
         hold(&pack, 0, 2);
         assert!(open().check(A, only, &all).unwrap().is_empty());
     }
-    let mut w = Writer::begin(open(), B, None, false).unwrap();
+    let mut w = Writer::begin(open(), B, None, false, &unread()).unwrap();
     add(&mut w, "two", &noise(2, 500), PIECE).unwrap();
     drop(w);
     let begun = packs(&dir)
@@ -684,10 +694,10 @@ fn a_pack_that_is_held_is_not_a_damaged_one() {
         .find(|p| p.extension().unwrap() == "part");
     let begun = begun.unwrap();
     hold(&begun, 0, FOR_GOOD);
-    let r = Writer::begin(open(), B, None, false);
+    let r = Writer::begin(open(), B, None, false, &unread());
     assert!(matches!(r, Err(StoreError::Held)));
     hold(&begun, 0, 0);
-    let w = Writer::begin(open(), B, None, false).unwrap();
+    let w = Writer::begin(open(), B, None, false, &unread()).unwrap();
     assert_eq!(w.files.len(), 1);
 }
 
@@ -698,11 +708,11 @@ fn one_that_was_asleep_finds_out_and_leaves_the_others_alone() {
     let dir = made(&p);
     super::place::NO_LOCKS.lock().unwrap().insert(dir.clone());
     let open = |me| SiteStore::open(&dir, p.key.clone(), me).unwrap();
-    let mut slept = Writer::begin(open("one"), A, None, false).unwrap();
+    let mut slept = Writer::begin(open("one"), A, None, false, &unread()).unwrap();
     // A pack begun and not noted: the other one can't know whose it is.
     slept.put(Kind::File, &noise(1, 5000)).unwrap();
     std::fs::remove_file(dir.join("here-one")).unwrap();
-    let mut w = Writer::begin(open("two"), B, None, false).unwrap();
+    let mut w = Writer::begin(open("two"), B, None, false, &unread()).unwrap();
     add(&mut w, "two", &noise(2, 5000), PIECE).unwrap();
     let r = slept.finish(list_of(&slept), true, &all);
     assert!(r.is_err(), "{r:?}");
@@ -766,4 +776,38 @@ fn links_are_not_followed() {
     let linked = p.root.join("linked");
     symlink(&dir, &linked).unwrap();
     assert!(SiteStore::look(&linked, p.key.clone()).is_err());
+}
+
+/// A part that is in two places is taken from where it was read last, and one nobody says it of is not known.
+#[test]
+fn a_backup_knows_since_when_its_older_parts_were_read() {
+    let p = place();
+    let dir = made(&p);
+    let (x, y) = (noise(1, 500), noise(2, 500));
+    backup(&p, &dir, A, &[("x", x.clone())]);
+    // The disk lost it, so it is stored a second time.
+    let first = packs(&dir).remove(0);
+    let away = dir.join("away");
+    std::fs::rename(&first, &away).unwrap();
+    backup(&p, &dir, B, &[("x", x.clone()), ("y", y.clone())]);
+    std::fs::rename(&away, &first).unwrap();
+    assert_eq!(packs(&dir).len(), 2);
+    let since = |read: &[(&str, i64)], files: &[&[u8]]| {
+        let read = read.iter().map(|(n, at)| (n.to_string(), *at)).collect();
+        let store = SiteStore::open(&dir, p.key.clone(), "me").unwrap();
+        let mut w = Writer::begin(store, &"c".repeat(32), None, false, &read).unwrap();
+        for (i, data) in files.iter().enumerate() {
+            add(&mut w, &i.to_string(), data, PIECE).unwrap();
+        }
+        let since = w.read_since(&list_of(&w));
+        w.settle().unwrap();
+        since
+    };
+    let new = noise(3, 500);
+    assert_eq!(since(&[(A, 5), (B, 7)], &[&new]), Some(i64::MAX));
+    assert_eq!(since(&[(A, 5), (B, 7)], &[&x, &new]), Some(7));
+    assert_eq!(since(&[(A, 9), (B, 7)], &[&x]), Some(9));
+    assert_eq!(since(&[(A, 9), (B, 7)], &[&x, &y]), Some(7));
+    assert_eq!(since(&[(A, 9)], &[&x]), Some(9));
+    assert_eq!(since(&[(A, 9)], &[&x, &y]), None);
 }

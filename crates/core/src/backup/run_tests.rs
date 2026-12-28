@@ -272,6 +272,10 @@ async fn a_backup_holds_the_site_and_the_next_one_only_what_changed() {
     );
     // Older pieces weren't read again, and it says since when they were.
     assert_eq!(c.checked_at, b.checked_at);
+    // By hand all of it is.
+    core.check_backup(c.id).unwrap();
+    idle(&core).await;
+    assert_eq!(core.backup_row(c.id).unwrap().checked_at, c.ended_at);
     // After 30 days they are.
     s.later(31);
     let d = made(&core, s.id).await;
@@ -283,6 +287,47 @@ async fn a_backup_holds_the_site_and_the_next_one_only_what_changed() {
     core.delete_backup(d.id).unwrap();
     assert!(!std::path::Path::new(&d.folder).exists());
     assert!(core.backups().unwrap().backups.is_empty());
+}
+
+/// Only backups that share a part with it say when that part was read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_takes_no_time_from_one_it_shares_nothing_with() {
+    let (s, core) = Setup::new().await;
+    let a = made(&core, s.id).await;
+    // Every file and table is another one.
+    s.fake(|f| {
+        for (path, file) in &mut f.files {
+            file.data = format!("now {path}").into_bytes();
+            file.ctime += 1000;
+        }
+        let tables = f.tables.iter_mut();
+        tables.for_each(|(name, t)| t.rows = vec![format!("INSERT INTO `{name}` VALUES (1);\n")]);
+    });
+    s.later(1);
+    let b = made(&core, s.id).await;
+    assert_eq!(b.checked_at, b.ended_at, "nothing in it is old");
+    s.later(1);
+    core.check_backup(a.id).unwrap();
+    idle(&core).await;
+    let a = core.backup_row(a.id).unwrap();
+    assert!(a.checked_at > b.checked_at);
+    s.later(1);
+    let c = made(&core, s.id).await;
+    assert_eq!(c.checked_at, b.checked_at);
+    // Made in the same second as the one before, it still isn't one that was read whole.
+    let d = made(&core, s.id).await;
+    core.check_backup(d.id).unwrap();
+    idle(&core).await;
+    let e = made(&core, s.id).await;
+    assert!(e.checked_at < e.ended_at, "{e:?}");
+    // One nobody read here, as after taking over a folder: then all of it is.
+    // Nor is a time that is still to come one, from when the clock was wrong.
+    for at in ["NULL", "ended_at + 9999999"] {
+        core.db(|c| c.execute(&format!("UPDATE backups SET checked_at = {at}"), []))
+            .unwrap();
+        let f = made(&core, s.id).await;
+        assert_eq!(f.checked_at, f.ended_at, "{at}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -869,6 +914,7 @@ async fn a_damaged_part_is_found_told_and_not_used_again() {
     );
     let c = made(&core, s.id).await;
     assert_eq!((c.state.as_str(), c.damaged), ("complete", false));
+    assert_eq!(c.checked_at, c.ended_at, "the damaged ones say nothing");
     core.check_backup(c.id).unwrap();
     idle(&core).await;
     assert!(!core.backup_row(c.id).unwrap().damaged);

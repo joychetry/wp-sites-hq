@@ -13,6 +13,8 @@ export type SiteBackups = { key: string; site: Site | null; name: string; url: s
 
 /** It has something to open, check and delete. */
 export const finished = (b: Backup) => b.state === "complete" || b.state === "incomplete";
+/** All of it was read back since it was made, and not only what was new in it. */
+export const readWhole = (b: Backup) => b.checked_at != null && b.ended_at != null && b.checked_at >= b.ended_at;
 /** The newest one that would bring the site back whole. */
 export const lastGood = (all: Backup[]) => all.find((b) => b.state === "complete" && !b.damaged) ?? null;
 
@@ -84,7 +86,9 @@ export function said(b: Backup, all: Backup[]): Said {
   // A check that couldn't be done leaves its reason here.
   if (b.message) return { tone: "warning", word: "Not checked", detail: b.message };
   if (miss.length) return { tone: "info", word: "Complete, with a note", detail: miss.map((n) => n.title).join(". ") + "." };
-  return { tone: "ok", word: "Checked", detail: b.checked_at ? `All of it read back ${when(b.checked_at)}.` : "" };
+  if (b.checked_at == null || b.ended_at == null) return { tone: "info", word: "Complete", detail: "Not read back on this computer yet. Choose Check to do that." };
+  if (readWhole(b)) return { tone: "ok", word: "Checked", detail: `All of it read back ${when(b.checked_at)}.` };
+  return { tone: "ok", word: "Complete", detail: `Its new part was read back ${when(b.ended_at)}, the older parts ${when(b.checked_at)}.` };
 }
 
 /** What runs now: the word for the pill, a line more, and how far in percent when that is known. */

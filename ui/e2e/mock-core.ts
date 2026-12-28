@@ -1040,11 +1040,11 @@ let BACKUPS: Backup[] =
   none || fixture.startsWith("ob-") || ["none", "slow", "blind"].includes(BK)
     ? []
     : [
-        backup({ id: 9, why: "schedule" }),
+        backup({ id: 9, why: "schedule", checked_at: now - 86400 * 12 }),
         backup({ id: 8, site_id: 6, site_name: "Portfolio", site_url: "https://mc-a.local", folder: "portfolio-6", files: 5120, tables: 18, rows: 9120, bytes: 412_000_000, started_at: now - 9000, ended_at: now - 8940, checked_at: now - 8940, notes: LEFT }),
         backup({ id: 7, site_id: 2, site_name: "Corner Bakery", site_url: "https://corner-bakery-and-cafe-downtown.local", folder: "corner-bakery-2", state: "failed", files: 0, tables: 0, rows: 0, bytes: 0, new_bytes: 0, started_at: now - 12000, ended_at: now - 11900, checked_at: null, notes: [], message: "The site didn't answer within 20 seconds." }),
         backup({ id: 6, why: "update", keep: true, started_at: now - 86400 * 2, ended_at: now - 86400 * 2 + 1260, checked_at: now - 86400, bytes: 1_838_000_000, new_bytes: 64_000_000 }),
-        backup({ id: 5, site_id: 2, site_name: "Corner Bakery", site_url: "https://corner-bakery-and-cafe-downtown.local", folder: "corner-bakery-2", files: 8011, tables: 31, rows: 77_410, bytes: 960_000_000, started_at: now - 86400 * 3, ended_at: now - 86400 * 3 + 600, checked_at: now - 86400 * 3 + 600 }),
+        backup({ id: 5, site_id: 2, site_name: "Corner Bakery", site_url: "https://corner-bakery-and-cafe-downtown.local", folder: "corner-bakery-2", files: 8011, tables: 31, rows: 77_410, bytes: 960_000_000, started_at: now - 86400 * 3, ended_at: now - 86400 * 3 + 600, checked_at: null }),
         backup({ id: 4, state: "incomplete", started_at: now - 86400 * 9, ended_at: now - 86400 * 9 + 2400, checked_at: now - 86400 * 9 + 2400, bytes: 1_600_000_000, new_bytes: 1_600_000_000, notes: [{ level: "bad", title: "Tables the database couldn't read", why: "They may be damaged. The host can repair them.", names: ["wp_wc_order_stats"], more: 0 }, ...LEFT.slice(1)] }),
         backup({ id: 3, site_id: null, site_name: "Old Shop", site_url: "https://old-shop.local", folder: "old-shop-9", files: 2200, tables: 14, rows: 1204, bytes: 220_000_000, new_bytes: 220_000_000, started_at: now - 86400 * 40, ended_at: now - 86400 * 40 + 300, checked_at: now - 86400 * 40 + 300, damaged: true }),
       ];

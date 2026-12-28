@@ -960,8 +960,6 @@ fn frame_name(name: &str, n: usize) -> Vec<u8> {
 pub struct Finished {
     /// Bytes it added to the disk.
     pub written: u64,
-    /// Every piece was read back, not only the new ones.
-    pub all_read: bool,
 }
 
 struct OpenPack {
@@ -977,6 +975,8 @@ struct Known {
     at: u64,
     len: u32,
     size: u32,
+    /// When it was read back there the last time, as far as a backup that isn't damaged says. 0: not known.
+    read: i64,
 }
 
 /// One backup being made. Any error ends it: what is noted by then is what the next one goes on with.
@@ -1029,8 +1029,14 @@ fn pack_ends(frames: &[Vec<Record>]) -> Vec<(String, bool, u64)> {
 
 impl Writer {
     /// Begin the backup `name`, or go on with it. `previous` is the last complete one: files that didn't change since
-    /// are taken from it.
-    pub fn begin(store: SiteStore, name: &str, previous: Option<&str>, careful: bool) -> Res<Self> {
+    /// are taken from it. `read`: by list, since when all of it is known to have been read back.
+    pub fn begin(
+        store: SiteStore,
+        name: &str,
+        previous: Option<&str>,
+        careful: bool,
+        read: &HashMap<String, i64>,
+    ) -> Res<Self> {
         let (mut frames, mut end) = store.read_progress(name)?;
         let mut ends = pack_ends(&frames);
         // The notes come after what they are about, so a pack that is shorter lost something.
@@ -1088,15 +1094,24 @@ impl Writer {
             }
             w.apply(r);
         }
-        let mut known = HashMap::new();
-        let mut learn = |packs: &[String], kind: Kind, p: &Piece, names: &[Arc<str>]| {
-            if (p.pack as usize) < packs.len() {
-                known.entry((kind, p.hash)).or_insert(Known {
-                    pack: names[p.pack as usize].clone(),
-                    at: p.at,
-                    len: p.len,
-                    size: p.size,
-                });
+        let mut known: HashMap<(Kind, [u8; 32]), Known> = HashMap::new();
+        let mut learn = |kind: Kind, p: &Piece, names: &[Arc<str>], read: i64| {
+            let Some(pack) = names.get(p.pack as usize) else {
+                return;
+            };
+            let here = Known {
+                pack: pack.clone(),
+                at: p.at,
+                len: p.len,
+                size: p.size,
+                read,
+            };
+            let k = known.entry((kind, p.hash)).or_insert_with(|| here.clone());
+            if (&k.pack, k.at) == (pack, p.at) {
+                k.read = k.read.max(read);
+            } else if read > k.read && !w.numbers.contains_key(&*k.pack) {
+                // The place that was read last, unless this backup has noted the other one already.
+                *k = here;
             }
         };
         let shared = |packs: &[String]| {
@@ -1107,16 +1122,17 @@ impl Writer {
         };
         let names = shared(&w.packs);
         for p in w.files.values().flat_map(|f| &f.pieces) {
-            learn(&w.packs, Kind::File, p, &names);
+            learn(Kind::File, p, &names, 0);
         }
         for p in &rows {
-            learn(&w.packs, Kind::Rows, p, &names);
+            learn(Kind::Rows, p, &names, 0);
         }
         let (mut before, mut before_packs) = (HashMap::new(), vec![]);
         let learn_all = |list_name: &str, list: List| {
             let names = shared(&list.packs);
+            let read = read.get(list_name).copied().unwrap_or(0);
             for (kind, p) in list.pieces() {
-                learn(&list.packs, kind, p, &names);
+                learn(kind, p, &names, read);
             }
             if previous == Some(list_name) {
                 let named = |f: FileEntry| ((f.root.clone(), f.path.clone()), f);
@@ -1282,6 +1298,7 @@ impl Writer {
             at: p.at,
             len: p.len,
             size,
+            read: 0,
         };
         self.known.insert((kind, hash), known);
         Ok(p)
@@ -1345,6 +1362,24 @@ impl Writer {
         Ok(())
     }
 
+    /// Since when every piece in this list that an older backup wrote is known to have been read back: `i64::MAX` when
+    /// there is none, `None` when it isn't known of one.
+    pub fn read_since(&self, list: &List) -> Option<i64> {
+        let mut since = i64::MAX;
+        for (kind, p) in list.pieces() {
+            let pack = self.packs.get(p.pack as usize)?;
+            if self.own.contains(pack) {
+                continue;
+            }
+            let k = self.known.get(&(kind, p.hash))?;
+            if (&*k.pack, k.at) != (pack.as_str(), p.at) || k.read == 0 {
+                return None;
+            }
+            since = since.min(k.read);
+        }
+        Some(since)
+    }
+
     /// Read back what this backup wrote, or with `full` everything it uses, and only then write its list. `Damaged`:
     /// the disk gave something else back.
     pub fn finish(
@@ -1396,7 +1431,6 @@ impl Writer {
         }
         Ok(Finished {
             written: list.written + sealed.len() as u64,
-            all_read: full,
         })
     }
 

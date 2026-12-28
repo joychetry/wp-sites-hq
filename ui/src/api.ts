@@ -248,7 +248,7 @@ export type Backup = {
   new_bytes: number;
   started_at: number;
   ended_at: number | null;
-  /** Everything in it was read back then or later. */
+  /** Every part of it was read back then or later. Before `ended_at`: only its new part was read when it was made. null: not known. */
   checked_at: number | null;
   /** Parts of it didn't read back. */
   damaged: boolean;
