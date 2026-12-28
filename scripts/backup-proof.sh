@@ -2,20 +2,24 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The proof of a backup: a throwaway WordPress on MariaDB is backed up by the app's own code, also killed ten times
 # on the way, and after its log of the tools was read, then rebuilt from the backup folder and the recovery key alone, and compared with the original byte for byte.
-# Then one on its schedule, and the folder opened on another computer (a second data folder) with nothing but the key.
+# The same without the app, by scripts/unpack-backup.php. Then one on its schedule, and the folder opened on another computer (a second data folder) with nothing but the key.
 #
 #   cargo build --release -p monks-core --example acceptance
 #   PLUGIN=<checkout of the plugin> ACCEPTANCE=<target>/release/examples/acceptance scripts/backup-proof.sh
 #
 # The plugin's tests/mcp/ci.sh makes the site and stops it; this removes it. CM_MARIADB: the folder with bin/mariadbd (/usr).
 # PROOF_MB: what the uploads hold that packing can't make smaller (300). KILLS: how often the app is killed at random (10).
+# UNPACK_PHP: a PHP with sodium, when the one that runs the site has none.
 # Linux only: the full disk is a small one in memory, in a namespace of its own. The keychain is left alone.
 # shellcheck disable=SC1091,SC2016 # the plugin's files are elsewhere, and PHP and another bash are quoted on purpose
 set -u
 if [[ -z ${PROOF_INSIDE:-} ]]; then
     : "${PLUGIN:?the checkout of the plugin}" "${ACCEPTANCE:?the built acceptance example}"
     PLUGIN=$(realpath "$PLUGIN") ACCEPTANCE=$(realpath "$ACCEPTANCE") PROOF_INSIDE=1 PROOF_DIR=$(mktemp -d)
-    export PLUGIN ACCEPTANCE PROOF_INSIDE PROOF_DIR CM_DB=mariadb CM_SITE_ROOT=$PROOF_DIR/site
+    UNPACK=$(realpath "$(dirname "${BASH_SOURCE[0]}")/unpack-backup.php")
+    UNPACK_PHP=${UNPACK_PHP:-php}
+    "$UNPACK_PHP" -m | grep -qx sodium || { echo "$UNPACK_PHP has no sodium: set UNPACK_PHP to one that has"; exit 1; }
+    export UNPACK UNPACK_PHP PLUGIN ACCEPTANCE PROOF_INSIDE PROOF_DIR CM_DB=mariadb CM_SITE_ROOT=$PROOF_DIR/site
     me=$(realpath --relative-to="$PLUGIN/tests/mcp" "${BASH_SOURCE[0]}")
     mkdir "$CM_SITE_ROOT"
     trap 'chmod -R u+rwX "$PROOF_DIR"; rm -rf "$PROOF_DIR"' EXIT
@@ -117,11 +121,18 @@ compare_log() {
         (SELECT COUNT(*) FROM wp.$t w WHERE NOT EXISTS (SELECT 1 FROM \`$1\`.$t c WHERE c.id = w.id) AND NOT (w.id > @last AND BINARY w.ability = 'classic-monks/backup-start')))" 2>&1
     cmp <(structure wp $t | sed -E 's/ AUTO_INCREMENT=[0-9]+//') <(structure "$1" $t | sed -E 's/ AUTO_INCREMENT=[0-9]+//') 2>&1 && echo same
 }
-# same WHAT FOLDER HOME: the newest backup in FOLDER, opened with the recovery key alone, is the site as it is now.
+# unpack FOLDER OUT [KEY FILE]: what somebody without the app does, with the first site and the newest backup.
+unpack() { printf '1\n1\n' | env -u PHP_INI_SCAN_DIR "$UNPACK_PHP" "$UNPACK" "$1" "$2" --key-file "${3:-$PROOF_DIR/words}" 2>&1; }
+# same WHAT FOLDER HOME [unpack]: the newest backup in FOLDER, opened with the recovery key alone, is the site as it is now.
 same() {
     local out=$PROOF_DIR/copy left n log
     app "$3" recovery-key "$PROOF_DIR/words" >/dev/null
-    echo "  rebuilt: $("$ACCEPTANCE" rebuild "$2" "$PROOF_DIR/words" "$out")"
+    if [[ -n ${4:-} ]]; then
+        echo "  unpacked: $(unpack "$2" "$out" | grep '^Done')"
+        mv "$out/files" "$out/wordpress"; mv "$out/database.sql" "$out/db.sql"
+    else
+        echo "  rebuilt: $("$ACCEPTANCE" rebuild "$2" "$PROOF_DIR/words" "$out")"
+    fi
     rm -f "$PROOF_DIR/words"
     left=$(cd "$SITE_ROOT" && find . -name debug.log -o -path './wp-content/upgrade/*' -type f -o -path './wp-content/wpshq-kept-*' -type f | sed "s#^\./#b'#; s#\$#'#" | cat - <(echo "b'wp-content/cache/left-out'") | sort | paste -sd, | sed 's/,/, /g')
     check "$1: every file and folder, byte for byte, with mode and time" "$(python3 "$PROOF_DIR/tree.py" "$SITE_ROOT" "$out/wordpress")" "True [$left] [] []"
@@ -149,6 +160,33 @@ check 'and says what is not in it' "$(last '[.notes[].title]' <<<"$R")" '~Links 
 echo "  notes: $(last '[.notes[] | "\(.level): \(.title) (\(.names|length))"]' <<<"$R")"
 WHOLE=$(given) LOGGED=$(cat "$PROOF_DIR/logged")
 same unbroken "$PROOF_DIR/A" a
+same 'without the app' "$PROOF_DIR/A" a unpack
+
+# --- What the program without the app refuses: it names what is wrong, and never says it is done
+app a recovery-key "$PROOF_DIR/words" >/dev/null
+tr 0-9A-F 1-9A-F0 <"$PROOF_DIR/words" >"$PROOF_DIR/wrong"
+check 'unpack: a slip in the key' "$(unpack "$PROOF_DIR/A" "$PROOF_DIR/copy" "$PROOF_DIR/wrong")" "~isn't right"
+# Another key, made from what docs/restore-by-hand.md says about them.
+python3 - >"$PROOF_DIR/other" <<'PY'
+import hashlib, os
+key = os.urandom(32)
+bits = int.from_bytes(key, "big") << 4 | hashlib.sha256(b"wpshq recovery key" + key).digest()[0] >> 4
+print("".join("0123456789ABCDEFGHJKMNPQRSTVWXYZ"[bits >> 5 * i & 31] for i in range(51, -1, -1)))
+PY
+check 'unpack: the key of other backups' "$(unpack "$PROOF_DIR/A" "$PROOF_DIR/copy" "$PROOF_DIR/other")" '~made with another key'
+check 'unpack: neither writes anything' "$(ls -A "$PROOF_DIR/copy" 2>&1)" '~No such file'
+mkdir "$PROOF_DIR/full"; echo mine >"$PROOF_DIR/full/mine"
+check 'unpack: a folder with something in it' "$(unpack "$PROOF_DIR/A" "$PROOF_DIR/full") $(ls "$PROOF_DIR/full")" '~has to be an empty folder'
+cp -r "$PROOF_DIR/A" "$PROOF_DIR/flipped"
+pack=$(find "$PROOF_DIR/flipped" -name '*.pack' | sort | head -1)
+printf '%b' "\\x$(printf %02x $((0x$(od -An -tx1 -j 5000 -N 1 "$pack" | tr -d ' ') ^ 1)))" | dd of="$pack" bs=1 seek=5000 conv=notrunc status=none
+R=$(unpack "$PROOF_DIR/flipped" "$PROOF_DIR/copy"); echo "  $(grep damaged <<<"$R")"
+check 'unpack: one flipped byte is found, and where' "$(grep -c '^Done' <<<"$R") $R" "~$(basename "$pack") is damaged at byte"
+check 'unpack: and the rest is not called whole' "$(grep -c '^Done' <<<"$R")$(grep -o 'is not whole' <<<"$R")" '0is not whole'
+rm -rf "$PROOF_DIR/copy" "$PROOF_DIR/flipped" "$PROOF_DIR/full"
+rm -f "$PROOF_DIR/words" "$PROOF_DIR/wrong" "$PROOF_DIR/other"
+env -u PHP_INI_SCAN_DIR "$UNPACK_PHP" "$(dirname "$UNPACK")/unpack-backup.test.php" | sed 's/^/  /'
+check 'unpack: names and tables of an attacker' "${PIPESTATUS[0]}" 0
 printf more >>"$U/deep/1.jpg"; rm "$U/deep/2.jpg"; sql "UPDATE wp_posts SET post_content = CONCAT(post_content, '!') WHERE post_title LIKE 'Proof%7'; DELETE FROM wp_proof_log WHERE id % 1000 = 0"
 R=$(app a back-up "$SITE"); echo "second: $(last "$short" <<<"$R")"
 same second "$PROOF_DIR/A" a
