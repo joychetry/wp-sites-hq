@@ -12,6 +12,7 @@ use monks_core::activity::{Actor, Entry};
 use monks_core::alerts::{Alert, Notice};
 use monks_core::business::{AppSettings, Client, Cost, Imported};
 use monks_core::changes::Changes;
+use monks_core::channels::telegram::{Bot, Looked};
 use monks_core::channels::{Channel, Edit};
 use monks_core::check;
 use monks_core::connect::{AppPassword, Removed, SiteError};
@@ -1711,7 +1712,7 @@ fn alert_hide(state: State<'_, AppCore>, id: i64, on: bool) -> Res<()> {
     core(&state)?.hide_alert(id, on).map_err(|e| e.to_string())
 }
 
-/// Where alerts go outside the app. Never with a password or a webhook address.
+/// Where alerts go outside the app. Never with a password, a webhook address or a bot's token.
 #[tauri::command]
 fn channels_list(state: State<'_, AppCore>) -> Res<Vec<Channel>> {
     core(&state)?.channels_list().map_err(|e| e.to_string())
@@ -1755,6 +1756,31 @@ fn channel_delete(state: State<'_, AppCore>, id: i64) -> Res<()> {
     let core = core(&state)?;
     let r = core.channel_delete(id);
     done(&core, None, "Deleted a place alerts are sent to", r)
+}
+
+/// Check a Telegram bot. The core keeps its token until the channel is saved or the dialog closes.
+#[tauri::command]
+async fn telegram_start(
+    state: State<'_, AppCore>,
+    token: Option<String>,
+    id: Option<i64>,
+) -> Res<Bot> {
+    let core = core(&state)?;
+    core.telegram_start(token, id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn telegram_wait(state: State<'_, AppCore>) -> Res<Looked> {
+    let core = core(&state)?;
+    core.telegram_wait().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn telegram_stop(state: State<'_, AppCore>) -> Res<()> {
+    core(&state)?.telegram_stop();
+    Ok(())
 }
 
 const TITLE_BAR: f64 = 40.0;
@@ -2093,6 +2119,9 @@ fn main() {
             channel_test,
             channel_set_on,
             channel_delete,
+            telegram_start,
+            telegram_wait,
+            telegram_stop,
             notice_test,
             notice_settings_open,
             autostart_get,

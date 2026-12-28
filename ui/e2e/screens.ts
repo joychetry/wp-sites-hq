@@ -82,7 +82,7 @@ const report = (part?: string) => async (page: Page) => {
   if (part) await page.getByRole("button", { name: part, exact: true }).click();
 };
 
-/** The card for alerts by email, Slack and Discord. */
+/** The card for alerts by email, Slack, Discord and Telegram. */
 const channels = async (page: Page) => {
   await nav("Settings")(page);
   await page.getByRole("switch", { name: "A site needs a new sign-in" }).waitFor();
@@ -92,6 +92,15 @@ const addChannel = (to: string) => async (page: Page) => {
   await channels(page);
   await page.getByRole("button", { name: `Add ${to}` }).click();
   await page.getByRole("button", { name: "Save and send a test" }).waitFor();
+};
+
+/** The Telegram dialog after its bot was checked; the token says what the mock core does. */
+const telegram = (token: string, until: string | RegExp, press?: string) => async (page: Page) => {
+  await addChannel("Telegram")(page);
+  await page.getByLabel("Bot token").fill(token);
+  await page.getByRole("button", { name: "Check the token" }).click();
+  if (press) await page.getByRole("button", { name: press, exact: true }).click();
+  await page.getByText(until).first().waitFor();
 };
 
 const alerts = async (page: Page) => {
@@ -1196,6 +1205,49 @@ export const SCREENS: Screen[] = [
   },
   { name: "channels-slack", open: addChannel("Slack") },
   { name: "channels-discord", open: addChannel("Discord") },
+  { name: "channels-telegram", open: addChannel("Telegram") },
+  { name: "channels-telegram-list", fixture: "telegram", open: channels },
+  { name: "channels-telegram-wrong", open: telegram("wrong", /doesn't know this bot token/) },
+  { name: "channels-telegram-offline", open: telegram("offline", /This computer is offline/) },
+  { name: "channels-telegram-checked", open: telegram("good", "Press Start in the chat that opens.") },
+  { name: "channels-telegram-waiting", open: telegram("slow", /^Waiting for you/, "Open Telegram") },
+  {
+    name: "channels-telegram-found",
+    open: async (page) => {
+      await telegram("team", "Press Start in the chat that opens.")(page);
+      await page.getByRole("radio", { name: "A group" }).check();
+      await page.getByRole("button", { name: "Open Telegram" }).click();
+      await page.getByText(/^Found/).waitFor();
+    },
+  },
+  {
+    name: "channels-telegram-chosen",
+    open: async (page) => {
+      await telegram("good", /^Found/, "Open Telegram")(page);
+      await page.getByRole("button", { name: "Yes, use this chat" }).click();
+      await page.getByText(/^Alerts go to/).waitFor();
+    },
+  },
+  { name: "channels-telegram-late", open: telegram("late", /^Nothing came from Telegram/, "Open Telegram") },
+  { name: "channels-telegram-webhook", open: telegram("hook", /^This bot already hands/) },
+  {
+    name: "channels-telegram-hand",
+    open: async (page) => {
+      await telegram("good", "Press Start in the chat that opens.")(page);
+      await page.getByRole("radio", { name: "A channel, or by its ID" }).check();
+      await page.getByLabel("Chat ID").fill("@bakery_news");
+    },
+  },
+  {
+    name: "channels-telegram-edit",
+    fixture: "telegram",
+    open: async (page) => {
+      await channels(page);
+      await page.getByRole("button", { name: /^More for Telegram, to Shop team/ }).click();
+      await page.getByRole("menuitem", { name: "Edit" }).click();
+      await page.getByText("sent by @corner_alerts_bot").waitFor();
+    },
+  },
   {
     name: "channels-edit",
     fixture: "channels",

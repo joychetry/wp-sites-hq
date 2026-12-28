@@ -44,6 +44,8 @@ pub struct Feeds {
     /// What a webhook address may start with.
     pub slack: Vec<String>,
     pub discord: Vec<String>,
+    /// Telegram's bot API, up to the bot's token.
+    pub telegram: String,
     /// Tests: a local server standing in for every mail server, and the certificate it is trusted by.
     pub mail: Option<(std::net::SocketAddr, Vec<u8>)>,
 }
@@ -77,7 +79,7 @@ impl Default for Feeds {
                     "https://wordpress.org/".into(),
                 ]
             },
-            // Unit tests can't reach a real mail server, Slack or Discord either.
+            // Unit tests can't reach a real mail server, Slack, Discord or Telegram either.
             slack: if cfg!(test) {
                 vec!["http://127.0.0.1:9/services/".into()]
             } else {
@@ -87,6 +89,11 @@ impl Default for Feeds {
                 vec!["http://127.0.0.1:9/api/webhooks/".into()]
             } else {
                 crate::channels::DISCORD.map(String::from).to_vec()
+            },
+            telegram: if cfg!(test) {
+                "http://127.0.0.1:9/bot".into()
+            } else {
+                crate::channels::telegram::API.into()
             },
             mail: cfg!(test).then(|| (([127, 0, 0, 1], 9).into(), Vec::new())),
         }

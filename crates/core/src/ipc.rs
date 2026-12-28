@@ -594,6 +594,8 @@ mod tests {
             "channel.set_on",
             "channel.delete",
             "send_email",
+            "telegram_start",
+            "telegram_wait",
             "job.start",
         ] {
             let ask = Request {
