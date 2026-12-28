@@ -60,6 +60,8 @@ pub struct Site {
     pub left_out: Vec<Value>,
     pub problems: Vec<Value>,
     pub chunk: usize,
+    /// So many bytes more it says each table has.
+    pub claims: usize,
     pub now: i64,
     pub calls: Vec<(String, Value)>,
     pub before: Option<Before>,
@@ -116,6 +118,7 @@ impl Default for Site {
             ],
             problems: vec![],
             chunk: 4000,
+            claims: 0,
             now: NOW,
             calls: vec![],
             before: None,
@@ -249,7 +252,7 @@ impl Site {
             .tables
             .iter()
             .map(|(n, t)| {
-                let bytes: usize = t.rows.iter().map(String::len).sum();
+                let bytes = t.rows.iter().map(String::len).sum::<usize>() + self.claims;
                 json!({ "name": n, "rows": t.rows.len(), "bytes": bytes, "key": "id", "paged": t.paged, "engine": "InnoDB",
                         "snapshot": t.snapshot })
             })

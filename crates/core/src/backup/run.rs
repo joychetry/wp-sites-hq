@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
+use super::guess::{self, Cost, Left, Still, Took, Work};
 use super::keys::{BackupKey, Kind};
 use super::notes::{self, Level, Note};
 use super::store::{
@@ -30,7 +31,7 @@ use crate::Core;
 use crate::activity::{Actor, Outcome};
 use crate::connect::{Grant, SiteError, plain, site_said, tool_output};
 use crate::net::{self, Retry};
-use crate::sites::Site;
+use crate::sites::{OAuthClient, Site};
 
 const LEAST: u64 = 256 * 1024;
 /// So many failures without a good answer in between end a backup.
@@ -41,6 +42,12 @@ const TRIES: u32 = 3;
 const MOST_FILES: usize = 2_000_000;
 /// One row can be larger than an answer should be.
 const LARGEST_ANSWER: usize = 256 * 1024 * 1024;
+/// What a look asks as: nothing that runs has it.
+pub(super) const NOBODY: i64 = i64::MIN;
+/// So many seconds what a look listed is good for the backup after it.
+pub(super) const LISTED_FOR: i64 = 600;
+/// One answer never takes so long: the computer slept.
+const SLEPT: f64 = 900.0;
 const OFFLINE: &str = "This computer is offline. Backups go on when it's back.";
 const OLD_PLUGIN: &str =
     "This site's plugin can't make backups yet. Update WP Sites HQ on the site.";
@@ -100,6 +107,12 @@ pub(super) struct Asking {
     /// Why a quick one gave up: this computer is offline, or the site's plugin said no.
     pub(super) offline: bool,
     pub(super) refused: bool,
+    /// Seconds the last good answer took.
+    took: f64,
+    /// All answers that were no good.
+    bad: u32,
+    /// It waited for this computer to be online again.
+    paused: bool,
 }
 
 pub(super) fn wait_for(failures: u32) -> Duration {
@@ -124,6 +137,9 @@ impl Asking {
             quick: false,
             offline: false,
             refused: false,
+            took: 0.0,
+            bad: 0,
+            paused: false,
         }
     }
 
@@ -133,6 +149,11 @@ impl Asking {
 
     pub(super) fn id(&self) -> i64 {
         self.id
+    }
+
+    /// A person waits for it, and nothing of it is kept.
+    fn looks(&self) -> bool {
+        self.quick || self.id == NOBODY
     }
 
     /// The last question has had no good answer yet.
@@ -181,12 +202,14 @@ impl Asking {
             self.core.backup_at(self.id, |b| b.message.clear());
             return Ok(true);
         }
-        if self.quick {
+        if self.looks() {
             self.offline = true;
             return failed("This computer is offline. Try again when it's back.");
         }
         // Not the site's fault, so it doesn't count.
-        self.core.backup_at(self.id, |b| b.message = OFFLINE.into());
+        self.paused = true;
+        self.core
+            .backup_at(self.id, |b| (b.message, b.left) = (OFFLINE.into(), None));
         self.sleep(if cfg!(test) {
             Duration::from_millis(20)
         } else {
@@ -232,6 +255,7 @@ impl Asking {
             let (why, smaller, no_answer) = match self.once(tool, args(size)).await {
                 Ok(v) => {
                     self.failures = 0;
+                    self.took = began.elapsed().as_secs_f64().max(0.001);
                     self.good += 1;
                     if self.good >= 8 {
                         self.good = 0;
@@ -263,6 +287,7 @@ impl Asking {
     /// Count a failure; too many in a row end it.
     pub(super) fn failed(&mut self, why: &str) -> Go<()> {
         self.failures += 1;
+        self.bad += 1;
         if self.failures < if self.quick { 3 } else { FAILURES } {
             return Ok(());
         }
@@ -282,10 +307,10 @@ impl Asking {
             core.mcp_reply(&site, Grant::Operator, "tools/call", params, Retry::Write)
                 .await
         });
-        let mut task = task;
+        let (mut task, looks) = (task, self.looks());
         let got = tokio::select! {
             _ = self.stop.wait_for(|s| *s) => {
-                if self.quick {
+                if looks {
                     tokio::spawn(give_up(self.core.clone(), id, task));
                 }
                 return Err(Fault::End(End::Stopped));
@@ -347,6 +372,15 @@ impl Asking {
                 let (page, _) = self.call("backup-list-files", args).await?;
                 let next = out.take(root, &page, after.as_deref())?;
                 let n = out.files.len() as u64;
+                if self.id == NOBODY {
+                    let mut looks = self.core.backups.looks.lock().unwrap();
+                    // Not the one after it.
+                    if !*self.stop.borrow()
+                        && let Some(l) = looks.get_mut(&self.site_id)
+                    {
+                        l.files = n;
+                    }
+                }
                 self.core.backup_at(self.id, |b| b.done = n);
                 match next {
                     None => break,
@@ -471,14 +505,37 @@ impl Listing {
     }
 }
 
+/// What a look before a backup found. The backup reads by it what it would by a list of its own: what changed, came or
+/// went since then is in the second list, which every backup makes at its end and which alone says what is in it.
+pub(super) struct Listed {
+    pub(super) site_id: i64,
+    /// Where and as whom it was asked.
+    url: String,
+    oauth: Option<OAuthClient>,
+    roots: Vec<String>,
+    list: Arc<Listing>,
+    seconds: f64,
+    at: i64,
+}
+
+impl Listed {
+    fn fits(&self, site: &Site, roots: &[String], now: i64) -> bool {
+        self.url == site.url
+            && self.oauth == site.oauth
+            && self.roots == roots
+            && (0..=LISTED_FOR).contains(&(now - self.at))
+    }
+}
+
 /// What the first step of a site's first backup shows.
 #[derive(Debug, Serialize)]
 pub struct Look {
     pub files: u64,
     pub bytes: u64,
     pub tables: u64,
-    /// A guess, from one answer.
-    pub seconds: u64,
+    /// The fewest and the most seconds the first one may take.
+    pub least: u64,
+    pub most: u64,
     /// Under 100 KB a second.
     pub slow: bool,
     /// Over 20 GB.
@@ -494,45 +551,110 @@ impl Core {
         if site.mode != crate::sites::Mode::ClassicMonks {
             return Err(plain(super::NEEDS_PLUGIN));
         }
-        let (_open, stop) = watch::channel(false);
-        let mut ask = Asking::new(self.clone(), 0, site_id, stop);
+        let stop = self.begin_look(site_id);
+        let mut ask = Asking::new(self.clone(), NOBODY, site_id, stop);
         let look = async {
             let start = Start::ask(&mut ask).await?;
-            let list = ask.list(&start.roots).await?;
-            // One answer of ordinary files tells how fast the site hands them out.
-            let mut want: VecDeque<Want> =
-                list.files.iter().map(|f| Want::new(f.clone(), 0)).collect();
-            want.make_contiguous()
-                .sort_by_key(|w| std::cmp::Reverse(w.f.size.min(PIECE as u64)));
             let began = Instant::now();
-            let (got, _) = ask
-                .call("backup-read-files", |size| items(&want, size).1)
-                .await?;
-            let took = began.elapsed().as_secs_f64().max(0.001);
-            let read: u64 = rows(&got["parts"])
-                .filter_map(|p| p["length"].as_u64())
-                .sum();
-            Go::Ok((start, list, read as f64 / took))
+            let list = Arc::new(ask.list(&start.roots).await?);
+            let seconds = began.elapsed().as_secs_f64();
+            ask.go()?;
+            *self.backups.listed.lock().unwrap() = Some(Listed {
+                site_id,
+                url: site.url.clone(),
+                oauth: site.oauth.clone(),
+                roots: start.roots.clone(),
+                list: list.clone(),
+                seconds,
+                at: self.now(),
+            });
+            let guess = ask.guess(&start, &list, seconds).await?;
+            Go::Ok((start, list, guess))
         }
         .await;
-        let (start, list, speed) = look.map_err(|e| match e {
+        let (start, list, (least, most, speed)) = look.map_err(|e| match e {
             End::Failed(m) => plain(m),
             _ => plain("Stopped."),
         })?;
         let bytes = list.files.iter().map(|f| f.size).sum::<u64>() + start.bytes();
-        let mut out = list.problems;
+        let mut out = list.problems.clone();
         out.extend(start.left_out);
         let (root, _) = self.backup_root()?;
         Ok(Look {
             files: list.files.len() as u64,
             bytes,
             tables: start.tables.len() as u64,
-            // Small files come 500 at a time.
-            seconds: (bytes as f64 / speed.max(1.0) + list.files.len() as f64 / 500.0) as u64 + 1,
+            least,
+            most,
             slow: speed < 100_000.0 && bytes > PIECE as u64,
             big: bytes > 20 * 1024 * 1024 * 1024,
             left_out: notes::grouped(&out),
             free: store::free(if root.exists() { &root } else { &self.home }),
+        })
+    }
+}
+
+impl Asking {
+    /// The fewest and the most seconds a first backup may take, and the bytes a second of the site's quickest answer.
+    /// Asks four things at the most: next to nothing, many small files, few large ones, and rows.
+    async fn guess(&mut self, start: &Start, list: &Listing, listing: f64) -> Go<(u64, u64, f64)> {
+        let want: VecDeque<Want> = list.files.iter().map(|f| Want::new(f.clone(), 0)).collect();
+        let mut work = Work {
+            files: want.len() as f64,
+            bytes: want.iter().map(Want::left).sum::<u64>() as f64,
+            rows: start.bytes() as f64,
+            row_answers: (start.bytes() as f64 / self.size as f64).ceil(),
+            // The backup takes over the list of this look, and makes another at its end.
+            listing,
+            limit: start.said["limits"]["seconds"].as_f64().unwrap_or(0.0),
+            ..Default::default()
+        };
+        let (answers, small, large) = requests(want, self.size);
+        work.answers = answers;
+        let tiny = list.files.iter().min_by_key(|f| f.size).map(|f| {
+            json!({ "items": [{ "root": f.root, "path": f.path, "offset": 0, "length": f.size.min(self.size) }] })
+        });
+        // A site without files has no such answer: a list takes at least one.
+        let mut least = Took {
+            seconds: listing,
+            ..Default::default()
+        };
+        if let Some(tiny) = tiny {
+            least = self.sample("backup-read-files", tiny).await?;
+        }
+        let mut each = [least; 2];
+        for (n, ask) in [small, large].into_iter().enumerate() {
+            if !ask.is_null() {
+                each[n] = self.sample("backup-read-files", ask).await?;
+            }
+        }
+        let cost = Cost::of(least, each[0], each[1]);
+        let biggest = start.tables.iter().max_by_key(|t| t["bytes"].as_u64());
+        let row = match biggest {
+            Some(t) => {
+                let ask =
+                    json!({ "tables": [{ "name": t["name"], "after": null }], "bytes": self.size });
+                let t = self.sample("backup-read-rows", ask).await?;
+                (t.seconds - cost.answer).max(0.0) / t.bytes.max(1.0)
+            }
+            None => 0.0,
+        };
+        let (least, most) = guess::range(&work, &cost, row, self.bad == 0);
+        Ok((least, most, each[1].bytes / each[1].seconds))
+    }
+
+    /// One answer, for the time it takes.
+    async fn sample(&mut self, tool: &'static str, args: Value) -> Go<Took> {
+        let (got, _) = self.call(tool, |_| args.clone()).await?;
+        let parts = || rows(&got["parts"]);
+        let bytes = parts().filter_map(|p| {
+            let packed = p["length"].as_u64();
+            packed.or_else(|| unpack(p, LARGEST_ANSWER).map(|d| d.len() as u64))
+        });
+        Ok(Took {
+            seconds: self.took,
+            files: parts().count() as f64,
+            bytes: bytes.sum::<u64>() as f64,
         })
     }
 }
@@ -583,7 +705,7 @@ impl Start {
 }
 
 /// A file still to be read.
-struct Want {
+pub(super) struct Want {
     f: FileEntry,
     at: u64,
     tries: u32,
@@ -592,7 +714,7 @@ struct Want {
 
 impl Want {
     /// `at`: what is here of it already.
-    fn new(f: FileEntry, at: u64) -> Self {
+    pub(super) fn new(f: FileEntry, at: u64) -> Self {
         Self {
             f,
             at,
@@ -606,20 +728,54 @@ impl Want {
     }
 }
 
-/// The next request: as many whole files as fit, or a part of one that doesn't.
-fn items(want: &VecDeque<Want>, size: u64) -> (Vec<u64>, Value) {
-    let (mut left, mut lengths, mut items) = (size, vec![], vec![]);
+/// How much of each file the next request asks for: as many whole ones as fit, or a part of one that doesn't.
+fn lengths(want: &VecDeque<Want>, size: u64) -> Vec<u64> {
+    let (mut left, mut lengths) = (size, vec![]);
     for w in want.iter().take(500) {
         let rest = w.left();
-        if rest > left && !items.is_empty() {
+        if rest > left && !lengths.is_empty() {
             break;
         }
         let length = rest.min(left);
         left -= length;
         lengths.push(length);
-        items.push(json!({ "root": w.f.root, "path": w.f.path, "offset": w.at, "length": length }));
     }
-    (lengths, json!({ "items": items }))
+    lengths
+}
+
+/// The next request.
+fn items(want: &VecDeque<Want>, size: u64) -> (Vec<u64>, Value) {
+    let lengths = lengths(want, size);
+    let items = want.iter().zip(&lengths).map(|(w, length)| {
+        json!({ "root": w.f.root, "path": w.f.path, "offset": w.at, "length": length })
+    });
+    let items = json!({ "items": items.collect::<Vec<_>>() });
+    (lengths, items)
+}
+
+/// How many requests a backup makes for these files, the one with the most files and the one with the largest.
+pub(super) fn requests(mut want: VecDeque<Want>, size: u64) -> (f64, Value, Value) {
+    let (mut answers, mut most, mut largest) = (0.0, 0, 0);
+    let (mut small, mut large) = (Value::Null, Value::Null);
+    while !want.is_empty() {
+        let lengths = lengths(&want, size);
+        let each = lengths.iter().sum::<u64>() / lengths.len() as u64;
+        if lengths.len() > most {
+            (most, small) = (lengths.len(), items(&want, size).1);
+        }
+        if each > largest {
+            (largest, large) = (each, items(&want, size).1);
+        }
+        for length in lengths {
+            let w = want.front_mut().expect("one for each length");
+            w.at += length;
+            if w.left() == 0 {
+                want.pop_front();
+            }
+        }
+        answers += 1.0;
+    }
+    (answers, small, large)
 }
 
 /// A table still to be read.
@@ -643,6 +799,10 @@ pub(super) struct Run {
     done: u64,
     /// Answers in a row without anything of use.
     idle: u32,
+    /// From a look just before it.
+    pub(super) listed: Option<Listed>,
+    left: Left,
+    still: Still,
 }
 
 impl Run {
@@ -665,6 +825,9 @@ impl Run {
             gone: vec![],
             done: 0,
             idle: 0,
+            listed: None,
+            left: Left::default(),
+            still: Still::default(),
         }
     }
 
@@ -750,6 +913,15 @@ impl Run {
         });
     }
 
+    /// Say how long it still takes, after `seconds` of work.
+    fn tell_left(&mut self, seconds: f64) {
+        if std::mem::take(&mut self.ask.paused) || seconds > SLEPT {
+            self.left.anew();
+        }
+        let left = self.left.after(seconds, &self.still);
+        self.core().backup_at(self.ask.id, |b| b.left = left);
+    }
+
     async fn attempt(&mut self, careful: bool) -> Go<&'static str> {
         let core = self.core().clone();
         let (id, site_id) = (self.ask.id, self.ask.site_id);
@@ -831,12 +1003,33 @@ impl Run {
         }
 
         self.step("list", 0);
-        let first = self.ask.list(&start.roots).await?;
+        let listed = self.listed.take();
+        let listed = listed.filter(|l| l.fits(&site, &start.roots, core.now()));
+        let first = match listed {
+            Some(l) => {
+                self.left.listing = l.seconds;
+                l.list
+            }
+            None => {
+                let began = Instant::now();
+                let list = self.ask.list(&start.roots).await?;
+                self.left.listing = began.elapsed().as_secs_f64();
+                Arc::new(list)
+            }
+        };
         let want = self.wanted(&mut w, &first)?;
         self.room_for(&w, &want, &start)?;
         let bytes = want.iter().map(Want::left).sum::<u64>() + start.bytes();
         self.step("files", bytes);
+        self.still = Still {
+            files: want.len() as f64,
+            bytes: bytes.saturating_sub(start.bytes()) as f64,
+            tables: start.tables.len() as f64,
+            rows: start.bytes() as f64,
+            back: bytes as f64,
+        };
         self.read_files(&mut w, want, &first).await?;
+        drop(first);
         self.core().backup_at(id, |b| b.doing = "rows");
         self.start_over_if_old(&mut w, &start).await?;
         self.read_tables(&mut w, &start).await?;
@@ -847,7 +1040,16 @@ impl Run {
         let odd = (second.since - core.now()).abs() > super::DAY;
         let want = self.wanted(&mut w, &second)?;
         self.done = 0;
-        self.step("again", want.iter().map(Want::left).sum());
+        let bytes = want.iter().map(Want::left).sum();
+        self.step("again", bytes);
+        self.left.listing = 0.0;
+        self.still = Still {
+            files: want.len() as f64,
+            bytes: bytes as f64,
+            back: self.still.back + bytes as f64,
+            ..Default::default()
+        };
+        self.tell_left(0.0);
         self.read_files(&mut w, want, &second).await?;
 
         let mut list = self.list(&w, &site, start, second);
@@ -895,6 +1097,7 @@ impl Run {
         l: &Listing,
     ) -> Go<()> {
         while let Some(next) = want.front() {
+            let (began, before) = (Instant::now(), want.len());
             self.ask.at = next.f.path.clone();
             let (got, size) = self
                 .ask
@@ -987,6 +1190,15 @@ impl Run {
             }
             self.add(bytes);
             self.got_on(got_on).await?;
+            let took = Took {
+                seconds: began.elapsed().as_secs_f64(),
+                files: before.saturating_sub(want.len()).max(1) as f64,
+                bytes: bytes as f64,
+            };
+            self.left.files.add(took);
+            self.still.files = want.len() as f64;
+            self.still.bytes = (self.still.bytes - took.bytes).max(0.0);
+            self.tell_left(took.seconds);
         }
         Ok(())
     }
@@ -1052,6 +1264,7 @@ impl Run {
             });
         }
         while let Some(first) = rest.front() {
+            let (began, before) = (Instant::now(), rest.len());
             self.ask.at = first.t.name.clone();
             let args = |size: u64| {
                 let tables = rest
@@ -1157,7 +1370,18 @@ impl Run {
             }
             self.add(bytes);
             self.got_on(got_on).await?;
+            let took = Took {
+                seconds: began.elapsed().as_secs_f64(),
+                files: before.saturating_sub(rest.len()).max(1) as f64,
+                bytes: bytes as f64,
+            };
+            self.left.rows.add(took);
+            self.still.tables = rest.len() as f64;
+            self.still.rows = (self.still.rows - took.bytes).max(0.0);
+            self.tell_left(took.seconds);
         }
+        // What the site said of their size is only about right.
+        self.still.rows = 0.0;
         Ok(())
     }
 
@@ -1233,11 +1457,20 @@ impl Run {
             Some(at) if !full && at != i64::MAX => at.min(now - 1),
             _ => now,
         };
-        self.step("save", counts.3 as u64);
-        let done = std::cell::Cell::new(0);
+        let total = w.to_read(&list, full);
+        self.step("save", total);
+        let (done, began) = (std::cell::Cell::new(0), Instant::now());
         let go = |n: u64| {
             done.set(done.get() + n);
-            core.backup_at(id, |b| b.done = done.get());
+            let took = began.elapsed().as_secs_f64();
+            core.backup_at(id, |b| {
+                b.done = done.get();
+                // The disk's own pace, as soon as it shows.
+                if took > 10.0 {
+                    let rest = total.saturating_sub(b.done) as f64;
+                    b.left = Some((took * rest / b.done.max(1) as f64) as u64);
+                }
+            });
             !*self.ask.stop.borrow()
         };
         let made = match w.finish(list, full, &go) {

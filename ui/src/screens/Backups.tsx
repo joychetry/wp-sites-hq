@@ -4,7 +4,7 @@
 import "../styles/screens/backups.css";
 import { useEffect, useRef, useState } from "react";
 import { api, noTools, useBackups, useRestores, type Backup, type BackupLook, type BackupNote, type BackupPlan, type Backups as All, type Restore, type Site } from "../api";
-import { bySite, clock, finished, keepWords, lastGood, NEEDS_PLUGIN, OFFLINE_BACKUPS, onDisk, openRestore, planWords, readWhole, restoreSaid, running, said, WEEKDAYS, when, type SiteBackups } from "../backups";
+import { between, bySite, clock, finished, keepWords, lastGood, NEEDS_PLUGIN, OFFLINE_BACKUPS, onDisk, openRestore, planWords, readWhole, restoreSaid, running, said, WEEKDAYS, when, type SiteBackups } from "../backups";
 import { AskToDelete, OpenBackupFolder } from "../components/BackupFolder";
 import { Select } from "../components/controls";
 import { Empty, Progress, Skeleton, toast } from "../components/feedback";
@@ -276,7 +276,7 @@ function State({ row, restore }: { row: SiteBackups; restore?: Restore }) {
         <Status pill tone="unknown">
           {r.word}
         </Status>
-        <span className="sub cut" data-tip={r.detail || undefined}>
+        <span className={row.busy.left == null ? "sub cut" : "sub"} data-tip={r.detail || undefined}>
           {r.detail}
         </span>
       </>
@@ -651,20 +651,31 @@ function FirstBackup({ site: given, sites, data, onChoose, onClose }: { site: Si
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [tried, setTried] = useState(0);
+  const [stopped, setStopped] = useState(false);
+  const what = useRef<HTMLDivElement>(null);
+  const stop = useRef<HTMLButtonElement>(null);
   const id = site?.id;
   useEffect(() => {
-    if (id == null) return;
+    if (id == null || stopped) return;
     let on = true;
     setLook(null);
     setError(null);
+    const over = (then: () => void) => {
+      if (!on) return;
+      // The button goes away, and what was found is where it was.
+      if (stop.current && stop.current === document.activeElement) what.current?.focus();
+      then();
+    };
     api.backupLook(id).then(
-      (l) => on && setLook(l),
-      (e) => on && setError(String(e)),
+      (l) => over(() => setLook(l)),
+      (e) => over(() => setError(String(e))),
     );
     return () => {
       on = false;
+      // The site isn't asked for somebody who left.
+      void api.backupLookStop(id).catch(() => {});
     };
-  }, [id, tried]);
+  }, [id, tried, stopped]);
   const next = steps[steps.indexOf(step) + 1];
   const starts = step === "where" || (step === "what" && next !== "where");
   const now = data.busy.find((b) => b.site_id === id);
@@ -723,7 +734,7 @@ function FirstBackup({ site: given, sites, data, onChoose, onClose }: { site: Si
         ) : (
           <>
             <Button onClick={step === "where" ? () => setStep("what") : onClose}>{step === "where" ? "Back" : "Cancel"}</Button>
-            <Button kind="primary" arrow={!starts} disabled={!look || busy || (starts && !data.ready)} onClick={go}>
+            <Button kind="primary" arrow={!starts} disabled={!site || error != null || busy || (starts && !data.ready)} onClick={go}>
               {starts ? (busy ? "Starting…" : look?.big ? "Back it up anyway" : "Start the backup") : "Next"}
             </Button>
           </>
@@ -731,11 +742,11 @@ function FirstBackup({ site: given, sites, data, onChoose, onClose }: { site: Si
       }
     >
       {step === "what" && (
-        <div className="bk-first">
+        <div className="bk-first" ref={what} tabIndex={-1}>
           {!given && (
             <label className="field-label">
               Site
-              <Select aria-label="Site" value={site ? String(site.id) : ""} onChange={(e) => setSite(sites.find((s) => String(s.id) === e.target.value) ?? null)}>
+              <Select aria-label="Site" value={site ? String(site.id) : ""} onChange={(e) => (setStopped(false), setSite(sites.find((s) => String(s.id) === e.target.value) ?? null))}>
                 <option value="">Choose a site</option>
                 {sites.map((s) => (
                   <option key={s.id} value={String(s.id)}>
@@ -758,8 +769,14 @@ function FirstBackup({ site: given, sites, data, onChoose, onClose }: { site: Si
           ) : (
             site && (
               <>
-                <p className="dim-2">Looking at the site: how big it is, and how fast it answers.</p>
-                <Skeleton label={`Looking at ${site.name}…`} rows={4} />
+                <div className="bk-look">
+                  <span>{stopped ? "You stopped the look at this site." : data.looks[site.id] ? `Listing the files: ${data.looks[site.id].toLocaleString("en")} so far` : "Asking the site what it has"}</span>
+                  <Button small ref={stop} onClick={() => setStopped(!stopped)}>
+                    {stopped ? "Look again" : "Stop looking"}
+                  </Button>
+                </div>
+                {!stopped && <Skeleton label={`Looking at ${site.name}…`} rows={4} />}
+                <p className="dim-2">{stopped ? "The backup can start anyway. It counts by itself, and stops when there isn’t enough room." : "This says how big the site is and how long the first backup takes. If you know that, go on without waiting."}</p>
               </>
             )
           )}
@@ -821,7 +838,7 @@ function What({ look }: { look: BackupLook }) {
         </div>
         <div>
           <dt>Time for the first one</dt>
-          <dd>{took(look.seconds)}</dd>
+          <dd>{between(look.least, look.most)}</dd>
         </div>
       </dl>
       {look.big && (

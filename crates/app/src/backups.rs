@@ -27,6 +27,13 @@ pub async fn backup_look(state: State<'_, AppCore>, id: i64) -> Res<Look> {
         .map_err(|e| e.to_string())
 }
 
+/// Closed, stopped, or another site was chosen.
+#[tauri::command]
+pub fn backup_look_stop(state: State<'_, AppCore>, id: i64) -> Res<()> {
+    core(&state)?.stop_backup_look(id);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn backup_start(state: State<'_, AppCore>, id: i64) -> Res<i64> {
     core(&state)?.back_up(id).map_err(|e| e.to_string())

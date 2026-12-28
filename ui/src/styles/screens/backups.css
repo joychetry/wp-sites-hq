@@ -28,6 +28,8 @@
 .bk-one, .bk-first, .bk-key { display: grid; gap: var(--sp-4); }
 .bk-one p, .bk-first p, .bk-key p { margin: 0; }
 .bk-one .dim-2, .bk-first .dim-2, .bk-key .dim-2 { color: var(--text-2); }
+.bk-first:focus { outline: none; }
+.bk-look { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); min-height: var(--control-sm); }
 .bk-now .progress { margin: 0; }
 .bk-now { display: grid; gap: var(--sp-2); padding: var(--sp-4); border: 1px solid var(--line); border-radius: var(--radius); }
 .bk-now > div:first-child { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--control-sm); }

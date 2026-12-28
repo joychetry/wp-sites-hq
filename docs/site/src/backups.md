@@ -8,12 +8,19 @@ Nothing goes to us, and no site gets a password to your disk.
 Open **Backups** and choose **Back up a site**.
 
 1. **What to copy.** The app asks the site how many files and tables it has, how big
-   it is, and what won't be in the backup and why. It measures how fast the site
-   answers and says about how long the first backup takes.
+   it is, and what won't be in the backup and why. It also measures how long the site
+   needs for an answer, for small files, for large ones and for the database, and says
+   between which times the first backup may take. Many small files take longer than a
+   few large ones of the same size. On a large site this look takes minutes. You can stop
+   it, or go on without waiting: the backup itself checks that there is enough room.
 2. **Where.** All backups go to one folder. The app suggests one of its own; choose
    another, for example on a disk you can take away. If the folder you pick has files
    in it, the app makes a folder called "WP Sites HQ backups" inside.
 3. **Recovery key.** See below. The backup already runs while you save it.
+
+While a backup runs, the app says how far it is and, once there is enough to tell, about
+how much time is left. At the end it reads back what it wrote. That is a part of its own,
+and its percentage starts over.
 
 You can close the window: a backup goes on in the tray. The next backup of the same
 site copies only what changed. Two sites are backed up at a time, and never while a

@@ -821,6 +821,7 @@ const windowed = fixture === "window" || fixture === "missed";
 const NIGHT: UpdateWindow = { on: true, days: [1, 2, 3, 4, 5, 6, 7], from: "02:00", to: "05:00" };
 if (windowed) APP = { ...APP, update_window: NIGHT };
 if (ruled || windowed) sites = sites.map((s) => (s.id === 2 ? { ...s, health: "ok", health_detail: "Answered in 0.9 s." } : s));
+if (fixture === "lost-page") sites = sites.map((s) => ({ ...s, agent_access: false }));
 if (fixture === "own") sites = sites.map((s) => (s.id === 2 ? { ...s, update_wait: 0, update_window: { on: true, days: [1, 2, 3, 4, 5], from: "22:00", to: "23:30" } } : s));
 const opensOf = () => (windowed ? Object.fromEntries(sites.map((s) => [s.id, night()])) : {});
 function heldOf(site: number, kind: Rule["kind"], pkg: string, to: string | null): Held | null {
@@ -1037,7 +1038,7 @@ const backup = (over: Partial<Backup>): Backup => ({
 });
 const BK = fixture.startsWith("bk-") ? fixture.slice(3) : "";
 let BACKUPS: Backup[] =
-  none || fixture.startsWith("ob-") || ["none", "slow", "blind"].includes(BK)
+  none || fixture.startsWith("ob-") || ["none", "slow", "blind", "looking"].includes(BK)
     ? []
     : [
         backup({ id: 9, why: "schedule", checked_at: now - 86400 * 12 }),
@@ -1048,8 +1049,8 @@ let BACKUPS: Backup[] =
         backup({ id: 4, state: "incomplete", started_at: now - 86400 * 9, ended_at: now - 86400 * 9 + 2400, checked_at: now - 86400 * 9 + 2400, bytes: 1_600_000_000, new_bytes: 1_600_000_000, notes: [{ level: "bad", title: "Tables the database couldn't read", why: "They may be damaged. The host can repair them.", names: ["wp_wc_order_stats"], more: 0 }, ...LEFT.slice(1)] }),
         backup({ id: 3, site_id: null, site_name: "Old Shop", site_url: "https://old-shop.local", folder: "old-shop-9", files: 2200, tables: 14, rows: 1204, bytes: 220_000_000, new_bytes: 220_000_000, started_at: now - 86400 * 40, ended_at: now - 86400 * 40 + 300, checked_at: now - 86400 * 40 + 300, damaged: true }),
       ];
-const busyOf = (over: Partial<BackupBusy>): BackupBusy => ({ id: 20, site_id: 1, doing: "files", done: 773_000_000, total: 1_842_000_000, message: "", stopping: false, scheduled: false, ...over });
-let BUSY: BackupBusy[] = BK === "running" ? [busyOf({}), busyOf({ id: 8, site_id: 6, doing: "check", done: 60, total: 100 })] : BK === "offline" ? [busyOf({ message: "This computer is offline. Backups go on when it's back." })] : BK === "moving" ? [busyOf({ id: 0, site_id: null, doing: "move", done: 1.1e9, total: 2.4e9 })] : [];
+const busyOf = (over: Partial<BackupBusy>): BackupBusy => ({ id: 20, site_id: 1, doing: "files", done: 773_000_000, total: 1_842_000_000, message: "", stopping: false, left: 2400, scheduled: false, ...over });
+let BUSY: BackupBusy[] = BK === "saving" ? [busyOf({ doing: "save", left: 200 })] : BK === "running" ? [busyOf({}), busyOf({ id: 8, site_id: 6, doing: "check", left: null, done: 60, total: 100 })] : BK === "offline" ? [busyOf({ left: null, message: "This computer is offline. Backups go on when it's back." })] : BK === "moving" ? [busyOf({ id: 0, site_id: null, left: null, doing: "move", done: 1.1e9, total: 2.4e9 })] : [];
 if (BUSY[0]?.id === 20) BACKUPS = [backup({ id: 20, state: "running", files: 0, tables: 0, rows: 0, bytes: 0, new_bytes: 0, started_at: now - 240, ended_at: null, checked_at: null, notes: [] }), ...BACKUPS];
 if (BK === "ask") BACKUPS = BACKUPS.filter((b) => b.site_id !== 6);
 let KEY_SAVED: number | null = BACKUPS.length && BK !== "key" ? now - 86400 * 9 : null;
@@ -1078,7 +1079,7 @@ const openedFolder = (key?: string): OpenedBackups => {
 const backupsNow = (): Backups => ({
   plans: BK_PLANS, keep: BK_KEEP, first: BK_FIRST, message: BK === "move-failed" ? "The new folder has no room left. Everything is still in the old one." : "",
   folder: BACKUP_FOLDER, ready: BK !== "gone", can_choose: !BACKUPS.length, free: BK === "gone" ? null : 212 * GiB, has_key: BACKUPS.length > 0, key_saved_at: KEY_SAVED,
-  backups: BACKUPS, busy: BUSY, used: BK === "gone" ? {} : Object.fromEntries([...new Set(BACKUPS.map((b) => b.folder))].map((f) => [f, f.startsWith("mc-a") ? 1.4 * GiB : 0.3 * GiB])),
+  backups: BACKUPS, busy: BUSY, looks: BK === "looking" ? { 1: 10_151 } : {}, used: BK === "gone" ? {} : Object.fromEntries([...new Set(BACKUPS.map((b) => b.folder))].map((f) => [f, f.startsWith("mc-a") ? 1.4 * GiB : 0.3 * GiB])),
 });
 // A restore (crates/core/src/backup/restore.rs), its words as the core says them. ?fixture=rs-<state>: one of Corner Bakery that is
 // there already, but rs-refused (the site can't), rs-ties (only its files), rs-blind (it couldn't count), rs-nothing (nothing new) and rs-failed (one that is begun).
@@ -1430,14 +1431,17 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       if (BK === "loading") return new Promise<T>(() => {});
       if (BK === "error") throw "The database is busy.";
       return r(JSON.parse(JSON.stringify(backupsNow())));
+    case "backup_look_stop":
+      return r(null);
     case "backup_look":
+      if (BK === "looking") return new Promise<T>(() => {});
       if (BK === "blind") throw "This site's plugin can't make backups yet. Update WP Sites HQ on the site.";
-      if (BK === "slow") return r({ files: 214_000, bytes: 31 * GiB, tables: 88, seconds: 8 * 86400 / 10, slow: true, big: true, left_out: LEFT, free: 212 * GiB });
-      return r({ files: 14210, bytes: 1_842_000_000, tables: 42, seconds: 1500, slow: false, big: false, left_out: LEFT, free: 212 * GiB });
+      if (BK === "slow") return r({ files: 214_000, bytes: 31 * GiB, tables: 88, least: 12 * 3600, most: 40 * 3600, slow: true, big: true, left_out: LEFT, free: 212 * GiB });
+      return r({ files: 14210, bytes: 1_842_000_000, tables: 42, least: 1100, most: 2900, slow: false, big: false, left_out: LEFT, free: 212 * GiB });
     case "backup_start": {
       const s = sites.find((x) => x.id === id)!;
       BACKUPS = [backup({ id: 21, site_id: id, site_name: s.name, site_url: s.url, folder: `new-${id}`, state: "running", files: 0, tables: 0, rows: 0, bytes: 0, new_bytes: 0, started_at: now, ended_at: null, checked_at: null, notes: [] }), ...BACKUPS];
-      BUSY = [...BUSY, busyOf({ id: 21, site_id: id, done: 210_000_000 })];
+      BUSY = [...BUSY, busyOf({ id: 21, site_id: id, done: 210_000_000, left: null })];
       changed();
       return r(21);
     }
@@ -1447,7 +1451,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       changed();
       return r(null);
     case "backup_check":
-      BUSY = [...BUSY, busyOf({ id, site_id: BACKUPS.find((b) => b.id === id)!.site_id, doing: "check", done: 1, total: 4 })];
+      BUSY = [...BUSY, busyOf({ id, site_id: BACKUPS.find((b) => b.id === id)!.site_id, doing: "check", left: null, done: 1, total: 4 })];
       changed();
       return r(null);
     case "backup_delete":

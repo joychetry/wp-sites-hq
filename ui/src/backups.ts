@@ -90,12 +90,42 @@ export function said(b: Backup, all: Backup[]): Said {
   return { tone: "ok", word: "Complete", detail: `Its new part was read back ${when(b.ended_at)}, the older parts ${when(b.checked_at)}.` };
 }
 
+const MIN = 60;
+const HOUR = 3600;
+const DAY = 24 * HOUR;
+const ROUND = [1, 2, 3, 5, 10, 15, 20, 30, 45].map((x) => x * MIN).concat([1, 2, 3, 4, 6, 8, 12, 18].map((x) => x * HOUR), [1, 2, 3, 5, 7, 10, 14].map((x) => x * DAY));
+/** The nearest round time, and its number and unit. */
+function round(s: number): [number, string] {
+  const r = ROUND.reduce((a, b) => (Math.abs(Math.log(b / s)) < Math.abs(Math.log(a / s)) ? b : a));
+  return r < HOUR ? [r / MIN, "minute"] : r < DAY ? [r / HOUR, "hour"] : [r / DAY, "day"];
+}
+/** A guess as wide as it is: "About 1 to 3 hours", "About 45 minutes to 2 hours", "Up to 5 minutes". */
+export function between(least: number, most: number): string {
+  const [b, unit] = round(Math.max(most, MIN));
+  if (least < MIN) return `Up to ${n(b, unit)}`;
+  const [a, small] = round(least);
+  if (small !== unit) return `About ${n(a, small)} to ${n(b, unit)}`;
+  return a === b ? `About ${n(b, unit)}` : `About ${a} to ${n(b, unit)}`;
+}
+
+/** "about 40 minutes left", in steps coarse enough not to jump. */
+export function leftWords(s: number): string {
+  if (s < MIN) return "less than a minute left";
+  if (s < 4.5 * MIN) return "a few minutes left";
+  if (s < 52 * MIN) return `about ${n(Math.max(5, Math.round(s / MIN / 5) * 5), "minute")} left`;
+  if (s < 75 * MIN) return "about 1 hour left";
+  if (s < 105 * MIN) return "about an hour and a half left";
+  return `about ${n(Math.round(s / HOUR), "hour")} left`;
+}
+
+const BIG = 20 * 1024 ** 3;
 /** What runs now: the word for the pill, a line more, and how far in percent when that is known. */
 export function running(b: BackupBusy): { word: string; detail: string; pct: number | null } {
   const pct = b.total > 0 ? Math.min(99, Math.floor((b.done / b.total) * 100)) : null;
-  const n = pct == null ? "" : ` ${pct}%`;
+  const at = pct == null ? "" : ` ${pct}%`;
   if (b.stopping) return { word: "Stopping", detail: "", pct };
   if (b.message) return { word: "Waiting", detail: b.message, pct };
+  const left = b.left == null ? "" : `, ${leftWords(b.left)}`;
   switch (b.doing) {
     case "waiting":
     case "start":
@@ -103,17 +133,18 @@ export function running(b: BackupBusy): { word: string; detail: string; pct: num
     case "list":
       return { word: "Running", detail: b.done ? `Listing the files: ${b.done.toLocaleString("en")} so far` : "Listing the files", pct: null };
     case "files":
-      return { word: `Running${n}`, detail: "Copying files", pct };
+      return { word: `Running${at}`, detail: `Copying files${left || (b.total > BIG ? ". This is a big site." : "")}`, pct };
     case "rows":
-      return { word: `Running${n}`, detail: "Copying the database", pct };
+      return { word: `Running${at}`, detail: `Copying the database${left}`, pct };
     case "again":
-      return { word: "Running", detail: "Copying files that changed meanwhile", pct: null };
+      return { word: "Running", detail: `Copying files that changed meanwhile${left}`, pct: null };
     case "save":
-      return { word: `Running${n}`, detail: "Reading it back from the disk", pct };
+      // The percentage starts over here.
+      return { word: `Reading back${at}`, detail: `The last part: reading it back from the disk${left}`, pct };
     case "check":
-      return { word: `Checking${n}`, detail: "Reading it back from the disk", pct };
+      return { word: `Checking${at}`, detail: "Reading it back from the disk", pct };
     case "move":
-      return { word: `Moving${n}`, detail: "Copying the backups to the other folder and reading them back", pct };
+      return { word: `Moving${at}`, detail: "Copying the backups to the other folder and reading them back", pct };
   }
 }
 

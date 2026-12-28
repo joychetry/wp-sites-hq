@@ -270,6 +270,8 @@ export type BackupBusy = {
   /** Why it waits. */
   message: string;
   stopping: boolean;
+  /** About so many seconds more; null while there isn't enough to tell. */
+  left: number | null;
   scheduled: boolean;
 };
 /** When a site is backed up by itself. weekday: 1 is Monday, only for "week". */
@@ -300,6 +302,8 @@ export type Backups = {
   /** Newest first. */
   backups: Backup[];
   busy: BackupBusy[];
+  /** How many files a look before a backup has listed so far, by site. */
+  looks: Record<string, number>;
   plans: (BackupPlan & { site_id: number; next: number | null })[];
   keep: BackupKeep;
   first: BackupFirst;
@@ -363,8 +367,8 @@ export type Restore = {
   /** While it runs; doing is its step. */
   busy: { doing: string; done: number; total: number; message: string; stopping: boolean } | null;
 };
-/** What a site's backup would hold. */
-export type BackupLook = { files: number; bytes: number; tables: number; seconds: number; slow: boolean; big: boolean; left_out: BackupNote[]; free: number | null };
+/** What a site's backup would hold. least, most: seconds the first one may take. */
+export type BackupLook = { files: number; bytes: number; tables: number; least: number; most: number; slow: boolean; big: boolean; left_out: BackupNote[]; free: number | null };
 export type BundlePlugin = { source: string; name: string };
 export type Bundle = { id: number; name: string; plugins: BundlePlugin[] };
 /** A zip kept in WP Sites HQ for an install job. */
@@ -831,6 +835,7 @@ export const api = {
   backups: () => invoke<Backups>("backups_list"),
   backupLook: (id: number) => invoke<BackupLook>("backup_look", { id }),
   /** Starts one, or goes on with the site's unfinished one. */
+  backupLookStop: (id: number) => invoke<void>("backup_look_stop", { id }),
   backupStart: (id: number) => invoke<number>("backup_start", { id }),
   /** Stops a backup or a check. What a backup has stays. */
   backupStop: (id: number) => invoke<void>("backup_stop", { id }),

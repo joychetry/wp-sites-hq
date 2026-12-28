@@ -1109,10 +1109,176 @@ async fn a_look_says_what_a_backup_would_hold_and_stores_nothing() {
         (35, 11, false, false)
     );
     assert_eq!(look.left_out[0].title, "Caches");
-    assert!(look.bytes > 60_000 && look.seconds > 0);
+    assert!(look.bytes > 60_000 && look.least < look.most);
+    // Next to nothing, many small files, few large ones, and rows.
+    s.fake(|f| {
+        assert_eq!(f.count("backup-read-files"), 3);
+        assert_eq!(f.count("backup-read-rows"), 1);
+    });
     let o = core.backups().unwrap();
     assert!(o.backups.is_empty() && !o.has_key && o.ready && o.can_choose);
     assert!(!core.home.join("backups").exists());
+}
+
+/// The guess before a backup goes by the requests that it makes.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_requests_for_files_are_counted_as_they_are_made() {
+    let (s, core) = Setup::new().await;
+    s.fake(|f| {
+        for i in 0..1200 {
+            f.put(&format!("wp-content/plugins/x/{i:04}.php"), vec![b'x']);
+        }
+        f.calls.clear();
+    });
+    let b = made(&core, s.id).await;
+    let files = list_of(&core, &b).1.files;
+    let want = files.into_iter().map(|f| run::Want::new(f, 0)).collect();
+    let (answers, small, large) = run::requests(want, 4000);
+    s.fake(|f| assert_eq!(answers as usize, f.count("backup-read-files")));
+    assert_eq!(small["items"].as_array().unwrap().len(), 500);
+    assert_eq!(large["items"][0]["length"], 4000);
+}
+
+/// Not before there is enough to tell, not of the time before a pause, and with something in it for the end.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_says_how_long_it_still_takes() {
+    let (s, core) = Setup::new().await;
+    let (c, site) = (Arc::downgrade(&core), s.id);
+    type Said = Vec<(&'static str, Option<u64>)>;
+    let said: Arc<Mutex<Said>> = Default::default();
+    let (note, mut n) = (said.clone(), 0);
+    s.before(move |_, tool, _| {
+        let c = c.upgrade().unwrap();
+        let busy = c.backups.busy.lock().unwrap();
+        let left = busy
+            .values()
+            .find(|b| b.site_id == Some(site))
+            .unwrap()
+            .left;
+        drop(busy);
+        if tool == "backup-read-files" {
+            n += 1;
+            if n == 12 {
+                return Trick::HangUp;
+            }
+            note.lock().unwrap().push(("files", left));
+        } else if tool == "backup-read-rows" {
+            note.lock().unwrap().push(("rows", left));
+        }
+        Trick::None
+    });
+    let b = made(&core, s.id).await;
+    assert_eq!(b.state, "complete", "{}", b.message);
+    let said = said.lock().unwrap().clone();
+    let files: Vec<bool> = (said.iter().filter(|s| s.0 == "files"))
+        .map(|s| s.1.is_some())
+        .collect();
+    // Eight answers; the twelfth never came, so it counts eight again.
+    assert!(!files[..8].contains(&true), "{files:?}");
+    assert!(files[8] && files[10], "{files:?}");
+    assert!(!files[11..19].contains(&true), "{files:?}");
+    assert!(said.last().unwrap().1.is_some(), "{said:?}");
+}
+
+/// Pressed before the look is done, a backup starts, and the look ends and asks nothing beside it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_starts_before_the_look_is_done() {
+    let (s, core) = Setup::new().await;
+    let hold = s.site.hold("backup-list-files");
+    let look = || {
+        let (c, id) = (core.clone(), s.id);
+        tokio::spawn(async move { c.look_at_backup(id).await })
+    };
+    let held = async || {
+        let since = Instant::now();
+        while s.site.state().held == 0 {
+            assert!(since.elapsed() < PATIENCE);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let one = look();
+    held().await;
+    assert_eq!(core.backups().unwrap().looks.get(&s.id), Some(&0));
+    let id = core.back_up(s.id).unwrap();
+    // The site hasn't answered it yet.
+    let over = tokio::time::timeout(PATIENCE, one).await.unwrap().unwrap();
+    assert_eq!(over.unwrap_err().to_string(), "Stopped.");
+    assert!(core.backups().unwrap().looks.is_empty());
+    hold.send_replace(true);
+    idle(&core).await;
+    assert_eq!(core.backup_row(id).unwrap().state, "complete");
+
+    // And what the look would have warned of, the backup finds itself.
+    s.fake(|f| {
+        f.claims = 1 << 60;
+        f.table("later", 3);
+    });
+    s.later(2);
+    let hold = s.site.hold("backup-list-files");
+    let two = look();
+    held().await;
+    let id = core.back_up(s.id).unwrap();
+    assert!(two.await.unwrap().is_err());
+    hold.send_replace(true);
+    idle(&core).await;
+    let b = core.backup_row(id).unwrap();
+    assert_eq!(b.state, "failed");
+    assert!(
+        b.message.contains("This backup needs up to"),
+        "{}",
+        b.message
+    );
+
+    // Stopped by a person, too.
+    let hold = s.site.hold("backup-list-files");
+    let three = look();
+    held().await;
+    core.stop_backup_look(s.id);
+    let over = tokio::time::timeout(PATIENCE, three).await.unwrap();
+    assert!(over.unwrap().is_err());
+    drop(hold);
+}
+
+/// The backup goes by the list of the look before it, and still holds the site as it is at its end.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_look_listed_is_used_and_what_changed_since_is_found() {
+    let (s, core) = Setup::new().await;
+    // One list is three pages. With and without a backup before it.
+    for round in 0..2u8 {
+        core.look_at_backup(s.id).await.unwrap();
+        s.fake(|f| {
+            f.calls.clear();
+            f.now += 60;
+            // As long as before.
+            let long = f.files["wp-content/themes/x/style.css"].data.len();
+            f.write("wp-content/themes/x/style.css", vec![b'a' + round; long]);
+            f.write(
+                &format!("wp-content/uploads/after-{round}.jpg"),
+                vec![round; 90],
+            );
+            f.files.remove(&format!("wp-content/uploads/00{round}.jpg"));
+        });
+        let b = made(&core, s.id).await;
+        assert_eq!((b.state.as_str(), b.message.as_str()), ("complete", ""));
+        assert_eq!(contents(&core, &b), on_site(&s));
+        assert!(b.notes.iter().all(|n| n.title == "Caches"), "{:?}", b.notes);
+        s.fake(|f| assert_eq!(f.count("backup-list-files"), 3, "only the list at its end"));
+        s.later(2);
+    }
+    // Too old, and of another sign-in.
+    for old in [true, false] {
+        core.look_at_backup(s.id).await.unwrap();
+        s.fake(|f| f.calls.clear());
+        if old {
+            s.pass(run::LISTED_FOR + 1);
+        } else {
+            let sql = "UPDATE sites SET oauth = json_set(oauth, '$.issuer', 'x')";
+            core.db(|c| c.execute(sql, [])).unwrap();
+        }
+        let b = made(&core, s.id).await;
+        assert_eq!(b.state, "complete", "{}", b.message);
+        s.fake(|f| assert_eq!(f.count("backup-list-files"), 6));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

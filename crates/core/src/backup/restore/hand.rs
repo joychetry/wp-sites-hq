@@ -315,7 +315,7 @@ impl Core {
         b: &Backup,
     ) -> Result<Asked, SiteError> {
         let (_open, stop) = watch::channel(false);
-        let mut ask = Asking::new(self.clone(), 0, site.id, stop);
+        let mut ask = Asking::new(self.clone(), super::super::run::NOBODY, site.id, stop);
         ask.quick = true;
         let why = if site.mode != Mode::ClassicMonks {
             "The WP Sites HQ plugin isn't on this site.".to_owned()

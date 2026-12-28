@@ -1975,6 +1975,7 @@ fn main() {
             site_remove_with_backups,
             backups::backups_list,
             backups::backup_look,
+            backups::backup_look_stop,
             backups::backup_start,
             backups::backup_stop,
             backups::backup_check,
