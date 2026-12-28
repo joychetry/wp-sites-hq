@@ -170,6 +170,39 @@ async fn a_move_that_is_stopped_changes_nothing() {
     }
 }
 
+/// Another program holds the file that says whose folder it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_site_folder_that_is_held_is_never_passed_over() {
+    let (s, core) = Setup::small().await;
+    let b = made(&core, s.id).await;
+    let root = core.backup_root().unwrap().0;
+    let about = Path::new(&b.folder).join("about.json");
+    // With another name it would get another folder, too.
+    core.db(|c| c.execute("UPDATE sites SET name = 'Renamed'", []))
+        .unwrap();
+    super::store_tests::hold(&about, 0, u32::MAX);
+    let held = |m: &str| assert!(m.contains("Another program is using a file"), "{m}");
+    held(&made(&core, s.id).await.message);
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2, "and its mark");
+    held(
+        &core
+            .open_backup_folder(&root, None)
+            .unwrap_err()
+            .to_string(),
+    );
+    let key = core.recovery_key().unwrap();
+    let typed = core.open_backup_folder(&root, Some(&key));
+    held(&typed.unwrap_err().to_string());
+    let to = tempfile::tempdir().unwrap();
+    core.set_backup_folder(to.path()).unwrap();
+    idle(&core).await;
+    held(&core.backups().unwrap().message);
+    assert_eq!(core.backup_root().unwrap().0, root);
+    super::store_tests::hold(&about, 0, 2);
+    let next = made(&core, s.id).await;
+    assert_eq!((next.state.as_str(), next.folder), ("complete", b.folder));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_disk_with_another_name_is_the_same_folder() {
     let (s, core) = Setup::small().await;
@@ -449,7 +482,7 @@ async fn nothing_in_a_folder_is_believed() {
     put(&list);
     let seen = core.open_backup_folder(&root, Some(&text));
     assert_eq!(seen.unwrap_err().to_string(), WRONG, "nothing in it opens");
-    // A site that is a link to somewhere, a name with a line break, an `about.json` without an end.
+    // A site that is a link to somewhere, a name with a line break, an `about.json` that is too big.
     #[cfg(unix)]
     std::os::unix::fs::symlink(&dir, root.join("linked")).unwrap();
     let odd = root.join("odd");
@@ -457,12 +490,21 @@ async fn nothing_in_a_folder_is_believed() {
     let about = serde_json::json!({ "format": 1, "key": key.id(), "site": "a\nb\u{202e}", "url": { "x": 1 } });
     std::fs::write(odd.join("about.json"), about.to_string()).unwrap();
     std::fs::create_dir(odd.join("backups")).unwrap();
-    let huge = root.join("huge");
-    std::fs::create_dir(&huge).unwrap();
-    std::fs::File::create(huge.join("about.json"))
-        .unwrap()
-        .set_len(1 << 40)
-        .unwrap();
+    // Nothing is wrong with it but its size.
+    let big = root.join("big");
+    std::fs::create_dir_all(big.join("backups")).unwrap();
+    let mut about =
+        serde_json::json!({ "format": 1, "key": key.id(), "site": "Big", "url": "" }).to_string();
+    about += &" ".repeat(store::ABOUT_MAX as usize + 1 - about.len());
+    std::fs::write(big.join("about.json"), about).unwrap();
+    // A terabyte that takes no room, which Windows has no short way to make.
+    #[cfg(unix)]
+    {
+        let huge = root.join("huge");
+        std::fs::create_dir(&huge).unwrap();
+        let f = std::fs::File::create(huge.join("about.json")).unwrap();
+        f.set_len(1 << 40).unwrap();
+    }
     let seen = core.open_backup_folder(&root, Some(&text)).unwrap();
     let names: Vec<&str> = seen.sites.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["a b", "Shop"]);

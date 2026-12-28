@@ -154,6 +154,8 @@ pub struct Backup {
     pub new_bytes: i64,
     pub started_at: i64,
     pub ended_at: Option<i64>,
+    /// Every part of it was read back from the disk then or later. When that is before `ended_at`, only its new part was
+    /// read when it was made. `None`: not known, as with one that was taken over from another computer.
     pub checked_at: Option<i64>,
     pub damaged: bool,
     /// A person marked it to stay.
@@ -947,7 +949,8 @@ impl Core {
         }
         let dir = Path::new(&b.folder);
         // A person may have deleted the site's folder by hand; the list of backups can follow. Not when the disk is away.
-        let by_hand = dir.parent().is_some_and(store::root_ready) && !dir.exists();
+        let by_hand =
+            dir.parent().is_some_and(store::root_ready) && matches!(dir.try_exists(), Ok(false));
         if !b.folder.is_empty() && !by_hand {
             self.open_store(&b)?.delete(&b.list)?;
         }

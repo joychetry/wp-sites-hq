@@ -650,7 +650,7 @@ function Inspector({ site: s, woo, groups, allTags, updates, connector, onCheck,
             <dt>Last backup</dt>
             <dd>
               {!backups ? "Not known" : last ? when(last.started_at) : "None"}
-              {last && said(last, kept).word !== "Checked" && `. ${said(last, kept).word}`}
+              {last && said(last, kept).tone !== "ok" && `. ${said(last, kept).word}`}
             </dd>
           </div>
           <div>

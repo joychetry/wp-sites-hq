@@ -120,7 +120,8 @@ fn root_of(picked: &Path) -> Option<PathBuf> {
     let [here, below, up] = all;
     here.filter(is)
         .or_else(|| below.filter(is))
-        .or_else(|| up.filter(|p| is(p) && store::read_about(picked).is_some()))
+        // One that is held is said to be so when it is read.
+        .or_else(|| up.filter(|p| is(p) && !matches!(store::read_about(picked), Ok(None))))
 }
 
 /// Only reads. `None` for the key shows which sites there are.
@@ -135,7 +136,7 @@ fn read(root: &Path, key: Option<&Arc<BackupKey>>, now: i64) -> Res<Opened> {
             return Err(StoreError::TooMany);
         }
         let dir = e?.path();
-        let Some(about) = store::read_about(&dir) else {
+        let Some(about) = store::read_about(&dir)? else {
             continue;
         };
         let word = |k: &str, most| tidy(about[k].as_str().unwrap_or_default(), most);
@@ -144,7 +145,10 @@ fn read(root: &Path, key: Option<&Arc<BackupKey>>, now: i64) -> Res<Opened> {
             url: word("url", 500),
             ..Default::default()
         };
-        let store = key.and_then(|k| SiteStore::look(&dir, k.clone()).ok());
+        let store = match key.map(|k| SiteStore::look(&dir, k.clone())) {
+            Some(Err(StoreError::Held)) => return Err(StoreError::Held),
+            s => s.and_then(Result::ok),
+        };
         if let Some(store) = store {
             let names = store.lists()?;
             let all = names.len();
@@ -200,7 +204,10 @@ impl Core {
             let mut dirs = std::fs::read_dir(&root).map_err(StoreError::from)?;
             let id = key.id();
             let fits = dirs.any(|e| {
-                e.is_ok_and(|e| store::read_about(&e.path()).is_some_and(|a| a["key"] == id))
+                // One that is held may be the one. Reading it says so.
+                e.is_ok_and(|e| {
+                    store::read_about(&e.path()).map_or(true, |a| a.is_some_and(|a| a["key"] == id))
+                })
             });
             if !fits {
                 return Err(plain(WRONG_KEY));

@@ -186,9 +186,13 @@ on this computer. Whoever has it can read your backups. You find it again under
 
 ## What the words mean
 
-- **Checked**: everything in the backup was read back from the disk and is as it was
-  written. This happens at the end of every backup, for what is new, and for all of it
-  every 30 days. **Check** does it now.
+- **Checked**: everything in the backup was read back from the disk since it was made,
+  and is as it was written. **Check** does it now. A backup that shares nothing with
+  older ones is checked when it is made, and so is one with parts that weren't read back
+  for 30 days.
+- **Complete**: nothing is missing, and what was new in it was read back when it was made.
+  What it shares with older backups was read back before that; the app says when. One you
+  took over from another computer wasn't read back on this one until you choose **Check**.
 - **Complete, with a note**: the site can be rebuilt from it, but something you may
   want to know about isn't in it. Open it and choose **What's in it**.
 - **Not complete**: something every site needs is missing, a table couldn't be read,

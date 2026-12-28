@@ -4,7 +4,7 @@
 import "../styles/screens/backups.css";
 import { useEffect, useRef, useState } from "react";
 import { api, noTools, useBackups, useRestores, type Backup, type BackupLook, type BackupNote, type BackupPlan, type Backups as All, type Restore, type Site } from "../api";
-import { bySite, clock, finished, keepWords, lastGood, NEEDS_PLUGIN, OFFLINE_BACKUPS, onDisk, openRestore, planWords, restoreSaid, running, said, WEEKDAYS, when, type SiteBackups } from "../backups";
+import { bySite, clock, finished, keepWords, lastGood, NEEDS_PLUGIN, OFFLINE_BACKUPS, onDisk, openRestore, planWords, readWhole, restoreSaid, running, said, WEEKDAYS, when, type SiteBackups } from "../backups";
 import { AskToDelete, OpenBackupFolder } from "../components/BackupFolder";
 import { Select } from "../components/controls";
 import { Empty, Progress, Skeleton, toast } from "../components/feedback";
@@ -132,7 +132,7 @@ export function Backups({ sites, everySite = true, open, onAdd }: Props) {
             </table>
             <p className="card-foot legend-foot" id="backups-legend">
               <span>
-                <b>Checked</b> means everything in the backup was read back from the disk. Size is the site&rsquo;s, before it is packed. Backups run while WP Sites HQ is open or in the tray. One that was missed is made once, when it is back.
+                <b>Checked</b> means everything in the backup was read back from the disk. <b>Complete</b> means nothing is missing, and what was new in it was read back when it was made. Size is the site&rsquo;s, before it is packed. Backups run while WP Sites HQ is open or in the tray. One that was missed is made once, when it is back.
               </span>
             </p>
           </section>
@@ -623,7 +623,7 @@ function One({ b, all, busy, ready, onRestore, onLeave }: { b: Backup; all: Back
             </div>
             <div>
               <dt>Read back</dt>
-              <dd>{b.checked_at ? dayTime(b.checked_at) : "Not yet"}</dd>
+              <dd>{!b.checked_at || !b.ended_at ? "Not on this computer yet" : readWhole(b) ? `All of it ${when(b.checked_at)}` : `New part ${when(b.ended_at)}, older parts ${when(b.checked_at)}`}</dd>
             </div>
           </dl>
           <h3>Not in it</h3>

@@ -125,8 +125,8 @@ Linux notes: `docs/dev-linux.md`.
   offline. Closing the window keeps WP Sites HQ in the tray, still checking. Settings can start it with
   this computer (off by default).
 - **Backups.** A site's files and database, copied to this computer and encrypted. The
-  next one copies only what changed. Each is read back from the disk and says what isn't
-  in it. On a schedule if you like, and before an update. You decide how many are kept. **Restore** puts a site back as it was, with 24 hours to undo it ([the guide](docs/site/src/backups.md)).
+  next one copies only what changed. What is new is read back from the disk each time, and
+  each backup says what isn't in it. On a schedule if you like, and before an update. You decide how many are kept. **Restore** puts a site back as it was, with 24 hours to undo it ([the guide](docs/site/src/backups.md)).
 - **Alerts.** The bell lists what needs you: a site that is down, a known
   vulnerability, a certificate or domain close to its end, a site to sign in to
   again. Each problem gets one desktop notice while the app runs, and stays in the

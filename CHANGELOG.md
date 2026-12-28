@@ -23,7 +23,7 @@ All notable changes to WP Sites HQ. The format follows
 - AI apps keep to the same rules and can't change them. `held` in their answers says which rule stops a change.
 - **AI apps can never back up or restore a site.** WP Sites HQ refuses every site tool called backup or restore when an AI app asks, and doesn't show them to it, whatever the site says about them. Bringing back an earlier version of a post still works as before.
 - **Backups.** Copy a site's files and database to this computer, encrypted. Start one under **Backups**; the next one copies only what changed. It goes on after a stop, a lost connection or a crash. Needs the WP Sites HQ plugin on the site.
-- Every backup is read back from the disk before it is called complete, and names what isn't in it and why. A backup something is missing from says **Not complete**.
+- What is new in a backup is read back from the disk before it is called complete, and older parts again after 30 days. **Checked** means everything in it was read back. Each names what isn't in it and why. A backup something is missing from says **Not complete**.
 - **Recovery key.** The first backup makes one. Save it outside this computer: if the computer is lost, only that key opens your backups.
 - Choose the backup folder, also on another disk. The app leaves 100 MB free. Without a schedule it deletes nothing by itself. Removing a site asks whether its backups go too.
 - **Backups on a schedule.** Every day or every week at the hour you choose, for each site. One that was missed while this computer was off is made once, when it is back.

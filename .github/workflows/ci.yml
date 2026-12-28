@@ -49,8 +49,9 @@ jobs:
         run: scripts/sidecar.sh
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # On Windows a panic can end the whole program, and then what a test had said so far is lost unless it is shown at once.
       - name: Test
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked ${{ runner.os == 'Windows' && '-- --no-capture' || '' }}
 
   scripts:
     name: Scripts

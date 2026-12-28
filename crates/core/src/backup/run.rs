@@ -658,7 +658,7 @@ impl Run {
     /// An error of the disk, told apart from a disk that isn't there any more.
     fn broke(&self, e: StoreError) -> End {
         match e {
-            StoreError::Io(_) if !store::root_ready(&self.root) => {
+            StoreError::Io(_) | StoreError::Held if !store::root_ready(&self.root) => {
                 End::Failed(StoreError::Gone(self.root.display().to_string()).to_string())
             }
             StoreError::Damaged => End::Damaged,
@@ -721,8 +721,14 @@ impl Run {
             select(c, sql, params![site_id, site.url])
         })?;
         let used = used.into_iter().map(|b| PathBuf::from(b.folder));
-        let mut used = used.filter(|d| d.parent() == Some(&*self.root));
-        let dir = match used.find(|d| store::is_of(d, &site.url, &self.key)) {
+        let mut mine = None;
+        for d in used.filter(|d| d.parent() == Some(&*self.root)) {
+            if store::is_of(&d, &site.url, &self.key).map_err(|e| self.broke(e))? {
+                mine = Some(d);
+                break;
+            }
+        }
+        let dir = match mine {
             Some(d) => d,
             None => store::make_site(&self.root, &site.name, site_id, &site.url, &self.key)
                 .map_err(|e| self.broke(e))?,
@@ -741,6 +747,13 @@ impl Run {
         })?;
         let previous = before.iter().find(|b| b.state == "complete" && !b.damaged);
         let careful = careful || before.iter().any(|b| b.damaged);
+        // A damaged one says nothing about its parts, nor does a time that is still to come.
+        let now = core.now();
+        let read = before.iter().filter(|b| !b.damaged).filter_map(|b| {
+            let at = b.checked_at.filter(|at| *at <= now)?;
+            Some((b.list.clone(), at))
+        });
+        let read = read.collect();
         let me = core.backup_me()?;
         let open = || SiteStore::open(&dir, self.key.clone(), &me);
         let begin = |s| {
@@ -749,6 +762,7 @@ impl Run {
                 &self.list_name,
                 previous.map(|b| b.list.as_str()),
                 careful,
+                &read,
             )
         };
         let mut w = open().and_then(begin).map_err(|e| self.broke(e))?;
@@ -759,7 +773,7 @@ impl Run {
 
         self.step("list", 0);
         let first = self.ask.list(&start.roots).await?;
-        let want = self.wanted(&mut w, &first);
+        let want = self.wanted(&mut w, &first)?;
         self.room_for(&w, &want, &start)?;
         let bytes = want.iter().map(Want::left).sum::<u64>() + start.bytes();
         self.step("files", bytes);
@@ -772,25 +786,25 @@ impl Run {
         let second = self.ask.list(&start.roots).await?;
         // The site's own clock, which only ever keeps this app from deleting something.
         let odd = (second.since - core.now()).abs() > super::DAY;
-        let want = self.wanted(&mut w, &second);
+        let want = self.wanted(&mut w, &second)?;
         self.done = 0;
         self.step("again", want.iter().map(Want::left).sum());
         self.read_files(&mut w, want, &second).await?;
 
         let mut list = self.list(&w, &site, start, second);
         list.odd_clock = odd;
-        self.finish(w, list, &before, id).await
+        self.finish(w, list, id).await
     }
 
     /// The files that aren't here yet as they are on the site.
-    fn wanted(&self, w: &mut Writer, l: &Listing) -> VecDeque<Want> {
+    fn wanted(&self, w: &mut Writer, l: &Listing) -> Go<VecDeque<Want>> {
         let mut want = VecDeque::new();
         for f in &l.files {
-            if !w.unchanged(f) {
+            if !w.unchanged(f).map_err(|e| self.broke(e))? {
                 want.push_back(Want::new(f.clone(), w.begun(f)));
             }
         }
-        want
+        Ok(want)
     }
 
     fn room_for(&self, w: &Writer, want: &VecDeque<Want>, start: &Start) -> Go<()> {
@@ -1136,13 +1150,7 @@ impl Run {
         }
     }
 
-    async fn finish(
-        &mut self,
-        mut w: Writer,
-        mut list: List,
-        before: &[super::Backup],
-        id: i64,
-    ) -> Go<&'static str> {
+    async fn finish(&mut self, mut w: Writer, mut list: List, id: i64) -> Go<&'static str> {
         let core = self.core().clone();
         let row = core.backup_row(id)?;
         let now = core.now();
@@ -1158,8 +1166,13 @@ impl Run {
             (list.files.iter().map(|f| f.size).sum::<u64>()
                 + list.tables.iter().map(|t| t.bytes).sum::<u64>()) as i64,
         );
-        let read = before.iter().filter_map(|b| b.checked_at).max();
+        let read = w.read_since(&list);
         let full = read.is_none_or(|at| now - at >= READ_ALL_EVERY);
+        let checked = match read {
+            // Something old was not read now, and `ended_at` would say it was.
+            Some(at) if !full && at != i64::MAX => at.min(now - 1),
+            _ => now,
+        };
         self.step("save", counts.3 as u64);
         let done = std::cell::Cell::new(0);
         let go = |n: u64| {
@@ -1190,7 +1203,7 @@ impl Run {
                     counts.3,
                     made.written as i64,
                     now,
-                    if made.all_read { Some(now) } else { read },
+                    checked,
                     serde_json::to_string(&notes).expect("plain data"),
                     odd,
                 ],
