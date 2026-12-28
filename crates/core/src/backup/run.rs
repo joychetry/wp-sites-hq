@@ -1,0 +1,1139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Making one backup: list the files, read what changed, read the database, look at the files once more, read back what
+//! was written, and only then say there is a backup.
+//!
+//! Every answer of the site stands alone and is asked for again when it is missing, short or damaged. What the site says
+//! about itself is never trusted: not its sizes, its counts or its names.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::Read;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as B64;
+use rusqlite::params;
+use serde::Serialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tokio::sync::watch;
+
+use super::keys::{BackupKey, Kind};
+use super::notes::{self, Level, Note};
+use super::store::{
+    self, FileEntry, FolderEntry, List, Missing, PIECE, Record, SiteStore, StoreError, TableEntry,
+    Writer,
+};
+use super::{READ_ALL_EVERY, select};
+use crate::Core;
+use crate::activity::{Actor, Outcome};
+use crate::connect::{Grant, SiteError, plain, site_said, tool_output};
+use crate::net::{self, Retry};
+use crate::sites::Site;
+
+const LEAST: u64 = 256 * 1024;
+/// So many failures without a good answer in between end a backup.
+const FAILURES: u32 = 8;
+/// How often something that changes under our hands is begun again.
+const TRIES: u32 = 3;
+/// More than any site has; a hacked one could go on for ever.
+const MOST_FILES: usize = 2_000_000;
+/// One row can be larger than an answer should be.
+const LARGEST_ANSWER: usize = 256 * 1024 * 1024;
+const OFFLINE: &str = "This computer is offline. Backups go on when it's back.";
+const OLD_PLUGIN: &str =
+    "This site's plugin can't make backups yet. Update WP Sites HQ on the site.";
+
+/// Why a run ends without a backup.
+pub(super) enum End {
+    Stopped,
+    Failed(String),
+    /// Something on the disk isn't what was written: once more, without what is there.
+    Damaged,
+    /// The process ends. Nothing is noted, so it goes on at the next start.
+    Killed,
+}
+
+type Go<T> = Result<T, End>;
+type Key = (String, String);
+
+fn failed<T>(why: impl Into<String>) -> Go<T> {
+    Err(End::Failed(why.into()))
+}
+
+impl From<SiteError> for End {
+    fn from(e: SiteError) -> Self {
+        End::Failed(e.to_string())
+    }
+}
+
+/// What went wrong with one request.
+enum Fault {
+    End(End),
+    /// Ask again. `smaller`: for less.
+    Again {
+        why: String,
+        smaller: bool,
+        no_answer: bool,
+    },
+}
+
+/// Asks one site, for as much as it can take.
+struct Asking {
+    core: Arc<Core>,
+    id: i64,
+    site_id: i64,
+    stop: watch::Receiver<bool>,
+    size: u64,
+    most: u64,
+    good: u32,
+    failures: u32,
+    /// The table or file it is at.
+    at: String,
+}
+
+fn wait_for(failures: u32) -> Duration {
+    if cfg!(test) {
+        return Duration::from_millis(2);
+    }
+    Duration::from_secs(2u64.pow(failures.min(6)))
+}
+
+impl Asking {
+    fn new(core: Arc<Core>, id: i64, site_id: i64, stop: watch::Receiver<bool>) -> Self {
+        Self {
+            core,
+            id,
+            site_id,
+            stop,
+            size: PIECE as u64,
+            most: PIECE as u64,
+            good: 0,
+            failures: 0,
+            at: String::new(),
+        }
+    }
+
+    fn go(&self) -> Go<()> {
+        if *self.stop.borrow() {
+            Err(End::Stopped)
+        } else {
+            Ok(())
+        }
+    }
+
+    async fn sleep(&mut self, how_long: Duration) -> Go<()> {
+        tokio::select! {
+            _ = self.stop.wait_for(|s| *s) => Err(End::Stopped),
+            () = tokio::time::sleep(how_long) => Ok(()),
+        }
+    }
+
+    fn shrink(&mut self) {
+        self.good = 0;
+        self.size = (self.size / 2).max(LEAST.min(self.most));
+    }
+
+    /// Call a reading tool until it answers. `args` gets the size to ask for, which is also returned.
+    async fn call(&mut self, tool: &'static str, args: impl Fn(u64) -> Value) -> Go<(Value, u64)> {
+        loop {
+            self.go()?;
+            let (size, began) = (self.size, Instant::now());
+            let (why, smaller, no_answer) = match self.once(tool, args(size)).await {
+                Ok(v) => {
+                    self.failures = 0;
+                    self.good += 1;
+                    if self.good >= 8 {
+                        self.good = 0;
+                        self.size = (self.size * 2).min(self.most);
+                    }
+                    return Ok((v, size));
+                }
+                Err(Fault::End(e)) => return Err(e),
+                Err(Fault::Again {
+                    why,
+                    smaller,
+                    no_answer,
+                }) => (why, smaller, no_answer),
+            };
+            if no_answer {
+                let site = self.core.site(self.site_id)?;
+                if !self.core.online(&site, began).await {
+                    // Not the site's fault, so it doesn't count.
+                    self.core.backup_at(self.id, |b| b.message = OFFLINE.into());
+                    self.sleep(if cfg!(test) {
+                        Duration::from_millis(20)
+                    } else {
+                        Duration::from_secs(20)
+                    })
+                    .await?;
+                    continue;
+                }
+                self.core.backup_at(self.id, |b| b.message.clear());
+            }
+            self.failed(&why)?;
+            if smaller {
+                self.shrink();
+            }
+            self.sleep(wait_for(self.failures)).await?;
+        }
+    }
+
+    /// Count a failure; too many in a row end it.
+    fn failed(&mut self, why: &str) -> Go<()> {
+        self.failures += 1;
+        if self.failures < FAILURES {
+            return Ok(());
+        }
+        failed(match self.at.as_str() {
+            "" => why.to_owned(),
+            at => format!("{} It stopped at {at}.", why.trim_end()),
+        })
+    }
+
+    async fn once(&mut self, tool: &'static str, args: Value) -> Result<Value, Fault> {
+        let (core, id) = (self.core.clone(), self.site_id);
+        // A task of its own: stopping leaves it, but never cuts a renewal of the sign-in short, which would end it.
+        let task = tokio::spawn(async move {
+            let _work = core.working().await;
+            let site = core.site(id)?;
+            let params = json!({ "name": tool, "arguments": args });
+            core.mcp_reply(&site, Grant::Operator, "tools/call", params, Retry::Write)
+                .await
+        });
+        let got = tokio::select! {
+            _ = self.stop.wait_for(|s| *s) => return Err(Fault::End(End::Stopped)),
+            r = task => r.map_err(|_| Fault::End(End::Killed))?,
+        };
+        let reply = match got {
+            Ok(r) => r,
+            Err(SiteError::NoAnswer(m)) => {
+                return Err(Fault::Again {
+                    why: m.into(),
+                    smaller: true,
+                    no_answer: true,
+                });
+            }
+            Err(e) => return Err(Fault::End(e.into())),
+        };
+        let mut said: Value = reply.json().unwrap_or_default();
+        if said["result"].is_object() {
+            let result = said["result"].take();
+            let code = result["structuredContent"]["code"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            return match tool_output(result) {
+                Ok(v) if v.is_object() => Ok(v),
+                Ok(_) => Err(again(
+                    "The site's answer wasn't one WP Sites HQ could read.",
+                )),
+                // The database may only be busy.
+                Err(e) if code == "cm_backup_database" => Err(again(&e.to_string())),
+                Err(e) => Err(Fault::End(refused(e.to_string()))),
+            };
+        }
+        if let Some(m) = said["error"]["message"].as_str() {
+            return Err(Fault::End(refused(site_said(m))));
+        }
+        let why = match reply.status {
+            // The body is what the host made of a request it ended.
+            413 | 500..=599 if !net::blocked(&reply) => "The host stopped the request.",
+            _ if net::php_fatal(&reply.body) => "The host stopped the request with a PHP error.",
+            200..=299 => "The site's answer wasn't one WP Sites HQ could read.",
+            _ => net::explain_status(&reply).unwrap_or("The site refused the request."),
+        };
+        Err(again(why))
+    }
+
+    /// Every page of every root.
+    async fn list(&mut self, roots: &[String]) -> Go<Listing> {
+        let mut out = Listing::default();
+        for root in roots {
+            let mut after: Option<String> = None;
+            loop {
+                let args = |_| json!({ "root": root, "after": after, "limit": 2000 });
+                let (page, _) = self.call("backup-list-files", args).await?;
+                let time = page["time"].as_i64().unwrap_or(0);
+                out.since = if out.since == 0 {
+                    time
+                } else {
+                    out.since.min(time)
+                };
+                for f in rows(&page["files"]) {
+                    out.files.push(FileEntry {
+                        root: root.clone(),
+                        path: text(&f["path"]),
+                        size: f["size"].as_u64().unwrap_or(0),
+                        mtime: f["mtime"].as_i64().unwrap_or(0),
+                        ctime: f["ctime"].as_i64().unwrap_or(0),
+                        mode: f["mode"].as_u64().unwrap_or(0) as u32,
+                        ..Default::default()
+                    });
+                }
+                for f in rows(&page["folders"]) {
+                    out.folders.push(FolderEntry {
+                        root: root.clone(),
+                        path: text(&f["path"]),
+                        mode: f["mode"].as_u64().unwrap_or(0) as u32,
+                    });
+                }
+                out.problems
+                    .extend(rows(&page["problems"]).map(|p| missing(p, "file", Some(root))));
+                if out.files.len() + out.folders.len() + out.problems.len() > MOST_FILES {
+                    return failed(
+                        "This site lists more than two million files, which is more than a backup can hold.",
+                    );
+                }
+                let n = out.files.len() as u64;
+                self.core.backup_at(self.id, |b| b.done = n);
+                match page["next"].as_str() {
+                    None => break,
+                    Some(next) if after.as_deref() == Some(next) => {
+                        return failed("The site's list of files doesn't get on.");
+                    }
+                    Some(next) => after = Some(next.to_owned()),
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// The site's own no, which asking again doesn't change.
+fn refused(m: String) -> End {
+    let unknown = m.to_ascii_lowercase().contains("unknown tool");
+    End::Failed(if unknown { OLD_PLUGIN.into() } else { m })
+}
+
+fn again(why: &str) -> Fault {
+    Fault::Again {
+        why: why.into(),
+        smaller: true,
+        no_answer: false,
+    }
+}
+
+fn rows(v: &Value) -> impl Iterator<Item = &Value> {
+    v.as_array().map(Vec::as_slice).unwrap_or_default().iter()
+}
+
+fn text(v: &Value) -> String {
+    v.as_str().unwrap_or_default().to_owned()
+}
+
+fn missing(v: &Value, what: &str, root: Option<&str>) -> Missing {
+    Missing {
+        what: v["what"].as_str().unwrap_or(what).to_owned(),
+        root: v["root"].as_str().or(root).map(String::from),
+        path: text(&v["path"]),
+        why: text(&v["why"]),
+    }
+}
+
+/// The content of a part, if it is what the site hashed and no more than was asked for.
+fn unpack(part: &Value, most: usize) -> Option<Vec<u8>> {
+    let mut data = B64.decode(part["data"].as_str()?).ok()?;
+    if part["gz"] == true {
+        let mut plain = Vec::new();
+        let mut gz = flate2::read::GzDecoder::new(&data[..]).take(most as u64 + 1);
+        gz.read_to_end(&mut plain).ok()?;
+        data = plain;
+    }
+    let same = part["sha256"].as_str() == Some(&super::keys::hex(&Sha256::digest(&data)));
+    (same && data.len() <= most).then_some(data)
+}
+
+#[derive(Default)]
+struct Listing {
+    files: Vec<FileEntry>,
+    folders: Vec<FolderEntry>,
+    problems: Vec<Missing>,
+    /// The site's clock at the first page.
+    since: i64,
+}
+
+impl Listing {
+    /// Changed so lately that its times can't show another change.
+    fn fresh(&self, ctime: i64) -> bool {
+        ctime >= self.since - 1
+    }
+}
+
+/// What the first step of a site's first backup shows.
+#[derive(Debug, Serialize)]
+pub struct Look {
+    pub files: u64,
+    pub bytes: u64,
+    pub tables: u64,
+    /// A guess, from one answer.
+    pub seconds: u64,
+    /// Under 100 KB a second.
+    pub slow: bool,
+    /// Over 20 GB.
+    pub big: bool,
+    pub left_out: Vec<Note>,
+    pub free: Option<u64>,
+}
+
+impl Core {
+    /// What a backup of this site would hold and about how long it takes. Stores nothing.
+    pub async fn look_at_backup(self: &Arc<Self>, site_id: i64) -> Result<Look, SiteError> {
+        let site = self.site(site_id)?;
+        if site.mode != crate::sites::Mode::ClassicMonks {
+            return Err(plain(super::NEEDS_PLUGIN));
+        }
+        let (_open, stop) = watch::channel(false);
+        let mut ask = Asking::new(self.clone(), 0, site_id, stop);
+        let look = async {
+            let start = Start::ask(&mut ask).await?;
+            let list = ask.list(&start.roots).await?;
+            // One answer of ordinary files tells how fast the site hands them out.
+            let mut want: VecDeque<Want> =
+                list.files.iter().map(|f| Want::new(f.clone(), 0)).collect();
+            want.make_contiguous()
+                .sort_by_key(|w| std::cmp::Reverse(w.f.size.min(PIECE as u64)));
+            let began = Instant::now();
+            let (got, _) = ask
+                .call("backup-read-files", |size| items(&want, size).1)
+                .await?;
+            let took = began.elapsed().as_secs_f64().max(0.001);
+            let read: u64 = rows(&got["parts"])
+                .filter_map(|p| p["length"].as_u64())
+                .sum();
+            Go::Ok((start, list, read as f64 / took))
+        }
+        .await;
+        let (start, list, speed) = look.map_err(|e| match e {
+            End::Failed(m) => plain(m),
+            _ => plain("Stopped."),
+        })?;
+        let bytes = list.files.iter().map(|f| f.size).sum::<u64>() + start.bytes();
+        let mut out = list.problems;
+        out.extend(start.left_out);
+        let (root, _) = self.backup_root()?;
+        Ok(Look {
+            files: list.files.len() as u64,
+            bytes,
+            tables: start.tables.len() as u64,
+            // Small files come 500 at a time.
+            seconds: (bytes as f64 / speed.max(1.0) + list.files.len() as f64 / 500.0) as u64 + 1,
+            slow: speed < 100_000.0 && bytes > PIECE as u64,
+            big: bytes > 20 * 1024 * 1024 * 1024,
+            left_out: notes::grouped(&out),
+            free: store::free(if root.exists() { &root } else { &self.home }),
+        })
+    }
+}
+
+/// The site's `backup-start`.
+struct Start {
+    said: Value,
+    roots: Vec<String>,
+    tables: Vec<Value>,
+    left_out: Vec<Missing>,
+}
+
+impl Start {
+    async fn ask(ask: &mut Asking) -> Go<Self> {
+        let (said, _) = ask
+            .call("backup-start", |_| json!({ "note": "WP Sites HQ" }))
+            .await?;
+        let roots: Vec<String> = rows(&said["roots"]).map(|r| text(&r["id"])).collect();
+        if roots.is_empty() || said["tables"].as_array().is_none() {
+            return failed(OLD_PLUGIN);
+        }
+        let chunk = said["limits"]["chunk"].as_u64().unwrap_or(LEAST);
+        ask.most = chunk.clamp(1024, PIECE as u64);
+        ask.size = ask.most;
+        Ok(Self {
+            roots,
+            tables: rows(&said["tables"]).cloned().collect(),
+            left_out: rows(&said["left_out"])
+                .map(|m| missing(m, "file", None))
+                .collect(),
+            said,
+        })
+    }
+
+    fn bytes(&self) -> u64 {
+        self.tables.iter().filter_map(|t| t["bytes"].as_u64()).sum()
+    }
+}
+
+/// A file still to be read.
+struct Want {
+    f: FileEntry,
+    at: u64,
+    tries: u32,
+    moving: bool,
+}
+
+impl Want {
+    /// `at`: what is here of it already.
+    fn new(f: FileEntry, at: u64) -> Self {
+        Self {
+            f,
+            at,
+            tries: 0,
+            moving: false,
+        }
+    }
+
+    fn left(&self) -> u64 {
+        self.f.size.saturating_sub(self.at)
+    }
+}
+
+/// The next request: as many whole files as fit, or a part of one that doesn't.
+fn items(want: &VecDeque<Want>, size: u64) -> (Vec<u64>, Value) {
+    let (mut left, mut lengths, mut items) = (size, vec![], vec![]);
+    for w in want.iter().take(500) {
+        let rest = w.left();
+        if rest > left && !items.is_empty() {
+            break;
+        }
+        let length = rest.min(left);
+        left -= length;
+        lengths.push(length);
+        items.push(json!({ "root": w.f.root, "path": w.f.path, "offset": w.at, "length": length }));
+    }
+    (lengths, json!({ "items": items }))
+}
+
+/// A table still to be read.
+struct Rest {
+    t: TableEntry,
+    tries: u32,
+    restarts: u32,
+}
+
+pub(super) struct Run {
+    ask: Asking,
+    list_name: String,
+    /// More than a day old: the tables start over.
+    over: bool,
+    key: Arc<BackupKey>,
+    root: PathBuf,
+    /// Why a file the site lists isn't here.
+    lost: HashMap<Key, String>,
+    /// Tables that went away.
+    gone: Vec<String>,
+    done: u64,
+    /// Answers in a row without anything of use.
+    idle: u32,
+}
+
+impl Run {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one caller, right above in mod.rs"
+    )]
+    pub(super) fn new(
+        core: Arc<Core>,
+        id: i64,
+        site_id: i64,
+        list_name: String,
+        over: bool,
+        key: Arc<BackupKey>,
+        root: PathBuf,
+        stop: watch::Receiver<bool>,
+    ) -> Self {
+        Self {
+            ask: Asking::new(core, id, site_id, stop),
+            list_name,
+            over,
+            key,
+            root,
+            lost: HashMap::new(),
+            gone: vec![],
+            done: 0,
+            idle: 0,
+        }
+    }
+
+    fn core(&self) -> &Arc<Core> {
+        &self.ask.core
+    }
+
+    pub(super) async fn go(mut self) {
+        let (core, id, site) = (self.core().clone(), self.ask.id, self.ask.site_id);
+        let end = match self.attempt(false).await {
+            // Something in the folder changed since it was written. What this run wrote is thrown away, and what older
+            // backups hold is read before it is used again.
+            Err(End::Damaged) => match self.attempt(true).await {
+                Err(End::Damaged) => failed(
+                    "The disk gave back something else than was written to it. It may be failing.",
+                ),
+                r => r,
+            },
+            r => r,
+        };
+        let (state, message, outcome) = match end {
+            Err(End::Killed) => return,
+            Ok("complete") => {
+                core.record(Actor::Human, Some(site), "Made a backup", Outcome::Done, "");
+                return;
+            }
+            Ok(_) => {
+                let detail = "It isn't complete: Backups says what is missing.";
+                core.record(
+                    Actor::Human,
+                    Some(site),
+                    "Made a backup",
+                    Outcome::Failed,
+                    detail,
+                );
+                return;
+            }
+            Err(End::Stopped) => ("stopped", String::new(), None),
+            Err(End::Failed(m)) => ("failed", m, Some(Outcome::Failed)),
+            Err(End::Damaged) => unreachable!("handled above"),
+        };
+        let _ = core.backup_ended(id, state, &message);
+        if let Some(outcome) = outcome {
+            core.record(Actor::Human, Some(site), "Made a backup", outcome, &message);
+        }
+    }
+
+    /// An error of the disk, told apart from a disk that isn't there any more.
+    fn broke(&self, e: StoreError) -> End {
+        match e {
+            StoreError::Io(_) if !store::root_ready(&self.root) => {
+                End::Failed(StoreError::Gone(self.root.display().to_string()).to_string())
+            }
+            StoreError::Damaged => End::Damaged,
+            StoreError::Stopped => End::Stopped,
+            StoreError::Full => End::Failed(format!(
+                "{} Make room, then try again: it goes on where it was.",
+                StoreError::Full
+            )),
+            e => End::Failed(e.to_string()),
+        }
+    }
+
+    fn save(&self, w: &mut Writer, records: Vec<Record>) -> Go<()> {
+        w.save(records).map_err(|e| self.broke(e))?;
+        self.could_die()
+    }
+
+    /// Tests end the app at any of these places.
+    fn could_die(&self) -> Go<()> {
+        #[cfg(test)]
+        if let Some(n) = &mut self.core().backups.test.lock().unwrap().die_after {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                return Err(End::Killed);
+            }
+        }
+        Ok(())
+    }
+
+    fn step(&self, doing: &'static str, total: u64) {
+        self.core().backup_at(self.ask.id, |b| {
+            (b.doing, b.done, b.total) = (doing, 0, total);
+            b.message.clear();
+        });
+    }
+
+    fn add(&mut self, bytes: usize) {
+        self.done += bytes as u64;
+        let done = self.done;
+        self.core().backup_at(self.ask.id, |b| {
+            (b.done, b.total) = (done, b.total.max(done))
+        });
+    }
+
+    async fn attempt(&mut self, careful: bool) -> Go<&'static str> {
+        let core = self.core().clone();
+        let (id, site_id) = (self.ask.id, self.ask.site_id);
+        let mut stop = self.ask.stop.clone();
+        let mut stopped = async || {
+            let _ = stop.wait_for(|s| *s).await;
+        };
+        // Two sites at a time, and never while something changes this one.
+        let say = |m: &str| core.backup_at(id, |b| b.message = m.into());
+        say("Two other backups are running. This one is next.");
+        let _turn = tokio::select! {
+            _ = stopped() => return Err(End::Stopped),
+            t = core.backups.turns.acquire() => t.expect("never closed"),
+        };
+        say("Something else is changing this site. The backup starts after it.");
+        let lock = core.site_lock(site_id);
+        let _site_lock = tokio::select! {
+            _ = stopped() => return Err(End::Stopped),
+            l = lock.lock() => l,
+        };
+        let site = core.site(site_id)?;
+        self.step("start", 0);
+        let start = Start::ask(&mut self.ask).await?;
+
+        let dir = store::make_site(&self.root, &site.name, site_id, &site.url, &self.key)
+            .map_err(|e| self.broke(e))?;
+        let folder = dir.display().to_string();
+        core.db(|c| {
+            c.execute(
+                "UPDATE backups SET folder = ?2 WHERE id = ?1",
+                params![id, folder],
+            )
+        })?;
+        core.backup_at(id, |b| b.folder = folder.clone());
+        let before = core.db(|c| {
+            let sql = "folder = ?1 AND id != ?2 AND state IN ('complete', 'incomplete')";
+            select(c, sql, params![folder, id])
+        })?;
+        let previous = before.iter().find(|b| b.state == "complete" && !b.damaged);
+        let careful = careful || before.iter().any(|b| b.damaged);
+        let open = || SiteStore::open(&dir, self.key.clone());
+        let begin = |s| {
+            Writer::begin(
+                s,
+                &self.list_name,
+                previous.map(|b| b.list.as_str()),
+                careful,
+            )
+        };
+        let mut w = open().and_then(begin).map_err(|e| self.broke(e))?;
+        #[cfg(test)]
+        {
+            w.room = core.backups.test.lock().unwrap().room;
+        }
+        if std::mem::take(&mut self.over) {
+            self.save(&mut w, vec![Record::NoTable(None)])?;
+        }
+
+        self.step("list", 0);
+        let first = self.ask.list(&start.roots).await?;
+        let want = self.wanted(&mut w, &first);
+        self.room_for(&w, &want, &start)?;
+        let bytes = want.iter().map(Want::left).sum::<u64>() + start.bytes();
+        self.step("files", bytes);
+        self.read_files(&mut w, want, &first).await?;
+        self.core().backup_at(id, |b| b.doing = "rows");
+        self.read_tables(&mut w, &start).await?;
+        // The database names files that came while it was read.
+        self.step("again", 0);
+        let second = self.ask.list(&start.roots).await?;
+        let want = self.wanted(&mut w, &second);
+        self.done = 0;
+        self.step("again", want.iter().map(Want::left).sum());
+        self.read_files(&mut w, want, &second).await?;
+
+        let list = self.list(&w, &site, start, second);
+        self.finish(w, list, &before, id).await
+    }
+
+    /// The files that aren't here yet as they are on the site.
+    fn wanted(&self, w: &mut Writer, l: &Listing) -> VecDeque<Want> {
+        let mut want = VecDeque::new();
+        for f in &l.files {
+            if !w.unchanged(f) {
+                want.push_back(Want::new(f.clone(), w.begun(f)));
+            }
+        }
+        want
+    }
+
+    fn room_for(&self, w: &Writer, want: &VecDeque<Want>, start: &Start) -> Go<()> {
+        let tables: u64 = start
+            .tables
+            .iter()
+            .filter(|t| {
+                !w.tables
+                    .get(t["name"].as_str().unwrap_or_default())
+                    .is_some_and(|t| t.done)
+            })
+            .filter_map(|t| t["bytes"].as_u64())
+            .sum();
+        let need = want.iter().map(Want::left).sum::<u64>() + tables + store::RESERVE;
+        match store::free(&self.root) {
+            Some(free) if free < need => failed(format!(
+                "The disk with the backup folder has {} free. This backup needs up to {}.",
+                bytes_text(free),
+                bytes_text(need)
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    async fn read_files(
+        &mut self,
+        w: &mut Writer,
+        mut want: VecDeque<Want>,
+        l: &Listing,
+    ) -> Go<()> {
+        while let Some(next) = want.front() {
+            self.ask.at = next.f.path.clone();
+            let (got, size) = self
+                .ask
+                .call("backup-read-files", |size| items(&want, size).1)
+                .await?;
+            let lengths = items(&want, size).0;
+            let (mut records, mut later, mut got_on, mut bytes) = (vec![], vec![], false, 0);
+            for (part, length) in rows(&got["parts"]).zip(&lengths) {
+                let x = want.front().expect("one for each length");
+                let asked = (Some(x.f.root.as_str()), Some(x.f.path.as_str()), Some(x.at));
+                // Answers come in the order asked; what is missing is asked for again.
+                if (
+                    part["root"].as_str(),
+                    part["path"].as_str(),
+                    part["offset"].as_u64(),
+                ) != asked
+                {
+                    break;
+                }
+                let mut x = want.pop_front().expect("the same");
+                let key = (x.f.root.clone(), x.f.path.clone());
+                if let Some(e) = part["error"].as_str() {
+                    // Listed twice and never there isn't one that was just deleted.
+                    let why = match e {
+                        "missing" if !self.lost.contains_key(&key) => "vanished",
+                        _ => "unreadable",
+                    };
+                    self.lost.insert(key, why.into());
+                    got_on = true;
+                    continue;
+                }
+                let Some(data) = unpack(part, *length as usize) else {
+                    later.push(x);
+                    break;
+                };
+                let said = |k: &str| part[k].as_i64().unwrap_or(0);
+                let (whole, times) = (
+                    part["size"].as_u64().unwrap_or(0),
+                    (said("mtime"), said("ctime")),
+                );
+                let same = (whole, times) == (x.f.size, (x.f.mtime, x.f.ctime));
+                if !same && x.at > 0 && !x.moving {
+                    x.tries += 1;
+                    x.at = 0;
+                    // It changes faster than it can be read: kept as it comes, and named.
+                    x.moving = x.tries >= TRIES;
+                    (x.f.size, x.f.mtime, x.f.ctime) = (whole, times.0, times.1);
+                    got_on = true;
+                    later.push(x);
+                    continue;
+                }
+                if x.at == 0 && !x.moving {
+                    (x.f.size, x.f.mtime, x.f.ctime) = (whole, times.0, times.1);
+                }
+                let end = x.at + data.len() as u64;
+                // One that grows for ever ends where it did when it was begun.
+                let last = end >= x.f.size || (x.moving && data.is_empty());
+                if data.is_empty() && !last {
+                    later.push(x);
+                    break;
+                }
+                let mut pieces = vec![];
+                for c in data.chunks(PIECE) {
+                    pieces.push(w.put(Kind::File, c).map_err(|e| self.broke(e))?);
+                }
+                let mut file = FileEntry {
+                    pieces,
+                    fresh: l.fresh(x.f.ctime),
+                    moving: x.moving,
+                    ..x.f.clone()
+                };
+                if last {
+                    file.size = end;
+                    self.lost.remove(&key);
+                }
+                records.push(Record::Part {
+                    file,
+                    at: x.at,
+                    last,
+                });
+                (x.at, got_on) = (end, true);
+                bytes += data.len();
+                if !last {
+                    later.push(x);
+                }
+            }
+            later.into_iter().rev().for_each(|x| want.push_front(x));
+            if !records.is_empty() {
+                self.save(w, records)?;
+            }
+            self.add(bytes);
+            self.got_on(got_on).await?;
+        }
+        Ok(())
+    }
+
+    /// An answer with nothing of use in it counts as a failure.
+    async fn got_on(&mut self, yes: bool) -> Go<()> {
+        if yes {
+            self.idle = 0;
+            return Ok(());
+        }
+        // `call` took it for a good one, so it is counted here.
+        self.idle += 1;
+        self.ask.failures = self.idle - 1;
+        self.ask
+            .failed("The site's answers didn't have what was asked for.")?;
+        self.ask.shrink();
+        self.ask.sleep(wait_for(self.idle)).await
+    }
+
+    async fn read_tables(&mut self, w: &mut Writer, start: &Start) -> Go<()> {
+        let mut rest: VecDeque<Rest> = VecDeque::new();
+        for t in &start.tables {
+            let name = text(&t["name"]);
+            let mut entry = TableEntry {
+                engine: text(&t["engine"]),
+                paged: text(&t["paged"]),
+                snapshot: t["snapshot"] == true,
+                bytes: t["bytes"].as_u64().unwrap_or(0),
+                name,
+                ..Default::default()
+            };
+            if let Some(have) = w.tables.get(&entry.name) {
+                if have.done && have.error.is_none() {
+                    continue;
+                }
+                if have.error.is_none() {
+                    entry.next.clone_from(&have.next);
+                }
+            }
+            rest.push_back(Rest {
+                t: entry,
+                tries: 0,
+                restarts: 0,
+            });
+        }
+        while let Some(first) = rest.front() {
+            self.ask.at = first.t.name.clone();
+            let args = |size: u64| {
+                let tables = rest
+                    .iter()
+                    .take(500)
+                    .map(|r| json!({ "name": r.t.name, "after": r.t.next }));
+                json!({ "tables": tables.collect::<Vec<_>>(), "bytes": size })
+            };
+            let (got, _) = self.ask.call("backup-read-rows", args).await?;
+            let time = got["snapshot"].as_i64().unwrap_or(0);
+            let (mut records, mut later, mut got_on, mut bytes) = (vec![], vec![], false, 0);
+            for part in rows(&got["parts"]) {
+                if rest
+                    .front()
+                    .is_none_or(|r| part["table"].as_str() != Some(&r.t.name))
+                {
+                    break;
+                }
+                let mut r = rest.pop_front().expect("just seen");
+                let begins = r.t.next.is_none();
+                let mut error = part["error"].as_str().map(String::from);
+                let have = w.tables.get(&r.t.name).filter(|_| !begins);
+                let hash = part["structure_hash"].as_str().unwrap_or_default();
+                let changed = error.is_none() && have.is_some_and(|h| h.structure_hash != hash);
+                if changed || matches!(error.as_deref(), Some("bad_position" | "changed")) {
+                    r.restarts += 1;
+                    got_on = true;
+                    if r.restarts <= 5 {
+                        r.t.next = None;
+                        later.push(r);
+                        continue;
+                    }
+                    error = Some("changed".into());
+                } else if matches!(error.as_deref(), Some("timeout" | "unreadable")) {
+                    r.tries += 1;
+                    if r.tries <= TRIES {
+                        self.ask.shrink();
+                        got_on = true;
+                        later.push(r);
+                        continue;
+                    }
+                } else if error.as_deref() == Some("missing") {
+                    records.push(Record::NoTable(Some(r.t.name.clone())));
+                    self.gone.push(r.t.name);
+                    got_on = true;
+                    continue;
+                }
+                let data = match unpack(part, LARGEST_ANSWER) {
+                    Some(d) => d,
+                    None if error.is_some() => vec![],
+                    None => {
+                        later.push(r);
+                        break;
+                    }
+                };
+                let done = part["done"] == true;
+                let next = part["next"].as_str().map(String::from);
+                if error.is_none() && !done && (next.is_none() || next == r.t.next) {
+                    later.push(r);
+                    break;
+                }
+                // A site that never stops giving rows isn't telling the truth about its tables.
+                let so_far = have.map_or(0, |h| h.bytes) + data.len() as u64;
+                if so_far > r.t.bytes.saturating_mul(20).saturating_add(1 << 30) {
+                    return failed(format!(
+                        "The table {} gives far more than the site says is in it.",
+                        r.t.name
+                    ));
+                }
+                let mut pieces = vec![];
+                for c in data.chunks(PIECE) {
+                    pieces.push(w.put(Kind::Rows, c).map_err(|e| self.broke(e))?);
+                }
+                let table = TableEntry {
+                    structure: text(&part["structure"]),
+                    structure_hash: hash.to_owned(),
+                    rows: part["rows"].as_u64().unwrap_or(0),
+                    bytes: data.len() as u64,
+                    parts: 1,
+                    from: time,
+                    to: time,
+                    pieces,
+                    next: next.clone(),
+                    done: done || error.is_some(),
+                    error: error.clone(),
+                    ..r.t.clone()
+                };
+                records.push(Record::Rows {
+                    table,
+                    first: begins,
+                });
+                bytes += data.len();
+                got_on = true;
+                if !done && error.is_none() {
+                    (r.t.next, r.tries) = (next, 0);
+                    later.push(r);
+                }
+                // The next part's `have` needs this one, and a table is only once in an answer.
+            }
+            later.into_iter().rev().for_each(|r| rest.push_front(r));
+            if !records.is_empty() {
+                self.save(w, records)?;
+            }
+            self.add(bytes);
+            self.got_on(got_on).await?;
+        }
+        Ok(())
+    }
+
+    /// Everything there is to know about it. Whatever the site lists and isn't here is named.
+    fn list(&self, w: &Writer, site: &Site, start: Start, second: Listing) -> List {
+        let mut missing = start.left_out;
+        missing.extend(second.problems);
+        let mut files = Vec::with_capacity(second.files.len());
+        for f in second.files {
+            let key = (f.root.clone(), f.path.clone());
+            match w.files.get(&key).filter(|f| f.done) {
+                Some(f) => files.push(f.clone()),
+                None => missing.push(Missing {
+                    what: "file".into(),
+                    root: Some(f.root),
+                    path: f.path,
+                    why: self.lost.get(&key).cloned().unwrap_or("unreadable".into()),
+                }),
+            }
+        }
+        missing.extend(self.gone.iter().map(|t| Missing {
+            what: "table".into(),
+            root: None,
+            path: t.clone(),
+            why: "table_gone".into(),
+        }));
+        let mut seen = HashSet::new();
+        missing.retain(|m| seen.insert(m.clone()));
+        // In the order the site gave them: users before what belongs to them.
+        let tables = start
+            .tables
+            .iter()
+            .filter_map(|t| w.tables.get(t["name"].as_str()?).cloned());
+        List {
+            site: site.name.clone(),
+            url: site.url.clone(),
+            wordpress: text(&start.said["wordpress"]),
+            php: text(&start.said["php"]),
+            prefix: text(&start.said["prefix"]),
+            multisite: start.said["multisite"] == true,
+            database: start.said["database"].clone(),
+            roots: start.said["roots"].clone(),
+            files,
+            folders: second.folders,
+            tables: tables.collect(),
+            missing,
+            ..Default::default()
+        }
+    }
+
+    async fn finish(
+        &mut self,
+        mut w: Writer,
+        mut list: List,
+        before: &[super::Backup],
+        id: i64,
+    ) -> Go<&'static str> {
+        let core = self.core().clone();
+        let row = core.backup_row(id)?;
+        let now = core.now();
+        (list.started_at, list.ended_at) = (row.started_at, now);
+        let notes = notes::of_list(&list);
+        let whole = notes.first().is_none_or(|n| n.level != Level::Bad);
+        let counts = (
+            list.files.len() as i64,
+            list.tables.len() as i64,
+            list.tables.iter().map(|t| t.rows as i64).sum::<i64>(),
+            (list.files.iter().map(|f| f.size).sum::<u64>()
+                + list.tables.iter().map(|t| t.bytes).sum::<u64>()) as i64,
+        );
+        let read = before.iter().filter_map(|b| b.checked_at).max();
+        let full = read.is_none_or(|at| now - at >= READ_ALL_EVERY);
+        self.step("save", counts.3 as u64);
+        let done = std::cell::Cell::new(0);
+        let go = |n: u64| {
+            done.set(done.get() + n);
+            core.backup_at(id, |b| b.done = done.get());
+            !*self.ask.stop.borrow()
+        };
+        let made = match w.finish(list, full, &go) {
+            Ok(m) => m,
+            Err(StoreError::Damaged) => {
+                let _ = w.settle();
+                return Err(End::Damaged);
+            }
+            Err(e) => return Err(self.broke(e)),
+        };
+        self.could_die()?;
+        let state = if whole { "complete" } else { "incomplete" };
+        core.db(|c| {
+            c.execute(
+                "UPDATE backups SET state = ?2, files = ?3, tables = ?4, rows = ?5, bytes = ?6, new_bytes = ?7, ended_at = ?8,
+                        checked_at = ?9, notes = ?10, message = '', damaged = 0 WHERE id = ?1",
+                params![
+                    id,
+                    state,
+                    counts.0,
+                    counts.1,
+                    counts.2,
+                    counts.3,
+                    made.written as i64,
+                    now,
+                    if made.all_read { Some(now) } else { read },
+                    serde_json::to_string(&notes).expect("plain data"),
+                ],
+            )
+        })?;
+        self.could_die()?;
+        // It is made; what is left over goes next time if it can't now.
+        let _ = w.settle();
+        core.backups_changed();
+        Ok(state)
+    }
+}
+
+/// "1.4 GB", in the window's units (1 KB = 1024 bytes).
+fn bytes_text(n: u64) -> String {
+    let (mut x, mut unit) = (n as f64, 0);
+    while x >= 1024.0 && unit < 4 {
+        x /= 1024.0;
+        unit += 1;
+    }
+    let unit = ["B", "KB", "MB", "GB", "TB"][unit];
+    if x < 10.0 && unit != "B" {
+        format!("{x:.1} {unit}")
+    } else {
+        format!("{x:.0} {unit}")
+    }
+}

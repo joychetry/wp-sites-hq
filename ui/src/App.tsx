@@ -25,8 +25,8 @@ import type { ReportHead } from "./screens/Reports";
 
 export type { CoreStatus };
 
-/** What a palette find opens its page on: a plugin or theme by name, a client, a post or page. */
-type Pick = { name?: string; client?: number; post?: { siteId: number; type: string; postId: number } };
+/** What a palette find or another page opens a page on: a plugin or theme by name, a client, a post or page, a site's backups. */
+type Pick = { name?: string; client?: number; post?: { siteId: number; type: string; postId: number }; backups?: number };
 
 export { SECTIONS };
 
@@ -44,6 +44,7 @@ const ABOUT: Record<Section, string> = {
   "Classic Monks": "Turn Classic Monks features on or off, site by site, change their settings and undo what changed.",
   Monitoring: "Uptime and speed of every home page.",
   Security: "Known vulnerabilities across your sites, fixed in one place.",
+  Backups: "Every site's files and database, kept encrypted on this computer.",
   Clients: "Who owns which sites, and what each one costs you and earns you.",
   Store: "WooCommerce sales and stock, site by site.",
   Reports: "A monthly report for each client, with your branding.",
@@ -60,7 +61,7 @@ const CHECK_EVERY = 15 * 60;
 const THEME_NEXT: Record<ThemeChoice, ThemeChoice> = { system: "light", light: "dark", dark: "system" };
 
 // Pages that only make sense with a site that answers; the demo says so instead of showing an error.
-const LIVE_ONLY: Section[] = ["Content", "Media", "Users", "Comments", "Classic Monks", "Store", "Reports", "Settings"];
+const LIVE_ONLY: Section[] = ["Content", "Media", "Users", "Comments", "Classic Monks", "Backups", "Store", "Reports", "Settings"];
 
 export default function App({ open: opened }: { open?: Open }) {
   const [section, setSectionNow] = useState<Section>(opened?.section ?? "Overview");
@@ -483,7 +484,7 @@ export default function App({ open: opened }: { open?: Open }) {
         </section>
       </Page>
     );
-  } else if (all.length === 0 && !["Overview", "Sites", "Settings", "AI", "Clients", "Reports"].includes(section)) {
+  } else if (all.length === 0 && !["Overview", "Sites", "Settings", "AI", "Clients", "Reports", "Backups"].includes(section)) {
     body = (
       <Page>
         <section className="card">
@@ -527,6 +528,7 @@ export default function App({ open: opened }: { open?: Open }) {
         onSignInAgain={signIn}
         onFindOut={(s) => setConnecting({ siteId: s.id })}
         onUpdates={() => setSection("Updates")}
+        onBackups={(s) => setSection("Backups", { backups: s.id })}
       />
     );
   } else if (section === "Updates") {
@@ -559,6 +561,8 @@ export default function App({ open: opened }: { open?: Open }) {
     body = <S.Monitoring sites={scoped} monitors={monitors ?? []} />;
   } else if (section === "Security") {
     body = <S.Security sites={scoped} reports={reports ?? []} inventory={inv} onPlan={(t, r) => plan(t, r)} />;
+  } else if (section === "Backups") {
+    body = <S.Backups key={pick.backups} sites={scoped} everySite={scoped.length === all.length} open={pick.backups} onAdd={() => setAdding({})} />;
   } else if (section === "Clients") {
     body = <S.Clients key={pick.client} sites={all} focus={pick.client} />;
   } else if (section === "Store") {

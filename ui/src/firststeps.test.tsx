@@ -202,8 +202,8 @@ test("skipping the site opens an Overview that can still add one", async () => {
   const list = screen.getByRole("region", { name: /Set up the rest/ });
   expect(list).toHaveTextContent("0 of 5 done");
   expect(list).toHaveTextContent("Add your first site: not done yet");
-  // Not promised before it is built (B1, B2).
-  expect(document.body.textContent).not.toMatch(/backups|schedule/i);
+  // Not promised before it is built: backups are made by hand for now.
+  expect(document.body.textContent).not.toMatch(/automatic backups|schedule/i);
 });
 
 test("a site removed while it is read sends the person back to add one", async () => {
@@ -229,7 +229,7 @@ test("someone who updated reads What's new once and never the first steps", asyn
   await start("news");
   expect(await heading("What's new in version 1")).toBeInTheDocument();
   expect(screen.queryByText(/Every WordPress site/)).toBeNull();
-  expect(document.body.textContent).not.toMatch(/backups|schedule/i);
+  expect(document.body.textContent).not.toMatch(/automatic backups|schedule/i);
   await press("Go to Overview");
   await heading("Overview");
   await waitFor(() => expect(saved().at(-1)).toMatchObject({ step: "done", news: false }));

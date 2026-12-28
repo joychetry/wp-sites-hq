@@ -5,7 +5,9 @@ import { dismiss, Empty, toast } from "../components/feedback";
 import { useConnectPlugin } from "../components/blocked";
 import { Combobox, SearchInput, Select, TagInput } from "../components/controls";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ago, api, basicPluginNote, connectionLabel, connectorInfo, connectorOf, hasTool, NO_TOOLS, oldPlugin, noteOf, neverSignedIn, noTools, signInWord, siteStatus, useInventory, type AppSettings, type Folder, type Item, type PluginZip, type Site } from "../api";
+import { ago, api, useBackups, basicPluginNote, connectionLabel, connectorInfo, connectorOf, hasTool, NO_TOOLS, oldPlugin, noteOf, neverSignedIn, noTools, signInWord, siteStatus, useInventory, type AppSettings, type Folder, type Item, type PluginZip, type Site } from "../api";
+import { finished, onDisk, said, when } from "../backups";
+import { fileSize } from "../components/MediaPicker";
 import { AddSiteButton, Button, Glyph, HeadActions, Kbd, Logo, Status } from "../components/ui";
 import { SiteStatus, SiteTile } from "../components/SiteTile";
 import { Page, SidePanel, Toolbar } from "../components/page";
@@ -24,6 +26,7 @@ type Props = {
   onSignInAgain: (site: Site) => void;
   onFindOut?: (site: Site) => void;
   onUpdates?: () => void;
+  onBackups?: (s: Site) => void;
   /** What to open on: the top bar's attention chip opens Needs attention, a review its sites with an older plugin. */
   show?: StatusFilter | "old";
 };
@@ -58,7 +61,7 @@ function busyKeys(e: KeyboardEvent) {
   );
 }
 
-export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain, onFindOut, onUpdates, show = "any" }: Props) {
+export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain, onFindOut, onUpdates, onBackups, show = "any" }: Props) {
   const { inventory } = useInventory();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<StatusFilter>(show === "old" ? "any" : show);
@@ -169,6 +172,7 @@ export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain
           onSignInAgain={() => onSignInAgain(focus)}
           onFindOut={onFindOut && (() => onFindOut(focus))}
           onUpdates={onUpdates}
+          onBackups={onBackups && (() => onBackups(focus))}
           onRemoved={(text, ok) => {
             toast(text, { tone: ok ? "ok" : "warning" });
             setFocusId(null);
@@ -459,6 +463,7 @@ type InspectorProps = {
   onSignInAgain: () => void;
   onFindOut?: () => void;
   onUpdates?: () => void;
+  onBackups?: () => void;
   onRemoved: (message: string, signedOut: boolean) => void;
 };
 
@@ -533,11 +538,15 @@ function GetPlugin({ site: s, has }: { site: Site; has: boolean }) {
   );
 }
 
-function Inspector({ site: s, woo, groups, allTags, updates, connector, onCheck, checking, onSignInAgain, onFindOut, onUpdates, onRemoved }: InspectorProps) {
+function Inspector({ site: s, woo, groups, allTags, updates, connector, onCheck, checking, onSignInAgain, onFindOut, onUpdates, onBackups, onRemoved }: InspectorProps) {
   const [group, setGroup] = useState(s.group ?? "");
   const [note, setNote] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const backups = useBackups().data;
+  const kept = backups?.backups.filter((b) => b.site_id === s.id) ?? [];
+  const last = kept.find(finished);
+  const [withBackups, setWithBackups] = useState(false);
   // Errors float as toasts, so the sections below don't move under the pointer.
   const setError = (text: string) => toast(text, { tone: "danger" });
   // Kept here so two quick tag edits build on each other, not on the tags before the first save.
@@ -638,6 +647,13 @@ function Inspector({ site: s, woo, groups, allTags, updates, connector, onCheck,
             <dd>{ago(s.checked_at)}</dd>
           </div>
           <div>
+            <dt>Last backup</dt>
+            <dd>
+              {!backups ? "Not known" : last ? when(last.started_at) : "None"}
+              {last && said(last, kept).word !== "Checked" && `. ${said(last, kept).word}`}
+            </dd>
+          </div>
+          <div>
             <dt>Last check</dt>
             <dd>
               {s.health === "down" ? (
@@ -665,6 +681,13 @@ function Inspector({ site: s, woo, groups, allTags, updates, connector, onCheck,
               <Glyph name="arrow" />
             </span>
           </button>
+        )}
+        {kept.length > 0 && onBackups && (
+          <div>
+            <Button small arrow onClick={onBackups}>
+              Open its backups
+            </Button>
+          </div>
         )}
       </section>
       <section>
@@ -811,6 +834,17 @@ function Inspector({ site: s, woo, groups, allTags, updates, connector, onCheck,
                 ? "WP Sites HQ signs out on the site, then deletes its saved sign-in here. Group, tags and notes go too."
                 : "WP Sites HQ deletes the saved application password here. Group, tags and notes go too."}
             </p>
+            {backups && kept.length > 0 && (
+              <>
+                <p>
+                  {kept.length === 1 ? "Its backup" : `Its ${kept.length} backups`} ({fileSize(onDisk(kept, backups))}) {kept.length === 1 ? "stays" : "stay"} on this computer.
+                </p>
+                <label className="bk-tick">
+                  <input type="checkbox" checked={withBackups} onChange={(e) => setWithBackups(e.target.checked)} />
+                  <span>{kept.length === 1 ? "Delete it too" : "Delete them too"}</span>
+                </label>
+              </>
+            )}
             <div className="row">
               <Button small onClick={() => setConfirm(false)}>
                 Keep it
@@ -822,7 +856,7 @@ function Inspector({ site: s, woo, groups, allTags, updates, connector, onCheck,
                 onClick={async () => {
                   setBusy(true);
                   try {
-                    const r = await api.remove(s.id);
+                    const r = await (withBackups ? api.removeWithBackups : api.remove)(s.id);
                     onRemoved(r.message, r.signed_out);
                   } catch (e) {
                     setError(String(e));

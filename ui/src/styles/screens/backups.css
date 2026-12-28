@@ -1,0 +1,62 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Backups: what needs you, three stat cards, a row per site, then one site's backups in the sheet. */
+.bk .bk-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.bk .stat-note { overflow-wrap: anywhere; }
+.bk .t td { height: 56px; padding-block: 6px; }
+.bk .site > span { min-width: 0; }
+.bk .t col.c-wide { width: 18rem; }
+.bk .t col.c-act-lg { width: 14.5rem; }
+.bk .sub { display: block; margin-top: 2px; }
+.bk .sub.cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bk .sub.reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: normal; }
+.bk .sub.danger { color: var(--danger); }
+.bk .dim { font-size: var(--fs-sm); white-space: normal; }
+/* Dimmed, but its words still pass 4.5:1. */
+.bk tr.bk-off b { color: var(--text-3); font-weight: 500; }
+.bk tr.bk-off .tile { opacity: 0.6; }
+.bk .legend-foot { margin: 0; font-size: var(--fs-sm); color: var(--text-2); }
+.bk .legend-foot b { color: var(--text); font-weight: 600; }
+.callout.bk-gone { grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; }
+.callout.bk-gone .mono { overflow-wrap: anywhere; }
+
+.bk-one, .bk-first, .bk-key { display: grid; gap: var(--sp-4); }
+.bk-one p, .bk-first p, .bk-key p { margin: 0; }
+.bk-one .dim-2, .bk-first .dim-2, .bk-key .dim-2 { color: var(--text-2); }
+.bk-now .progress { margin: 0; }
+.bk-now { display: grid; gap: var(--sp-2); padding: var(--sp-4); border: 1px solid var(--line); border-radius: var(--radius); }
+.bk-now > div:first-child { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--control-sm); }
+.bk-now b { font-weight: 600; }
+.bk-now .dim-2 { flex: 1; min-width: 0; }
+.bk-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.bk-list > li { display: grid; gap: var(--sp-2); padding: var(--sp-4) 0; border-top: 1px solid var(--line); }
+.bk-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.bk-top b { font-weight: 600; }
+.bk-why { color: var(--text-2); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.bk-why.danger { color: var(--danger); }
+.bk-sure { display: grid; gap: var(--sp-2); padding: var(--sp-3); border-radius: var(--radius); background: var(--danger-bg); }
+.bk-in { display: grid; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius); background: var(--panel); }
+.bk-in h3, .bk-first h3 { margin: 0; font: 600 var(--fs)/1.4 var(--sans); }
+.bk-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); }
+.bk-notes li { display: grid; gap: 2px; }
+.bk-notes .st { white-space: normal; }
+.bk-notes b { font-weight: 600; color: var(--text); }
+.bk-notes p { padding-left: 22px; font-size: var(--fs-sm); color: var(--text-2); }
+.bk-notes .names { font-size: var(--fs-xs); overflow-wrap: anywhere; }
+
+.bk-folder { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--line); border-radius: var(--radius); }
+.bk-folder .glyph { width: 18px; height: 18px; color: var(--text-3); }
+.bk-folder b { display: block; font-size: var(--fs-sm); font-weight: 500; overflow-wrap: anywhere; }
+.bk-folder small { color: var(--text-2); font-size: var(--fs-sm); }
+
+.bk-key .bk-code { display: grid; grid-template-columns: repeat(5, max-content); justify-content: center; gap: var(--sp-2) var(--sp-5); padding: var(--sp-4); border-radius: var(--radius); background: var(--panel); color: var(--text); font: 500 var(--fs-md)/1.4 var(--mono); user-select: all; }
+.bk-tick { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--control); font-weight: 500; cursor: pointer; }
+
+@media (max-width: 900px) {
+  .bk .bk-stats { grid-template-columns: minmax(0, 1fr); }
+  .callout.bk-gone { grid-template-columns: 20px minmax(0, 1fr); }
+  .callout.bk-gone > .row { grid-column: 2; }
+  .bk-key .bk-code { grid-template-columns: repeat(3, max-content); }
+}
+
+/* The settings card. */
+.setpage .bk-path { margin: 0; overflow-wrap: anywhere; }

@@ -24,6 +24,9 @@ const MAX_WAIT: Duration = Duration::from_secs(10);
 /// twice, so it gets far longer to answer than a read.
 const WRITE_WAIT: Duration = Duration::from_secs(300);
 
+/// Far more than any answer the app asks for: a page of a backup is a few megabytes.
+const LARGEST_BODY: usize = 384 * 1024 * 1024;
+
 /// The client for sites: it carries tokens, app passwords and sign-in codes, so it
 /// follows a redirect only on the same host (http may move to https). reqwest drops
 /// `Authorization` on another host but not `X-CM-Authorization`, and a 307 replays a
@@ -360,10 +363,10 @@ pub async fn send(
                     let had_folder = limits.folders.header(resp.url()).is_some();
                     let status = resp.status().as_u16();
                     let headers = resp.headers().clone();
-                    let reply = resp.bytes().await.map(|body| Reply {
+                    let reply = read_body(resp).await.map(|body| Reply {
                         status,
                         headers,
-                        body: body.to_vec(),
+                        body,
                     });
                     if let Ok(r) = &reply
                         && folder_refused(r)
@@ -402,6 +405,18 @@ pub async fn send(
         tokio::time::sleep(wait.unwrap_or(Duration::from_millis(300 * u64::from(attempt)))).await;
         attempt += 1;
     }
+}
+
+/// A site that answers without end fills no memory: past the limit the rest is left, and what is here can't be read.
+async fn read_body(mut resp: reqwest::Response) -> reqwest::Result<Vec<u8>> {
+    let mut body = Vec::new();
+    while let Some(part) = resp.chunk().await? {
+        if body.len() + part.len() > LARGEST_BODY {
+            break;
+        }
+        body.extend_from_slice(&part);
+    }
+    Ok(body)
 }
 
 fn with_wait(req: reqwest::RequestBuilder, retry: Retry) -> reqwest::RequestBuilder {

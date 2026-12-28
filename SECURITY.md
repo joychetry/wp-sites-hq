@@ -33,6 +33,13 @@ Updates for WP Sites HQ), so staying current is one click.
 - **Secrets.** Every site sign-in, mail password, webhook address and Telegram bot token is
   encrypted (XChaCha20-Poly1305) in the local database. The key lives in the system keychain. A record that won't decrypt
   asks you to sign in to that site again.
+- **Backups.** Everything in a backup is encrypted and authenticated (XChaCha20-Poly1305)
+  with a key of its own, which is kept in the local database encrypted like a site's
+  sign-in. Every piece is tied to what it is and to its content, so one that was changed,
+  swapped or cut short is found when it is read. Only the window can start, list, check
+  or delete backups or show the recovery key. The key is in no log and no export. File
+  names from a site are never used as paths on your computer. A plugin's names for
+  links or folders elsewhere aren't followed.
 - **The window is the only operator.** The app window holds the operator role.
   The `wpshq` command and `wpshq mcp` (AI apps) talk to the core over a local
   socket (a 0700 folder on macOS and Linux, an owner-only named pipe on Windows)
@@ -53,6 +60,10 @@ Updates for WP Sites HQ), so staying current is one click.
 - The Linux Secret Service has no per-app access control: any program running
   as you can read the master key while your keyring is unlocked. The same is
   true of every Linux app that uses it.
+- Whoever has the recovery key and the backup folder can read every backup in it. There
+  is no way to change the key yet.
+- A backup folder shows each site's name and address, how big its backups are and when they were
+  made. Someone who can write there can delete them or put an older one back.
 - The installers are not code-signed yet (see [the install guide](https://github.com/joychetry/wp-sites-hq/blob/main/docs/install.md)).
   Download them only from the GitHub releases page.
 - The Windows named-pipe owner check is written but not yet tested on Windows.

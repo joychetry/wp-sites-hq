@@ -4,8 +4,10 @@
 import { FilePicker, Slider } from "../components/controls";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import "../styles/screens/settings.css";
-import { api, useAppUpdate, useAutostart, useRules, type AppSettings, type GscStatus, type Imported, type Rule, type Site, type SiteInventory } from "../api";
+import { api, useAppUpdate, useAutostart, useBackups, useRules, type AppSettings, type GscStatus, type Imported, type Rule, type Site, type SiteInventory } from "../api";
 import { Channels } from "../components/Channels";
+import { fileSize } from "../components/MediaPicker";
+import { RecoveryKeySheet } from "../components/RecoveryKey";
 import { AutoNote, autoSites, stopIgnoring } from "../components/Held";
 import type { PlanRow } from "../components/JobSheet";
 import { draftOf, draftProblem, RuleFields } from "../components/RuleFields";
@@ -530,6 +532,43 @@ type Props = {
   toChannels?: RefObject<boolean>;
 } & Partial<Rulers>;
 
+/** Where backups go, and the key that opens them without this computer. */
+function BackupSettings() {
+  const { data, error } = useBackups();
+  const [key, setKey] = useState(false);
+  const choose = () => api.backupChooseFolder().then((ok) => ok && toast("Backups go to this folder now."), fail);
+  return (
+    <Card icon="history" title="Backups" id="set-backups">
+      <p className="hint">Every backup goes to one folder on this computer or a disk of yours, encrypted. Nothing goes to us.</p>
+      <div className="field">
+        <span>Backup folder</span>
+        <p className="bk-path mono">{data?.folder ?? error ?? "Reading…"}</p>
+        <small>
+          {data &&
+            (!data.ready
+              ? "The folder isn't there. Connect the disk or choose another folder."
+              : data.can_choose
+                ? data.free != null && `${fileSize(data.free)} free.`
+                : `${data.free != null ? `${fileSize(data.free)} free. ` : ""}Your backups are in it. Moving them to another folder comes with a later update.`)}
+        </small>
+      </div>
+      <div className="row acts-row">
+        {data && (data.can_choose || !data.ready) && (
+          <Button small onClick={choose}>
+            Choose another folder
+          </Button>
+        )}
+        <Button small onClick={() => setKey(true)}>
+          Show the recovery key
+          <Glyph name="lock" />
+        </Button>
+      </div>
+      {data?.has_key && <small className="lockline">{data.key_saved_at ? `You saved the recovery key on ${day(data.key_saved_at)}.` : "You haven't saved the recovery key yet. If this computer is lost, only that key opens your backups."}</small>}
+      {key && <RecoveryKeySheet saved={data?.key_saved_at != null} onClose={() => setKey(false)} />}
+    </Card>
+  );
+}
+
 export function Settings({ theme, setTheme, density, setDensity, onReports, onCheck, toChannels, sites = [], inventory = new Map(), onPlan = () => {} }: Props) {
   const [pct, setPct] = useState(textSize);
   const rs = useReportSettings();
@@ -590,6 +629,7 @@ export function Settings({ theme, setTheme, density, setDensity, onReports, onCh
           </Card>
           <ThisComputer />
           <Setup />
+          <BackupSettings />
           <YourData />
           <AppUpdate s={rs.s} save={rs.save} saving={rs.busy} />
         </div>

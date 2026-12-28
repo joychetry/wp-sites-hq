@@ -6,6 +6,8 @@ import { Select } from "../components/controls";
 import { site } from "../test-fixtures";
 import { connectorInfo, pluginName } from "../api";
 
+// What the panel says of backups is in Backups.test.tsx.
+vi.mock("../api", async (real) => ({ ...(await real<typeof import("../api")>()), useBackups: () => ({ data: null, error: null, reload: () => {} }) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 const mockInvoke = vi.mocked(invoke);

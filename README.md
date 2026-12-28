@@ -3,7 +3,7 @@
 Every WordPress site you run, in one app on your computer. Free, open source,
 nothing to host.
 
-Updates, plugins, themes, content, people, monitoring, client reports and AI
+Updates, plugins, themes, content, people, monitoring, backups, client reports and AI
 agents for 3 to 300 WordPress sites, from one desktop app on macOS, Windows and
 Linux. No account, no cloud, no per-site price: your sites and their keys stay
 on your computer ([privacy](PRIVACY.md)).
@@ -124,6 +124,9 @@ Linux notes: `docs/dev-linux.md`.
   401, 403 and 429 are up with a note, and nothing counts while this computer is
   offline. Closing the window keeps WP Sites HQ in the tray, still checking. Settings can start it with
   this computer (off by default).
+- **Backups.** A site's files and database, copied to this computer and encrypted. The
+  next one copies only what changed. Each is read back from the disk and says what isn't
+  in it. Restoring comes with the next update ([the guide](docs/site/src/backups.md)).
 - **Alerts.** The bell lists what needs you: a site that is down, a known
   vulnerability, a certificate or domain close to its end, a site to sign in to
   again. Each problem gets one desktop notice while the app runs, and stays in the

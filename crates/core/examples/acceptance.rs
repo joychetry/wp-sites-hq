@@ -73,6 +73,14 @@
 //!   plugins            which plugin runs each site's connector, and the connector's version
 //!   plugin-download <dir>   the WP Sites HQ plugin from its latest release, checksum checked
 //!                       (MONKS_PLUGIN_RELEASE points at another releases/latest address)
+//!   back-up <url> [folder]  back the site up, or go on with a stopped one, into that folder;
+//!                       prints what the app says of it, the time and the memory it needed
+//!   check-backup <url>  read the newest backup back
+//!   recovery-key <file> write the recovery key to a new file only this user can read
+//! These are for scripts/backup-proof.sh; the first two refuse a site that isn't on 127.0.0.1.
+//!
+//! This one needs no core and no site, only the backup and its recovery key:
+//!   rebuild <folder> <recovery key file> <out>   the newest backup as files and out/db.sql
 //!
 //! These two need no core of their own, so they also run while the app is open:
 //!   approve <studio site path> <approve url>   the person approves on the site's
@@ -82,6 +90,9 @@
 //! MONKS_FOLDER=<user>:<password> adds the site behind that folder password
 //! (connect-oauth, connect-basic; the consent browser sends it too). MONKS_WP=<wp-cli
 //! command> makes the login cookie with that instead of `studio wp`.
+//!
+//! MONKS_KEY_FILE=<file> keeps the master key in that file and leaves the system's keychain
+//! alone. For throwaway data folders only.
 //!
 //! The browser step is played by this program: a login cookie made with
 //! `studio wp` (no password is handled), then the site's real consent form,
@@ -105,6 +116,9 @@ type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 #[tokio::main]
 async fn main() -> Res<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "rebuild") {
+        return rebuild(&args[1], &args[2], Path::new(&args[3]));
+    }
     let home = paths::data_dir()?;
     if std::env::var_os("MONKS_HOME").is_none() {
         return Err("set MONKS_HOME to the data folder to use".into());
@@ -127,7 +141,10 @@ async fn main() -> Res<()> {
         }
         _ => {}
     }
-    let keychain = vault::os_keychain().map_err(|e| e.to_string());
+    let keychain = match std::env::var("MONKS_KEY_FILE") {
+        Ok(file) => Ok(key_file(&home, Path::new(&file))?),
+        Err(_) => vault::os_keychain().map_err(|e| e.to_string()),
+    };
     if args.first().map(String::as_str) == Some("forget-key") {
         paths::ensure_private_dir(&home)?;
         let account = vault::keychain_account(&home.canonicalize()?);
@@ -242,6 +259,33 @@ async fn main() -> Res<()> {
                 other => println!("call: unexpected {other:?}"),
             }
             list(&core)?;
+            Ok(())
+        }
+        "back-up" => {
+            let id = site_id(&core, local(arg(1)?)?)?;
+            // Again after a stop: it is that one already.
+            if let Ok(folder) = arg(2)
+                && core.backups()?.folder != folder
+            {
+                std::fs::create_dir_all(folder)?;
+                core.set_backup_folder(Path::new(folder))?;
+            }
+            let began = std::time::Instant::now();
+            let run = core.back_up(id)?;
+            // The proof kills it from here on.
+            println!("began");
+            wait_for_backup(&core, run, began).await
+        }
+        "check-backup" => {
+            let id = site_id(&core, local(arg(1)?)?)?;
+            let newest = *core.backup_ids(id)?.first().ok_or("no backup")?;
+            let began = std::time::Instant::now();
+            core.check_backup(newest)?;
+            wait_for_backup(&core, newest, began).await
+        }
+        "recovery-key" => {
+            write_private(Path::new(arg(1)?), core.recovery_key()?.as_bytes())?;
+            println!("wrote the recovery key");
             Ok(())
         }
         "remove" => {
@@ -1308,4 +1352,154 @@ fn inputs(html: &str) -> Vec<(String, String, String)> {
             ))
         })
         .collect()
+}
+
+/// A site that is certainly on this computer: the backup steps run on nothing else.
+fn local(url: &str) -> Res<&str> {
+    let host = reqwest::Url::parse(url)?.host_str().map(str::to_owned);
+    match host.as_deref() {
+        Some("127.0.0.1" | "localhost" | "[::1]") => Ok(url),
+        _ => Err(format!("{url} is not on this computer").into()),
+    }
+}
+
+/// A new file only this user can read.
+fn write_private(path: &Path, bytes: &[u8]) -> Res<()> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    Ok(std::io::Write::write_all(&mut o.open(path)?, bytes)?)
+}
+
+/// A keychain in memory with this folder's master key from a file, made on first use.
+fn key_file(home: &Path, file: &Path) -> Res<Arc<keyring_core::CredentialStore>> {
+    paths::ensure_private_dir(home)?;
+    let store: Arc<keyring_core::CredentialStore> = keyring_core::mock::Store::new()?;
+    let home = home.canonicalize()?;
+    let entry = store.build(
+        vault::KEYCHAIN_SERVICE,
+        &vault::keychain_account(&home),
+        None,
+    )?;
+    if file.exists() {
+        entry.set_secret(&std::fs::read(file)?)?;
+    } else {
+        vault::load_or_create_master_key(&*store, &home)?;
+        write_private(file, &entry.get_secret()?)?;
+    }
+    Ok(store)
+}
+
+/// Wait for a backup or a check to end and print it as one line of JSON.
+async fn wait_for_backup(core: &Arc<Core>, id: i64, began: std::time::Instant) -> Res<()> {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let all = core.backups()?;
+        if all.busy.iter().any(|b| b.id == id) {
+            continue;
+        }
+        let b = all
+            .backups
+            .iter()
+            .find(|b| b.id == id)
+            .ok_or("no such backup")?;
+        // Linux says the most memory this process has had; elsewhere it stays 0.
+        let peak = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let peak = peak.lines().find_map(|l| l.strip_prefix("VmHWM:"));
+        let peak = peak.and_then(|l| l.split_whitespace().next()?.parse::<u64>().ok());
+        let mut out = serde_json::to_value(b)?;
+        out["seconds"] = json!((began.elapsed().as_secs_f64() * 10.0).round() / 10.0);
+        out["peak_mb"] = json!(peak.unwrap_or(0) / 1024);
+        out["on_disk"] = json!(all.used.get(&b.folder));
+        println!("{out}");
+        return Ok(());
+    }
+}
+
+/// Files and database of the newest backup in a folder, from the folder and the recovery key alone.
+fn rebuild(folder: &str, key: &str, out: &Path) -> Res<()> {
+    use monks_core::backup::{keys::BackupKey, keys::Kind, store::SiteStore};
+    use std::io::Write;
+    let key = Arc::new(BackupKey::from_recovery(&std::fs::read_to_string(key)?)?);
+    let site = std::fs::read_dir(folder)?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.join("about.json").is_file())
+        .ok_or("no site in that folder")?;
+    let mut store = SiteStore::open(&site, key)?;
+    let mut list = None;
+    for f in std::fs::read_dir(site.join("backups"))?.flatten() {
+        let name = f.file_name().to_string_lossy().into_owned();
+        if let Some(name) = name.strip_suffix(".list") {
+            let l = store.read_list(name)?;
+            if list
+                .as_ref()
+                .is_none_or(|o: &monks_core::backup::store::List| o.started_at < l.started_at)
+            {
+                list = Some(l);
+            }
+        }
+    }
+    let list = list.ok_or("no whole backup in that folder")?;
+    // The site's own names, checked: nothing may be written outside `out`.
+    let place = |root: &str, path: &str| -> Res<std::path::PathBuf> {
+        #[cfg(unix)]
+        let path: std::path::PathBuf = {
+            use base64::Engine;
+            let bytes = match path.strip_prefix("b64:") {
+                Some(b) => base64::engine::general_purpose::STANDARD.decode(b)?,
+                None => path.as_bytes().to_vec(),
+            };
+            <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(bytes).into()
+        };
+        #[cfg(not(unix))]
+        let path = std::path::PathBuf::from(path);
+        let path = Path::new(root).join(path);
+        if path
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            return Err(format!("a name that leads elsewhere: {}", path.display()).into());
+        }
+        Ok(out.join(path))
+    };
+    std::fs::create_dir_all(out)?;
+    let mut sql = std::io::BufWriter::new(std::fs::File::create(out.join("db.sql"))?);
+    for s in list.database["session"].as_array().into_iter().flatten() {
+        writeln!(sql, "{};", s.as_str().unwrap_or_default())?;
+    }
+    for t in &list.tables {
+        writeln!(sql, "{};", t.structure)?;
+        for p in &t.pieces {
+            sql.write_all(&store.piece(&list.packs, Kind::Rows, p)?)?;
+        }
+    }
+    sql.flush()?;
+    for f in &list.folders {
+        std::fs::create_dir_all(place(&f.root, &f.path)?)?;
+    }
+    for f in &list.files {
+        let to = place(&f.root, &f.path)?;
+        std::fs::create_dir_all(to.parent().ok_or("no folder")?)?;
+        let mut h = std::fs::File::create(&to)?;
+        for p in &f.pieces {
+            h.write_all(&store.piece(&list.packs, Kind::File, p)?)?;
+        }
+        h.set_modified(
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(f.mtime.max(0) as u64),
+        )?;
+        #[cfg(unix)]
+        h.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(f.mode))?;
+    }
+    #[cfg(unix)]
+    for f in list.folders.iter().rev() {
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(f.mode);
+        std::fs::set_permissions(place(&f.root, &f.path)?, mode)?;
+    }
+    println!(
+        "{}",
+        json!({ "files": list.files.len(), "folders": list.folders.len(), "tables": list.tables.len(), "rows": list.tables.iter().map(|t| t.rows).sum::<u64>() })
+    );
+    Ok(())
 }

@@ -29,6 +29,8 @@ type OnShop = Box<dyn FnOnce(&mut State) + Send>;
 
 pub struct State {
     pub base: String,
+    /// The connector's backup tools, and what they read.
+    pub backup: Option<crate::backup::fake::Site>,
     pub refreshes: usize,
     pub revoked: usize,
     pub refresh: Refresh,
@@ -228,6 +230,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             base: String::new(),
+            backup: None,
             refreshes: 0,
             revoked: 0,
             refresh: Refresh::Normal,
@@ -1072,6 +1075,12 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, Json(req): Json<serde_json::Value>
                 }
                 tools.push(json!({ "name": name, "annotations": { "readOnlyHint": read_only } }));
             }
+            // As the connector says it: they are not marked as only reading.
+            if s.backup.is_some() && operator {
+                for name in crate::backup::fake::TOOLS {
+                    tools.push(json!({ "name": name, "annotations": { "readOnlyHint": false } }));
+                }
+            }
             if !s.no_hq {
                 tools.push(json!({ "name": "get-hq-status", "annotations": { "readOnlyHint": true } }));
             }
@@ -1081,6 +1090,24 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, Json(req): Json<serde_json::Value>
                 }
             }
             json!({ "tools": tools })
+        }
+        Some("tools/call")
+            if operator
+                && s.backup.is_some()
+                && crate::backup::fake::TOOLS.iter().any(|t| req["params"]["name"] == *t) =>
+        {
+            let tool = req["params"]["name"].as_str().unwrap_or_default();
+            let site = s.backup.as_mut().expect("just seen");
+            match site.answer(tool, &req["params"]["arguments"]) {
+                Ok(result) => result,
+                Err(status) => {
+                    drop(s);
+                    if status == 0 {
+                        hang_up();
+                    }
+                    return (StatusCode::from_u16(status).unwrap(), "the host's own page").into_response();
+                }
+            }
         }
         Some("tools/call") if req["params"]["name"] == "get-hq-status" && !s.no_hq => {
             let status = json!({
