@@ -1070,6 +1070,12 @@ async fn it_names_the_administrators_who_come_back() {
         asked = f.calls.iter().rfind(|c| c.0 == "backup-start").unwrap().1["last_user"].clone()
     });
     assert_eq!(asked, 7, "users since are counted by number");
+    // A backup from before the site told, or of a site that can't.
+    let (s, core) = Setup::new().await;
+    s.fake(|f| f.people = Value::Null);
+    let older = made(&core, s.id).await.id;
+    let look = core.look_at_restore(older).await.unwrap();
+    assert_eq!(look.returning, None);
 }
 
 #[tokio::test(flavor = "multi_thread")]
