@@ -42,9 +42,11 @@ rows() {
 # The first visit clears the caches of the other database.
 snap() { curl -s "$SITE/" >/dev/null; rs snapshot "$SITE_ROOT" "$WORK/$1" >/dev/null; rows >"$WORK/$1.rows"; }
 leftover() { find "$SITE_ROOT" -name 'wpshq-restore-*' -o -name .maintenance; sql 'SHOW TABLES' | grep wpshq; }
+# What the .user.ini and the .htaccess of the damaged site name: PHP may remember them, so it stays until the restore is kept.
+NAMED='cm-new-waf.php wp-content/cm-waf-log wp-content/cm-waf-log/run.php'
 is() { # WHAT SNAPSHOT [open]: the site is exactly as in it, it answers, and unless the restore is open nothing is left of it
     snap now
-    check "$1: every file, folder, link, table and row" "$(differs "$2" now)" ''
+    check "$1: every file, folder, link, table and row" "$(differs "$2" now)" "${3:+$NAMED}"
     check "$1: the site answers ${3:-and nothing is left}" "$(code "$SITE/") $(if [[ -n ${3:-} ]]; then ls "$SITE_ROOT/.maintenance" 2>/dev/null; else leftover; fi)" '200 '
 }
 
@@ -89,7 +91,7 @@ R=$(restore undo); echo "undone: $(said '{state, steps, seconds, message}')"
 check 'it is undone' "$(said .state)" '"undone"'
 is undone damaged
 R=$(restore start files); check 'only the files' "$(said .state)" '"ready"'
-snap now; check 'only the files: they are the ones of the backup, and no table changed' "$(rs differs "$WORK/original" "$WORK/now" | jq -r '.[]' | grep -v '^wp_[a-z_]*$\|^structure') $(rs differs "$WORK/damaged" "$WORK/now" | jq -r '.[]' | grep '^wp_cm_\(order\|line\|old\)\|^wp_p')" ' '
+snap now; check 'only the files: they are the ones of the backup, and no table changed' "$(rs differs "$WORK/original" "$WORK/now" | jq -r '.[]' | grep -v '^wp_[a-z_]*$\|^structure') $(rs differs "$WORK/damaged" "$WORK/now" | jq -r '.[]' | grep '^wp_cm_\(order\|line\|old\)\|^wp_p')" "${NAMED// /$'\n'} "
 R=$(restore undo); is 'only the files, undone' damaged
 R=$(restore start everything); R=$(restore keep); check 'it is kept' "$(said .state)" '"kept"'
 is kept original
