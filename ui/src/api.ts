@@ -308,6 +308,37 @@ export type Backups = {
   /** Bytes on the disk by site folder. */
   used: Record<string, number>;
 };
+export type RestoreWhat = "everything" | "files" | "database";
+/** What a site got since a moment. orders is null without a shop. */
+export type Gained = { /** New ones, pages too. */ posts: number; /** New files. */ media: number; /** Posts, pages and media files that were there before. */ changed: number; comments: number; orders: number | null; users: number; /** Administrators among the users. */ admins: string[] };
+/** gained is null when the site couldn't count it. returning: who is an administrator again; null when the backup doesn't say. files_only: why only the files can be restored, or "". */
+export type RestoreLook = { backup_id: number; site_name: string; at: number; files: number; tables: number; gained: Gained | null; returning: string[] | null; files_only: string };
+/** changed: what an undo leaves as it is by now. null: not known. */
+export type UndoLook = { gained: Gained | null; changed: string[] | null };
+export type Restore = {
+  id: number;
+  backup_id: number | null;
+  backup_at: number;
+  site_id: number;
+  site_name: string;
+  site_url: string;
+  what: RestoreWhat;
+  /** How far it is. Up to load the site is as it was; undo, keep and discard are the ways out. */
+  step: "begin" | "look" | "compare" | "send" | "load" | "switch" | "check" | "undo" | "keep" | "discard";
+  /** ready: restored, and a person has a look. The last four are its ends. */
+  state: "running" | "stopped" | "ready" | "kept" | "undone" | "discarded" | "failed";
+  /** The site was fine after the switch, so it is kept by itself at `until`. Otherwise it stays open. */
+  well: boolean;
+  /** Undo can be reached. */
+  reach: boolean;
+  until: number;
+  started_at: number;
+  switched_at: number | null;
+  ended_at: number | null;
+  message: string;
+  /** While it runs; doing is its step. */
+  busy: { doing: string; done: number; total: number; message: string; stopping: boolean } | null;
+};
 /** What a site's backup would hold. */
 export type BackupLook = { files: number; bytes: number; tables: number; seconds: number; slow: boolean; big: boolean; left_out: BackupNote[]; free: number | null };
 export type BundlePlugin = { source: string; name: string };
@@ -787,6 +818,18 @@ export const api = {
   backupChooseFolder: () => invoke<boolean>("backup_choose_folder"),
   /** `agreed`: how many the person knows will be deleted. With more than that nothing is saved. */
   backupPlan: (id: number, plan: BackupPlan, agreed: number) => invoke<void>("backup_plan", { id, plan, agreed }),
+  /** Those that aren't finished, and those that ended in the last day. */
+  allRestores: () => invoke<Restore[]>("restore_list"),
+  restoreLook: (backup: number) => invoke<RestoreLook>("restore_look", { id: backup }),
+  /** `config`: also wp-config.php. `name`: what the person typed; the core compares it with the site's name. */
+  restoreStart: (backup: number, what: RestoreWhat, config: boolean, name: string) => invoke<number>("restore_start", { id: backup, what, config, name }),
+  restoreStop: (id: number) => invoke<void>("restore_stop", { id }),
+  restoreContinue: (id: number) => invoke<void>("restore_continue", { id }),
+  restoreUndo: (id: number) => invoke<void>("restore_undo", { id }),
+  restoreKeep: (id: number) => invoke<void>("restore_keep", { id }),
+  restoreDiscard: (id: number) => invoke<void>("restore_discard", { id }),
+  /** What the site got since the switch, which Undo loses, and what Undo leaves as it is. */
+  restoreUndoLook: (id: number) => invoke<UndoLook>("restore_undo_look", { id }),
   backupKeep: (id: number, on: boolean) => invoke<void>("backup_keep", { id, on }),
   /** How many would be deleted with these numbers, or if this site had a schedule. */
   backupsToGo: (what: { keep?: BackupKeep; id?: number }) => invoke<number>("backups_to_go", what),
@@ -1044,6 +1087,7 @@ function useLive<T>(load: () => Promise<T>, event: string) {
 }
 
 export const useBackups = () => useLive(api.backups, "backups-changed");
+export const useRestores = () => useLive(api.allRestores, "backups-changed");
 export const useChannels = () => useLive(api.channels, "channels-changed");
 
 const openAlerts = () => api.alerts(false);

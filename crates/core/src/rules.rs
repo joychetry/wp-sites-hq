@@ -1547,6 +1547,28 @@ mod tests {
         assert!(w.alerts().is_empty(), "{:?}", w.alerts());
     }
 
+    /// The day after a restore: undoing it would leave a newer plugin beside an older database.
+    #[tokio::test]
+    async fn an_update_that_starts_by_itself_waits_until_a_restore_is_kept_or_undone() {
+        let w = nightly(1).await;
+        let site = w.sites[0].1;
+        let job = w.start(&[(site, plugin())]).await;
+        let restore = |sql: &str| w.core.db(|c| c.execute(sql, [site])).unwrap();
+        restore(
+            "INSERT INTO restores (backup_at, site_id, what, work, step, state, started_at)
+             VALUES (0, ?1, 'everything', 'x', 'check', 'ready', 0)",
+        );
+        w.set("2026-12-30T02:00[Europe/Berlin]");
+        let j = w.tick(job.id).await;
+        assert_eq!(states(&j), [ItemState::Waiting]);
+        assert_eq!(j.items[0].message, crate::backup::restore::IN_THE_WAY);
+        assert!(w.called("update-plugin").is_empty());
+        restore("UPDATE restores SET state = 'kept', ended_at = 1 WHERE site_id = ?1");
+        w.core.run_queue();
+        assert_eq!(states(&w.wait(job.id).await), [ItemState::Done]);
+        assert_eq!(w.called("update-plugin").len(), 1);
+    }
+
     #[tokio::test]
     async fn everything_that_changes_a_version_waits_and_the_rest_does_not() {
         let w = nightly(1).await;

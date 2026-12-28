@@ -297,7 +297,7 @@ impl Core {
     /// something runs. Dropping the guard lets work start again.
     pub fn try_finish(&self) -> Option<tokio::sync::RwLockWriteGuard<'_, ()>> {
         let work = self.work.try_write().ok();
-        work.filter(|_| !self.backups_move())
+        work.filter(|_| !self.backups_move() && !self.restore_runs())
     }
 
     /// Hold while doing site work, so `finish` waits for it.

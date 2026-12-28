@@ -1518,10 +1518,12 @@ fn tray(app: &AppHandle, core: Arc<Core>) -> tauri::Result<()> {
             }
             "quit" => {
                 let (core, app) = (core.clone(), app.clone());
-                // Let in-flight site work finish, then go.
-                tauri::async_runtime::spawn(async move {
-                    core.finish().await;
-                    app.exit(0);
+                may_leave(&app.clone(), Some(&core.clone()), move || {
+                    // Let in-flight site work finish, then go.
+                    tauri::async_runtime::spawn(async move {
+                        core.finish().await;
+                        app.exit(0);
+                    });
                 });
             }
             _ => {}
@@ -1529,6 +1531,29 @@ fn tray(app: &AppHandle, core: Arc<Core>) -> tauri::Result<()> {
         .build(app)?;
     app.manage(TrayStatus(status));
     Ok(())
+}
+
+/// A site is being switched to its backup: closing the app then leaves it halfway, so a person is asked first.
+fn may_leave(app: &AppHandle, core: Option<&Core>, go: impl FnOnce() + Send + 'static) {
+    let Some(site) = core.and_then(Core::switching) else {
+        return go();
+    };
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    app.dialog()
+        .message(format!(
+            "{site} is being switched to its backup, which takes a few minutes. If you quit now, its visitors may see a maintenance page until you open WP Sites HQ again."
+        ))
+        .title("Quit during a restore?")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Quit anyway".into(),
+            "Wait until it is done".into(),
+        ))
+        .show(move |quit| {
+            if quit {
+                go();
+            }
+        });
 }
 
 /// The tray line, changed as checks come in.
@@ -1850,6 +1875,14 @@ fn main() {
                     };
                     let _ = app.notification().builder().title(title).body(body).show();
                 }
+            } else if let WindowEvent::CloseRequested { api, .. } = event {
+                // No tray: closing the window quits.
+                let app = window.app_handle().clone();
+                let core = self::core(&app.state::<AppCore>()).ok();
+                if core.as_ref().is_some_and(|c| c.switching().is_some()) {
+                    api.prevent_close();
+                    may_leave(&app.clone(), core.as_deref(), move || app.exit(0));
+                }
             }
         })
         .setup(move |app| {
@@ -1956,6 +1989,15 @@ fn main() {
             backups::backups_before_update,
             backups::backup_folder_open,
             backups::backup_folder_take,
+            backups::restore_list,
+            backups::restore_look,
+            backups::restore_start,
+            backups::restore_stop,
+            backups::restore_continue,
+            backups::restore_undo,
+            backups::restore_keep,
+            backups::restore_discard,
+            backups::restore_undo_look,
             site_check,
             site_open,
             site_set_group,

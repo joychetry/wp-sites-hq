@@ -27,6 +27,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0018_channels.sql"),
     include_str!("../migrations/0019_backups.sql"),
     include_str!("../migrations/0020_backup_plans.sql"),
+    include_str!("../migrations/0021_restores.sql"),
 ];
 
 /// Schema version this build writes.

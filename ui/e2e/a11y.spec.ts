@@ -744,7 +744,23 @@ test("backups by keyboard: open a site, delete a backup, and focus stays in its 
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(sheet.getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Check the backup/ }) })).toHaveCount(2);
-  await expect(sheet.getByRole("button", { name: /^What’s in it/ }).first()).toBeFocused();
+  await expect(sheet.getByRole("button", { name: /^(Restore the backup|What’s in it)/ }).first()).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Open the backups of MC A" })).toBeFocused();
+});
+
+test("a restore by keyboard: Enter does nothing before the site's name is there, and each step keeps the focus", async ({ page }) => {
+  await show(page, SCREENS.find((s) => s.name === "restore-what")!, "light");
+  const dialog = page.getByRole("dialog", { name: "Restore Corner Bakery" });
+  await dialog.getByRole("button", { name: "Next" }).focus();
+  await page.keyboard.press("Enter");
+  const name = dialog.getByRole("textbox", { name: "Type Corner Bakery to go on" });
+  await expect(name).toBeFocused();
+  await page.keyboard.type("Corner");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Restore Corner Bakery" })).toBeDisabled();
+  await page.keyboard.type(" Bakery");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("list", { name: "Steps" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Stop" })).toBeFocused();
 });

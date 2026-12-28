@@ -149,6 +149,9 @@ impl Core {
         if is_backup_tool(tool) || runs_backup_tool(&args) {
             return Err(plain(BACKUPS_IN_APP));
         }
+        if self.restore_at_work(site.id) {
+            return Err(plain(crate::backup::restore::AGENTS_WAIT));
+        }
         if site.mode != Mode::ClassicMonks || !has_tool(&site, tool) {
             return Err(plain(format!("{} has no {tool} tool.", site.name)));
         }
@@ -158,6 +161,10 @@ impl Core {
         let others = is_other_plugins_tool(tool);
         if read_only && !others {
             return self.call_ability(site.id, tool, args).await;
+        }
+        // Undoing the restore would lose what an agent changes until then.
+        if self.restore_open(site.id) {
+            return Err(plain(crate::backup::restore::AGENTS_WAIT));
         }
         let done = if others && !site.agent_access {
             Err(plain(OTHER_PLUGINS_TOOL))

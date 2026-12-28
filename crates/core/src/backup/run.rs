@@ -53,12 +53,14 @@ pub(super) enum End {
     Damaged,
     /// The process ends. Nothing is noted, so it goes on at the next start.
     Killed,
+    /// A restore can't work on this site, however often it is tried.
+    Refused(String),
 }
 
-type Go<T> = Result<T, End>;
+pub(super) type Go<T> = Result<T, End>;
 type Key = (String, String);
 
-fn failed<T>(why: impl Into<String>) -> Go<T> {
+pub(super) fn failed<T>(why: impl Into<String>) -> Go<T> {
     Err(End::Failed(why.into()))
 }
 
@@ -80,7 +82,7 @@ enum Fault {
 }
 
 /// Asks one site, for as much as it can take.
-struct Asking {
+pub(super) struct Asking {
     core: Arc<Core>,
     id: i64,
     site_id: i64,
@@ -93,7 +95,7 @@ struct Asking {
     at: String,
 }
 
-fn wait_for(failures: u32) -> Duration {
+pub(super) fn wait_for(failures: u32) -> Duration {
     if cfg!(test) {
         return Duration::from_millis(2);
     }
@@ -101,7 +103,7 @@ fn wait_for(failures: u32) -> Duration {
 }
 
 impl Asking {
-    fn new(core: Arc<Core>, id: i64, site_id: i64, stop: watch::Receiver<bool>) -> Self {
+    pub(super) fn new(core: Arc<Core>, id: i64, site_id: i64, stop: watch::Receiver<bool>) -> Self {
         Self {
             core,
             id,
@@ -115,7 +117,71 @@ impl Asking {
         }
     }
 
-    fn go(&self) -> Go<()> {
+    pub(super) fn core(&self) -> &Arc<Core> {
+        &self.core
+    }
+
+    pub(super) fn id(&self) -> i64 {
+        self.id
+    }
+
+    /// The last question has had no good answer yet.
+    pub(super) fn failing(&self) -> bool {
+        self.failures > 0
+    }
+
+    pub(super) fn answered(&mut self) {
+        self.failures = 0;
+    }
+
+    /// What it is at, for a person who reads why it stopped.
+    pub(super) fn at(&mut self, name: &str) {
+        self.at = name.into();
+    }
+
+    /// From now on nobody stops it: `stay` never says so.
+    pub(super) fn unstoppable(&mut self, stay: &watch::Sender<bool>) {
+        self.stop = stay.subscribe();
+    }
+
+    pub(super) async fn stopped(&mut self) {
+        let _ = self.stop.wait_for(|s| *s).await;
+    }
+
+    /// Tests end the app at any of these places.
+    pub(super) fn could_die(&self) -> Go<()> {
+        #[cfg(test)]
+        if let Some(n) = &mut self.core.backups.test.lock().unwrap().die_after {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                return Err(End::Killed);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a request without an answer is the site's doing. If not it has waited a while.
+    pub(super) async fn is_online(&mut self, site: &Site, began: Instant) -> Go<bool> {
+        if self.core.online(site, began).await {
+            self.core.backup_at(self.id, |b| b.message.clear());
+            return Ok(true);
+        }
+        // Not the site's fault, so it doesn't count.
+        self.core.backup_at(self.id, |b| b.message = OFFLINE.into());
+        self.sleep(if cfg!(test) {
+            Duration::from_millis(20)
+        } else {
+            Duration::from_secs(20)
+        })
+        .await?;
+        Ok(false)
+    }
+
+    pub(super) async fn wait(&mut self) -> Go<()> {
+        self.sleep(wait_for(self.failures)).await
+    }
+
+    pub(super) fn go(&self) -> Go<()> {
         if *self.stop.borrow() {
             Err(End::Stopped)
         } else {
@@ -123,7 +189,7 @@ impl Asking {
         }
     }
 
-    async fn sleep(&mut self, how_long: Duration) -> Go<()> {
+    pub(super) async fn sleep(&mut self, how_long: Duration) -> Go<()> {
         tokio::select! {
             _ = self.stop.wait_for(|s| *s) => Err(End::Stopped),
             () = tokio::time::sleep(how_long) => Ok(()),
@@ -136,7 +202,11 @@ impl Asking {
     }
 
     /// Call a reading tool until it answers. `args` gets the size to ask for, which is also returned.
-    async fn call(&mut self, tool: &'static str, args: impl Fn(u64) -> Value) -> Go<(Value, u64)> {
+    pub(super) async fn call(
+        &mut self,
+        tool: &'static str,
+        args: impl Fn(u64) -> Value,
+    ) -> Go<(Value, u64)> {
         loop {
             self.go()?;
             let (size, began) = (self.size, Instant::now());
@@ -159,29 +229,20 @@ impl Asking {
             };
             if no_answer {
                 let site = self.core.site(self.site_id)?;
-                if !self.core.online(&site, began).await {
-                    // Not the site's fault, so it doesn't count.
-                    self.core.backup_at(self.id, |b| b.message = OFFLINE.into());
-                    self.sleep(if cfg!(test) {
-                        Duration::from_millis(20)
-                    } else {
-                        Duration::from_secs(20)
-                    })
-                    .await?;
+                if !self.is_online(&site, began).await? {
                     continue;
                 }
-                self.core.backup_at(self.id, |b| b.message.clear());
             }
             self.failed(&why)?;
             if smaller {
                 self.shrink();
             }
-            self.sleep(wait_for(self.failures)).await?;
+            self.wait().await?;
         }
     }
 
     /// Count a failure; too many in a row end it.
-    fn failed(&mut self, why: &str) -> Go<()> {
+    pub(super) fn failed(&mut self, why: &str) -> Go<()> {
         self.failures += 1;
         if self.failures < FAILURES {
             return Ok(());
@@ -248,7 +309,7 @@ impl Asking {
     }
 
     /// Every page of every root.
-    async fn list(&mut self, roots: &[String]) -> Go<Listing> {
+    pub(super) async fn list(&mut self, roots: &[String]) -> Go<Listing> {
         let mut out = Listing::default();
         for root in roots {
             let mut after: Option<String> = None;
@@ -315,7 +376,7 @@ fn again(why: &str) -> Fault {
     }
 }
 
-fn rows(v: &Value) -> impl Iterator<Item = &Value> {
+pub(super) fn rows(v: &Value) -> impl Iterator<Item = &Value> {
     v.as_array().map(Vec::as_slice).unwrap_or_default().iter()
 }
 
@@ -346,10 +407,10 @@ fn unpack(part: &Value, most: usize) -> Option<Vec<u8>> {
 }
 
 #[derive(Default)]
-struct Listing {
-    files: Vec<FileEntry>,
-    folders: Vec<FolderEntry>,
-    problems: Vec<Missing>,
+pub(super) struct Listing {
+    pub(super) files: Vec<FileEntry>,
+    pub(super) folders: Vec<FolderEntry>,
+    pub(super) problems: Vec<Missing>,
     /// The site's clock at the first page.
     since: i64,
 }
@@ -428,15 +489,15 @@ impl Core {
 }
 
 /// The site's `backup-start`.
-struct Start {
-    said: Value,
-    roots: Vec<String>,
-    tables: Vec<Value>,
+pub(super) struct Start {
+    pub(super) said: Value,
+    pub(super) roots: Vec<String>,
+    pub(super) tables: Vec<Value>,
     left_out: Vec<Missing>,
 }
 
 impl Start {
-    async fn ask(ask: &mut Asking) -> Go<Self> {
+    pub(super) async fn ask(ask: &mut Asking) -> Go<Self> {
         let (said, _) = ask
             .call("backup-start", |_| json!({ "note": "WP Sites HQ" }))
             .await?;
@@ -584,7 +645,7 @@ impl Run {
                 return;
             }
             Err(End::Stopped) => ("stopped", String::new(), None),
-            Err(End::Failed(m)) => ("failed", m, Some(Outcome::Failed)),
+            Err(End::Failed(m) | End::Refused(m)) => ("failed", m, Some(Outcome::Failed)),
             Err(End::Damaged) => unreachable!("handled above"),
         };
         let _ = core.backup_ended(id, state, &message);
@@ -612,19 +673,7 @@ impl Run {
 
     fn save(&self, w: &mut Writer, records: Vec<Record>) -> Go<()> {
         w.save(records).map_err(|e| self.broke(e))?;
-        self.could_die()
-    }
-
-    /// Tests end the app at any of these places.
-    fn could_die(&self) -> Go<()> {
-        #[cfg(test)]
-        if let Some(n) = &mut self.core().backups.test.lock().unwrap().die_after {
-            *n = n.saturating_sub(1);
-            if *n == 0 {
-                return Err(End::Killed);
-            }
-        }
-        Ok(())
+        self.ask.could_die()
     }
 
     fn step(&self, doing: &'static str, total: u64) {
@@ -1092,6 +1141,7 @@ impl Run {
             multisite: start.said["multisite"] == true,
             database: start.said["database"].clone(),
             roots: start.said["roots"].clone(),
+            people: start.said["people"].clone(),
             files,
             folders: second.folders,
             tables: tables.collect(),
@@ -1138,7 +1188,7 @@ impl Run {
             }
             Err(e) => return Err(self.broke(e)),
         };
-        self.could_die()?;
+        self.ask.could_die()?;
         let state = if whole { "complete" } else { "incomplete" };
         core.db(|c| {
             c.execute(
@@ -1159,7 +1209,7 @@ impl Run {
                 ],
             )
         })?;
-        self.could_die()?;
+        self.ask.could_die()?;
         // It is made; what is left over goes next time if it can't now.
         if let Ok(store) = w.settle() {
             let _ = if whole && !odd {
@@ -1174,7 +1224,7 @@ impl Run {
 }
 
 /// "1.4 GB", in the window's units (1 KB = 1024 bytes).
-fn bytes_text(n: u64) -> String {
+pub(super) fn bytes_text(n: u64) -> String {
     let (mut x, mut unit) = (n as f64, 0);
     while x >= 1024.0 && unit < 4 {
         x /= 1024.0;

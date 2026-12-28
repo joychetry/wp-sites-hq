@@ -449,7 +449,11 @@ impl Core {
             let Ok(site) = self.site(d.site) else {
                 continue;
             };
-            if site.mode != Mode::ClassicMonks || site.sign_in_again || self.job_runs_on(d.site) {
+            if site.mode != Mode::ClassicMonks || site.sign_in_again
+                || self.job_runs_on(d.site)
+                // It is due until the restore is finished.
+                || self.restore_open(d.site)
+            {
                 continue;
             }
             // The first try of its time leaves room for a second one, that one doesn't.
@@ -506,9 +510,14 @@ impl Core {
                 let on: Option<i64> = c.query_row(sql, [made.site_id], |r| r.get(0)).optional()?;
                 Ok(on.is_some())
             })?;
-            Ok((rows, self.db(settings)?.keep, on))
+            Ok((
+                rows,
+                self.db(settings)?.keep,
+                on,
+                self.db(Self::restores_use)?,
+            ))
         };
-        let Ok((rows, keep, scheduled)) = look() else {
+        let Ok((rows, keep, scheduled, used)) = look() else {
             return store.tidy();
         };
         let now = self.clock.now();
@@ -517,7 +526,7 @@ impl Core {
             let mut all = vec![];
             for b in &rows {
                 if there.names.contains(&b.list) {
-                    all.push(one(b, there.kept.contains(&b.list)));
+                    all.push(one(b, there.kept.contains(&b.list) || used.contains(&b.id)));
                 } else if there.gone.contains(&b.list) {
                     away.push(b.id);
                 } else if !b.damaged {

@@ -43,6 +43,22 @@ Updates for WP Sites HQ), so staying current is one click.
   links or folders elsewhere aren't followed. A backup folder of another computer is
   untrusted: names and sizes are bounded, links aren't followed, and nothing in it is changed until you use
   it on this computer.
+- **Restores.** Only the window can start, continue, undo or keep one, and it asks for the
+  site's name first. The plugin puts one PHP file with a random name on the site, which
+  works without WordPress. It answers only to a 256-bit secret made for that one restore.
+  The site has only the secret's hash; the app keeps the secret encrypted like a sign-in
+  and sends it to the site's own address over https and nowhere else. To anything else the
+  file is a page that doesn't exist, and after 20 wrong tries it closes. It writes only
+  into a folder and tables of its own until the switch, never follows links, and runs no
+  code or SQL from outside other than the rows of the backup. It and all it made are gone
+  when the restore is kept, undone or discarded. By itself that happens after 24 hours, but
+  only if nothing was switched, or if the app found the site well afterwards. Otherwise the
+  file, which still answers only to the secret, and the old copy stay until a person decides.
+  The address and the secret are in no log, no export and nothing an AI app can ask for.
+- **Sign-ins after a restore.** Everybody is signed out. Login passwords and roles are those of
+  the backup, and the window names the administrators who come back or go before it starts.
+  Revoked Application Passwords stay revoked. Connections of apps keep the rights they have
+  today, not those of the day of the backup.
 - **The window is the only operator.** The app window holds the operator role.
   The `wpshq` command and `wpshq mcp` (AI apps) talk to the core over a local
   socket (a 0700 folder on macOS and Linux, an owner-only named pipe on Windows)
@@ -67,6 +83,13 @@ Updates for WP Sites HQ), so staying current is one click.
   is no way to change the key yet.
 - A backup folder shows each site's name and address, how big its backups are and when they were
   made. Someone who can write there can delete them or put an older one back.
+- A backup of a site that was already broken into brings the attacker's files back. Look at
+  Security after a restore, and choose an older backup.
+- During a restore, on servers that don't read `.htaccess`, only the random name of the
+  folder keeps visitors away from what was sent and from the old copy. The site shows that
+  name nowhere, and no file waits there under a name that servers run as PHP.
+- What an old `.user.ini` has PHP load stays in its place until a restore is kept, because PHP
+  remembers that setting for some minutes. If an attacker put it there, it runs until then.
 - Opening another computer's folder and using it here gives this computer that folder's key. The key of the
   lost computer can't be changed.
 - The installers are not code-signed yet (see [the install guide](https://github.com/joychetry/wp-sites-hq/blob/main/docs/install.md)).

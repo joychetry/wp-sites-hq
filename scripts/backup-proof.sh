@@ -219,8 +219,8 @@ killed() {
 }
 echo "  the unbroken one took $WHOLE answers with content"
 # Each a random way into its own tenth, up to 95 %: what comes after the last answer is short.
-# shellcheck disable=SC2046 # one number each
-killed b B $(for i in $(seq "${KILLS:-10}"); do awk -v whole="$WHOLE" -v n="${KILLS:-10}" -v i="$i" -v r="$RANDOM" 'BEGIN { print 1 + int(0.95 * whole * (i - 1 + r / 32768) / n) }'; done)
+mapfile -t WAYS < <(for i in $(seq "${KILLS:-10}"); do awk -v whole="$WHOLE" -v n="${KILLS:-10}" -v i="$i" -v r="$RANDOM" 'BEGIN { print 1 + int(0.95 * whole * (i - 1 + r / 32768) / n) }'; done)
+killed b B "${WAYS[@]}"
 # The last at 80 and 85 %, or later when the log of the tools isn't read by then: each kill can cost an answer.
 echo "  the log of the tools was read before answer $LOGGED"
 LAST=$((WHOLE * 85 / 100)); ((LAST > LOGGED + 4)) || LAST=$((LOGGED + 5))

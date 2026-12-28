@@ -81,7 +81,9 @@
 //!   run-schedule <url>  what the app does every 30 seconds, once; prints the backup it made, or that none was due.
 //!                       MONKS_CLOCK_AHEAD: this computer's clock, so many hours on
 //!   open-folder <folder> <recovery key file> [take]  look at another computer's backup folder, or take it over
-//! These are for scripts/backup-proof.sh; those that take a url refuse a site that isn't on 127.0.0.1.
+//!   restore <url> look | start <everything|files|database> | continue | undo | keep | discard | gained | show
+//!                       the newest backup back onto the site, one step of it at a time; prints what the app says of it
+//! These are for scripts/backup-proof.sh and scripts/restore-proof.sh; those that take a url refuse a site that isn't on 127.0.0.1.
 //!
 //! This one needs no core and no site, only the backup and its recovery key:
 //!   rebuild <folder> <recovery key file> <out>   the newest backup as files and out/db.sql
@@ -291,6 +293,52 @@ async fn main() -> Res<()> {
             let began = std::time::Instant::now();
             core.check_backup(newest)?;
             wait_for_backup(&core, newest, began).await
+        }
+        "restore" => {
+            use monks_core::backup::{Restore, What};
+            let id = site_id(&core, local(arg(1)?)?)?;
+            let backup = || -> Res<i64> { Ok(*core.backup_ids(id)?.first().ok_or("no backup")?) };
+            let newest = || -> Res<Restore> {
+                let mut all = core.restores()?.into_iter();
+                Ok(all.find(|r| r.site_id == id).ok_or("no restore")?)
+            };
+            let line = |v: serde_json::Value| {
+                println!("{v}");
+                Ok(())
+            };
+            let began = std::time::Instant::now();
+            match arg(2)? {
+                "look" => return line(json!(core.look_at_restore(backup()?).await?)),
+                "undo-look" => return line(json!(core.look_at_undo(newest()?.id).await?)),
+                "show" => return line(json!(newest()?)),
+                "start" => {
+                    let what: What = serde_json::from_value(json!(arg(3)?))?;
+                    let name = core.site(id)?.name;
+                    core.start_restore(backup()?, what, false, &name)?;
+                }
+                "continue" => core.continue_restore(newest()?.id)?,
+                "undo" => core.undo_restore(newest()?.id)?,
+                "keep" => core.keep_restore(newest()?.id)?,
+                "discard" => core.discard_restore(newest()?.id)?,
+                other => return Err(format!("restore: unknown {other}").into()),
+            }
+            // The proof kills it from here on.
+            println!("began");
+            let mut steps = vec![];
+            loop {
+                let r = newest()?;
+                if steps.last() != Some(&r.step) {
+                    steps.push(r.step.clone());
+                }
+                if r.busy.is_none() {
+                    let mut out = json!(r);
+                    out["seconds"] = json!((began.elapsed().as_secs_f64() * 10.0).round() / 10.0);
+                    out["peak_mb"] = json!(peak_mb());
+                    out["steps"] = json!(steps);
+                    return line(out);
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
         }
         "plan-backups" => {
             use monks_core::backup::plan::{Every, Keep, Plan};
@@ -1439,6 +1487,14 @@ fn key_file(home: &Path, file: &Path) -> Res<Arc<keyring_core::CredentialStore>>
     Ok(store)
 }
 
+/// The most memory this process has had, as Linux says it; elsewhere it stays 0.
+fn peak_mb() -> u64 {
+    let peak = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let peak = peak.lines().find_map(|l| l.strip_prefix("VmHWM:"));
+    let peak = peak.and_then(|l| l.split_whitespace().next()?.parse::<u64>().ok());
+    peak.unwrap_or(0) / 1024
+}
+
 /// Wait for a backup or a check to end and print it as one line of JSON.
 async fn wait_for_backup(core: &Arc<Core>, id: i64, began: std::time::Instant) -> Res<()> {
     loop {
@@ -1452,13 +1508,9 @@ async fn wait_for_backup(core: &Arc<Core>, id: i64, began: std::time::Instant) -
             .iter()
             .find(|b| b.id == id)
             .ok_or("no such backup")?;
-        // Linux says the most memory this process has had; elsewhere it stays 0.
-        let peak = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-        let peak = peak.lines().find_map(|l| l.strip_prefix("VmHWM:"));
-        let peak = peak.and_then(|l| l.split_whitespace().next()?.parse::<u64>().ok());
         let mut out = serde_json::to_value(b)?;
         out["seconds"] = json!((began.elapsed().as_secs_f64() * 10.0).round() / 10.0);
-        out["peak_mb"] = json!(peak.unwrap_or(0) / 1024);
+        out["peak_mb"] = json!(peak_mb());
         out["on_disk"] = json!(all.used.get(&b.folder));
         println!("{out}");
         return Ok(());
