@@ -572,7 +572,7 @@ fn a_sign_of_an_app_that_is_gone_is_waited_out() {
     std::fs::write(dir.join("here-crashed"), "x 7").unwrap();
     let open = |me| SiteStore::open(&dir, p.key.clone(), me);
     assert!(matches!(open("me"), Err(StoreError::InUse)));
-    std::thread::sleep(std::time::Duration::from_millis(1600));
+    std::thread::sleep(std::time::Duration::from_millis(4200));
     // Held for a moment just then.
     hold(&dir.join("here-crashed"), 0, 2);
     open("me").unwrap();

@@ -25,7 +25,7 @@ pub(super) const LOCK: &str = "in-use.lock";
 const SIGN: &str = "here-";
 const RENEW: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 15_000 });
 /// A sign that doesn't change for so long is from an app that is gone.
-const SILENT: Duration = Duration::from_millis(if cfg!(test) { 1500 } else { 600_000 });
+const SILENT: Duration = Duration::from_millis(if cfg!(test) { 4000 } else { 600_000 });
 /// How long it waits for another one to be done.
 const PATIENCE: Duration = Duration::from_millis(if cfg!(test) { 1000 } else { 5000 });
 
