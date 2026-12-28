@@ -5,7 +5,7 @@
 //! rubbish; after it the new one is, and the old one is. The database also knows which of the two is being cleared, so
 //! wherever the app stops, the next start puts it right.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,7 +17,9 @@ use tokio::sync::watch;
 
 use super::keys::BackupKey;
 use super::place::{self, Place};
-use super::store::{self, RESERVE, Res, StoreError, plain_file, remove, sync_dir};
+use super::store::{
+    self, RESERVE, Res, StoreError, make_dir, patiently, plain_file, remove, sync_dir, unless_held,
+};
 use super::{Settings, new_busy, save_settings, select, settings};
 use crate::Core;
 use crate::activity::{Actor, Outcome};
@@ -43,7 +45,7 @@ fn ours(root: &Path, key: &BackupKey) -> Res<Vec<PathBuf>> {
     let mut out = vec![];
     for e in std::fs::read_dir(root)? {
         let dir = e?.path();
-        if store::read_about(&dir).is_some_and(|a| a["key"] == key.id()) {
+        if store::read_about(&dir)?.is_some_and(|a| a["key"] == key.id()) {
             out.push(dir);
         }
     }
@@ -88,11 +90,12 @@ fn copy(from: &Path, to: &Path, go: &dyn Fn(u64) -> bool) -> Res<()> {
             }
         }
     };
-    let mut new = OpenOptions::new().write(true).create_new(true).open(to)?;
-    let was = hash(&mut File::open(from)?, Some(&mut new))?;
+    let open = |p: &Path| patiently(p, || File::open(p));
+    let mut new = store::make_new(to)?;
+    let was = hash(&mut open(from)?, Some(&mut new))?;
     new.sync_all()?;
     drop(new);
-    if hash(&mut File::open(to)?, None)? != was {
+    if hash(&mut open(to)?, None)? != was {
         return Err(StoreError::Damaged);
     }
     Ok(())
@@ -106,9 +109,13 @@ fn clear(dir: &Path, there: Option<&Path>) -> Res<()> {
     let mut all = true;
     for f in &last {
         let size = plain_file(&dir.join(f))?;
-        if there.is_some_and(|t| plain_file(&t.join(f)).is_ok_and(|n| n >= size)) {
+        let there = match there {
+            Some(t) => unless_held(plain_file(&t.join(f)))?,
+            None => None,
+        };
+        if there.is_some_and(|n| n >= size) {
             if f.as_os_str() != store::ABOUT || all {
-                store::patiently(|| std::fs::remove_file(dir.join(f)))?;
+                remove(&dir.join(f))?;
             }
         } else {
             all = false;
@@ -246,7 +253,7 @@ impl Core {
         })
         .map_err(broke)?;
         self.may_die()?;
-        std::fs::create_dir_all(&to)?;
+        make_dir(&to)?;
         store::write_whole(&to.join(HALF), half.token.as_bytes())?;
         self.may_die()?;
         let go = |n: u64| {
@@ -257,19 +264,19 @@ impl Core {
             let site = to.join(dir.file_name().expect("a folder in the backup folder"));
             let at = site.join(f);
             if !site.exists() {
-                std::fs::create_dir(&site)?;
+                patiently(&site, || std::fs::create_dir(&site))?;
                 crate::paths::ensure_private_dir(&site)
                     .map_err(|e| StoreError::Io(std::io::Error::other(e.to_string())))?;
                 self.may_die()?;
             }
-            std::fs::create_dir_all(at.parent().expect("below the site's folder"))?;
+            make_dir(at.parent().expect("below the site's folder"))?;
             copy(&dir.join(f), &at, &go)?;
             self.may_die()?;
         }
         for dir in &dirs {
             let site = to.join(dir.file_name().expect("as above"));
             for d in ["packs", "backups"] {
-                std::fs::create_dir_all(site.join(d))?;
+                make_dir(&site.join(d))?;
                 sync_dir(&site.join(d))?;
             }
             sync_dir(&site)?;
@@ -325,7 +332,7 @@ impl Core {
             let left = std::fs::read_dir(old)?.flatten();
             if !left
                 .into_iter()
-                .any(|e| e.path().join(store::ABOUT).exists())
+                .any(|e| store::is_there(&e.path().join(store::ABOUT)))
             {
                 store::unmark_root(old)?;
                 if old.ends_with(OWN) || old == self.home.join("backups") {
@@ -350,7 +357,8 @@ impl Core {
         };
         let undo = || -> Res<()> {
             let to = &half.to;
-            let token = match std::fs::read(to.join(HALF)) {
+            let mark = to.join(HALF);
+            let token = match patiently(&mark, || std::fs::read(&mark)) {
                 // Not that far yet, or its disk is away: nothing says it is ours, so nothing is deleted.
                 Err(e) if e.kind() == ErrorKind::NotFound => vec![],
                 r => r?,
@@ -364,11 +372,11 @@ impl Core {
                 for dir in ours(&old, &key)? {
                     let copy = to.join(dir.file_name().expect("a folder in the backup folder"));
                     if copy.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-                        std::fs::remove_dir_all(copy)?;
+                        patiently(&copy, || std::fs::remove_dir_all(&copy))?;
                     }
                 }
                 store::unmark_root(to)?;
-                remove(&to.join(HALF))?;
+                remove(&mark)?;
             }
             if half.made {
                 let _ = std::fs::remove_dir(to);
@@ -424,7 +432,7 @@ impl Core {
             for b in &rows {
                 let name = Path::new(&b.folder).file_name().unwrap_or_default();
                 let dir = root.join(name);
-                if store::is_of(&dir, &b.site_url, &key) {
+                if store::is_of(&dir, &b.site_url, &key)? {
                     found.push((b.id, dir.display().to_string()));
                 }
             }

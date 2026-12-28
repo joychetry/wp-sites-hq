@@ -170,6 +170,39 @@ async fn a_move_that_is_stopped_changes_nothing() {
     }
 }
 
+/// Another program holds the file that says whose folder it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_site_folder_that_is_held_is_never_passed_over() {
+    let (s, core) = Setup::small().await;
+    let b = made(&core, s.id).await;
+    let root = core.backup_root().unwrap().0;
+    let about = Path::new(&b.folder).join("about.json");
+    // With another name it would get another folder, too.
+    core.db(|c| c.execute("UPDATE sites SET name = 'Renamed'", []))
+        .unwrap();
+    super::store_tests::hold(&about, 0, u32::MAX);
+    let held = |m: &str| assert!(m.contains("Another program is using a file"), "{m}");
+    held(&made(&core, s.id).await.message);
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2, "and its mark");
+    held(
+        &core
+            .open_backup_folder(&root, None)
+            .unwrap_err()
+            .to_string(),
+    );
+    let key = core.recovery_key().unwrap();
+    let typed = core.open_backup_folder(&root, Some(&key));
+    held(&typed.unwrap_err().to_string());
+    let to = tempfile::tempdir().unwrap();
+    core.set_backup_folder(to.path()).unwrap();
+    idle(&core).await;
+    held(&core.backups().unwrap().message);
+    assert_eq!(core.backup_root().unwrap().0, root);
+    super::store_tests::hold(&about, 0, 2);
+    let next = made(&core, s.id).await;
+    assert_eq!((next.state.as_str(), next.folder), ("complete", b.folder));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_disk_with_another_name_is_the_same_folder() {
     let (s, core) = Setup::small().await;

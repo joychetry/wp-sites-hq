@@ -934,7 +934,8 @@ impl Core {
         self.folder_in_use(&b)?;
         let dir = Path::new(&b.folder);
         // A person may have deleted the site's folder by hand; the list of backups can follow. Not when the disk is away.
-        let by_hand = dir.parent().is_some_and(store::root_ready) && !dir.exists();
+        let by_hand =
+            dir.parent().is_some_and(store::root_ready) && matches!(dir.try_exists(), Ok(false));
         if !b.folder.is_empty() && !by_hand {
             self.open_store(&b)?.delete(&b.list)?;
         }

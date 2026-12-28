@@ -16,7 +16,10 @@ use std::sync::{Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::store::{Res, StoreError, plain_file, random_name, remove, root_ready};
+use super::store::{
+    self, Res, StoreError, is_held, make_new, patiently, plain_file, random_name, remove,
+    root_ready,
+};
 
 pub(super) const LOCK: &str = "in-use.lock";
 const SIGN: &str = "here-";
@@ -55,11 +58,9 @@ impl Place {
     pub fn take(dir: &Path, me: &str) -> Res<Self> {
         let began = Instant::now();
         loop {
-            if let Some(p) = Self::once(dir, me)? {
-                return Ok(p);
-            }
-            if began.elapsed() > PATIENCE {
-                return Err(StoreError::InUse);
+            match Self::once(dir, me) {
+                Err(StoreError::InUse | StoreError::Held) if began.elapsed() <= PATIENCE => {}
+                r => return r,
             }
             // Two who keep seeing each other must not go on in step.
             let more = random_name().bytes().next().unwrap_or(0) % 50;
@@ -67,14 +68,18 @@ impl Place {
         }
     }
 
-    fn once(dir: &Path, me: &str) -> Res<Option<Self>> {
+    /// `InUse`: somebody is here. `Held`: somebody may be.
+    fn once(dir: &Path, me: &str) -> Res<Self> {
         let sign = dir.join(format!("{SIGN}{me}"));
         let path = dir.join(LOCK);
-        if path.symlink_metadata().is_ok() {
-            plain_file(&path)?;
+        match plain_file(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            r => drop(r?),
         }
-        let mut o = OpenOptions::new();
-        let lock = o.write(true).create(true).truncate(false).open(path)?;
+        let lock = patiently(&path, || {
+            let mut o = OpenOptions::new();
+            o.write(true).create(true).truncate(false).open(&path)
+        })?;
         #[cfg(test)]
         let lockless = NO_LOCKS.lock().unwrap().contains(dir);
         #[cfg(not(test))]
@@ -82,14 +87,14 @@ impl Place {
         if !lockless {
             match lock.try_lock() {
                 Ok(()) => {}
-                Err(TryLockError::WouldBlock) => return Ok(None),
+                Err(TryLockError::WouldBlock) => return Err(StoreError::InUse),
                 // Some network folders have none. The signs do without.
                 Err(TryLockError::Error(e)) if e.kind() == ErrorKind::Unsupported => {}
                 Err(TryLockError::Error(e)) => return Err(e.into()),
             }
         }
         if !HELD.lock().unwrap().insert(sign.clone()) {
-            return Ok(None);
+            return Err(StoreError::InUse);
         }
         // From here on dropping it takes the sign away again.
         let mut place = Self {
@@ -102,16 +107,12 @@ impl Place {
         };
         // Left by a crash of this app: one app has one data folder to itself.
         remove(&sign)?;
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&sign)?;
+        // One that was just deleted is held for as long as somebody still reads it.
+        let mut f = make_new(&sign)?;
         f.write_all(says(&place.mark, 0).as_bytes())?;
         f.sync_all()?;
         drop(f);
-        if !place.alone()? {
-            return Ok(None);
-        }
+        place.alone()?;
         let (stop, stopped) = mpsc::channel::<()>();
         let mark = place.mark.clone();
         place.renews = Some(std::thread::spawn(move || {
@@ -125,49 +126,56 @@ impl Place {
             }
         }));
         place.stop = Some(stop);
-        Ok(Some(place))
+        Ok(place)
     }
 
-    /// Nobody else is here. Signs of those who are gone are deleted.
-    fn alone(&self) -> Res<bool> {
-        let mut alone = true;
+    /// Nobody else is here, or it is an error. Signs of those who are gone are deleted.
+    fn alone(&self) -> Res<()> {
+        let mut there = None;
         for e in std::fs::read_dir(&self.dir)? {
             let e = e?;
             let path = e.path();
             if !e.file_name().to_string_lossy().starts_with(SIGN) || path == self.sign {
                 continue;
             }
-            let now = match std::fs::symlink_metadata(&path) {
-                Ok(m) if m.is_file() && m.len() < 1000 => std::fs::read(&path),
-                Ok(_) => Ok(vec![]),
-                Err(e) => Err(e),
-            };
+            let now = store::act_on(&path, || match std::fs::symlink_metadata(&path)? {
+                m if m.is_file() && m.len() < 1000 => std::fs::read(&path),
+                _ => Ok(vec![]),
+            });
             let now = match now {
                 Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                // It can't be read, so it can't be taken for a dead one either.
+                Err(e) if is_held(&e) => {
+                    there.get_or_insert(StoreError::Held);
+                    continue;
+                }
                 r => r?,
             };
-            let mut seen = SEEN.lock().unwrap();
-            let silent = match seen.get(&path) {
-                Some((was, since)) if *was == now => since.elapsed() >= SILENT,
-                _ => {
-                    seen.insert(path.clone(), (now, Instant::now()));
-                    false
+            let silent = {
+                let mut seen = SEEN.lock().unwrap();
+                match seen.get(&path) {
+                    Some((was, since)) if *was == now => since.elapsed() >= SILENT,
+                    _ => {
+                        seen.insert(path.clone(), (now, Instant::now()));
+                        false
+                    }
                 }
             };
             if silent {
+                // May take a while, which nobody else's folder has to wait for.
                 remove(&path)?;
-                seen.remove(&path);
+                SEEN.lock().unwrap().remove(&path);
             } else {
-                alone = false;
+                there = Some(StoreError::InUse);
             }
         }
-        Ok(alone)
+        there.map_or(Ok(()), Err)
     }
 
     /// Asked right before anything is deleted, and before and after a list is written: its own sign is still there.
     /// Nobody goes in while it is. Who else tries just now, and has a sign there for a moment, doesn't matter.
     pub fn sure(&self) -> Res<()> {
-        match std::fs::read(&self.sign) {
+        match patiently(&self.sign, || std::fs::read(&self.sign)) {
             Ok(b) if b.starts_with(self.mark.as_bytes()) => Ok(()),
             Err(e) if e.kind() != ErrorKind::NotFound => Err(e.into()),
             Err(e) if !root_ready(self.dir.parent().unwrap_or(&self.dir)) => Err(e.into()),
@@ -183,7 +191,8 @@ impl Drop for Place {
             let _ = t.join();
         }
         // Only its own: one that took over may have the same name after a copy of the data folder.
-        if std::fs::read(&self.sign).is_ok_and(|b| b.starts_with(self.mark.as_bytes())) {
+        let sign = patiently(&self.sign, || std::fs::read(&self.sign));
+        if sign.is_ok_and(|b| b.starts_with(self.mark.as_bytes())) {
             let _ = remove(&self.sign);
         }
         HELD.lock().unwrap().remove(&self.sign);

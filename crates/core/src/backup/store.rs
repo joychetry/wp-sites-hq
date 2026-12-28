@@ -73,6 +73,10 @@ pub enum StoreError {
     Killed,
     #[error("This folder has more in it than backups ever need, so it wasn't opened.")]
     TooMany,
+    #[error(
+        "Another program is using a file in the backup folder, for example a virus scanner or a sync program, or this app may not change it. Try again in a few minutes."
+    )]
+    Held,
     #[error("The backup folder couldn't be read or written: {0}")]
     Io(io::Error),
 }
@@ -80,6 +84,7 @@ pub enum StoreError {
 impl From<io::Error> for StoreError {
     fn from(e: io::Error) -> Self {
         match e.kind() {
+            _ if is_held(&e) => Self::Held,
             ErrorKind::StorageFull | ErrorKind::QuotaExceeded => Self::Full,
             _ => Self::Io(e),
         }
@@ -258,21 +263,73 @@ pub enum Record {
 
 // --- Folders and files
 
-/// Another program (a virus scanner, a sync client) may hold a file for a moment on Windows.
-pub(super) fn patiently<T>(mut act: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+/// How often a file that is held is tried again, and after how long.
+const PATIENCE: (u32, Duration) = if cfg!(all(test, not(windows))) {
+    (5, Duration::from_millis(5))
+} else {
+    (25, Duration::from_millis(200))
+};
+
+/// Files in tests that are held: so many tries go well first, and then so many don't.
+#[cfg(test)]
+pub(super) static HELD: std::sync::Mutex<std::collections::BTreeMap<PathBuf, (u32, u32)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+#[cfg(test)]
+#[derive(Debug, thiserror::Error)]
+#[error("held by a test")]
+struct HeldByTest;
+
+/// Another program (a virus scanner, a sync client) has the file open on Windows. One that is deleted while somebody
+/// has it open says so too, until they let go. Missing rights look the same.
+pub(super) fn is_held(e: &io::Error) -> bool {
+    #[cfg(test)]
+    if e.get_ref().is_some_and(|e| e.is::<HeldByTest>()) {
+        return true;
+    }
+    // Access denied, sharing violation, lock violation.
+    cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33))
+}
+
+/// Do something with a file or folder once. Only here can tests hold it.
+pub(super) fn act_on<T>(path: &Path, act: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    #[cfg(test)]
+    match HELD.lock().unwrap().get_mut(path) {
+        Some((well @ 1.., _)) => *well -= 1,
+        Some((_, n @ 1..)) => {
+            *n -= 1;
+            return Err(io::Error::other(HeldByTest));
+        }
+        _ => {}
+    }
+    let _ = path;
+    act()
+}
+
+/// Do something with a file or folder that may be held for a moment. No other error is waited for.
+pub(super) fn patiently<T>(path: &Path, mut act: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let mut tries = 0;
     loop {
-        match act() {
-            // Access denied, sharing violation, lock violation.
-            Err(e)
-                if cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33)) && tries < 25 =>
-            {
+        match act_on(path, &mut act) {
+            Err(e) if is_held(&e) && tries < PATIENCE.0 => {
                 tries += 1;
-                std::thread::sleep(Duration::from_millis(200));
+                std::thread::sleep(PATIENCE.1);
             }
             r => return r,
         }
     }
+}
+
+/// `None` for what isn't there or can't be used. One that is held may well be good, so that stays an error.
+pub(super) fn unless_held<T>(r: io::Result<T>) -> io::Result<Option<T>> {
+    match r {
+        Err(e) if is_held(&e) => Err(e),
+        r => Ok(r.ok()),
+    }
+}
+
+/// Whether there is a file, asked often, so without waiting. One that is held is there.
+pub(super) fn is_there(path: &Path) -> bool {
+    act_on(path, || std::fs::symlink_metadata(path)).map_or_else(|e| is_held(&e), |m| m.is_file())
 }
 
 /// A new name is only safe on the disk once its folder is.
@@ -295,7 +352,7 @@ fn beside(path: &Path) -> PathBuf {
 
 /// How long a file is, if it is one: a link could lead anywhere, and reading a pipe never ends.
 pub(super) fn plain_file(path: &Path) -> io::Result<u64> {
-    let m = std::fs::symlink_metadata(path)?;
+    let m = patiently(path, || std::fs::symlink_metadata(path))?;
     if m.is_file() {
         Ok(m.len())
     } else {
@@ -307,7 +364,20 @@ fn read_plain(path: &Path, most: u64) -> io::Result<Vec<u8>> {
     if plain_file(path)? > most {
         return Err(io::Error::new(ErrorKind::InvalidData, "too big"));
     }
-    std::fs::read(path)
+    patiently(path, || std::fs::read(path))
+}
+
+/// Open a file that isn't there yet for writing.
+pub(super) fn make_new(path: &Path) -> io::Result<File> {
+    patiently(path, || {
+        let mut o = OpenOptions::new();
+        o.write(true).create_new(true).open(path)
+    })
+}
+
+/// Make a folder and the ones above it. One that was just deleted may be held.
+pub(super) fn make_dir(path: &Path) -> io::Result<()> {
+    patiently(path, || std::fs::create_dir_all(path))
 }
 
 /// Whole or not at all.
@@ -315,10 +385,7 @@ pub(super) fn write_whole(path: &Path, bytes: &[u8]) -> Res<()> {
     let part = beside(path);
     // Left by a crash, or a link somebody put there.
     remove(&part)?;
-    let mut f = patiently(|| {
-        let mut o = OpenOptions::new();
-        o.write(true).create_new(true).open(&part)
-    })?;
+    let mut f = make_new(&part)?;
     if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
         drop(f);
         let _ = std::fs::remove_file(&part);
@@ -329,12 +396,12 @@ pub(super) fn write_whole(path: &Path, bytes: &[u8]) -> Res<()> {
 }
 
 fn put_in_place(part: &Path, path: &Path) -> Res<()> {
-    patiently(|| std::fs::rename(part, path))?;
+    patiently(path, || std::fs::rename(part, path))?;
     Ok(sync_dir(path.parent().expect("a file in a folder"))?)
 }
 
 pub(super) fn remove(path: &Path) -> io::Result<()> {
-    match patiently(|| std::fs::remove_file(path)) {
+    match patiently(path, || std::fs::remove_file(path)) {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         r => r,
     }
@@ -342,7 +409,7 @@ pub(super) fn remove(path: &Path) -> io::Result<()> {
 
 /// Make a folder the backup folder.
 pub fn make_root(root: &Path) -> Res<()> {
-    std::fs::create_dir_all(root)?;
+    make_dir(root)?;
     if !root_ready(root) {
         mark_root(root)?;
     }
@@ -351,7 +418,7 @@ pub fn make_root(root: &Path) -> Res<()> {
 
 /// Whether the backup folder is there, and not just the place where its disk belongs.
 pub fn root_ready(root: &Path) -> bool {
-    plain_file(&root.join(MARK)).is_ok()
+    is_there(&root.join(MARK))
 }
 
 /// Its first file: with it the folder is the backup folder.
@@ -445,39 +512,44 @@ pub fn make_site(root: &Path, name: &str, id: i64, url: &str, key: &BackupKey) -
         } else {
             format!("{base}-{n}")
         });
-        match std::fs::create_dir(&dir) {
+        match patiently(&dir, || std::fs::create_dir(&dir)) {
             Ok(()) => {}
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                let there = read_about(&dir);
+                // Held, it may be this site's own: then a second one would begin with everything.
+                let there = read_about(&dir)?;
                 if there.is_some_and(|a| a["key"] == about["key"] && a["url"] == about["url"]) {
                     return Ok(dir);
                 }
                 // Made, but never got its first file.
-                if !std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_none()) {
+                let inside = unless_held(patiently(&dir, || std::fs::read_dir(&dir)))?;
+                if !inside.is_some_and(|mut d| d.next().is_none()) {
                     continue;
                 }
             }
             Err(e) => return Err(e.into()),
         }
         crate::paths::ensure_private_dir(&dir)?;
-        std::fs::create_dir_all(dir.join("packs"))?;
-        std::fs::create_dir_all(dir.join("backups"))?;
+        make_dir(&dir.join("packs"))?;
+        make_dir(&dir.join("backups"))?;
         write_whole(&dir.join(ABOUT), about.to_string().as_bytes())?;
         return Ok(dir);
     }
     Err(io::Error::other("too many folders with that name").into())
 }
 
-pub(super) fn read_about(dir: &Path) -> Option<serde_json::Value> {
-    if !std::fs::symlink_metadata(dir).ok()?.is_dir() {
-        return None;
+/// What a site's folder says it is. `None`: it isn't one. An error only when it is held, so nobody knows.
+pub(super) fn read_about(dir: &Path) -> io::Result<Option<serde_json::Value>> {
+    let m = unless_held(patiently(dir, || std::fs::symlink_metadata(dir)))?;
+    if !m.is_some_and(|m| m.is_dir()) {
+        return Ok(None);
     }
-    serde_json::from_slice(&read_plain(&dir.join(ABOUT), ABOUT_MAX).ok()?).ok()
+    let about = unless_held(read_plain(&dir.join(ABOUT), ABOUT_MAX))?;
+    Ok(about.and_then(|b| serde_json::from_slice(&b).ok()))
 }
 
 /// A site's folder that was used for this address before, wherever its name comes from.
-pub(super) fn is_of(dir: &Path, url: &str, key: &BackupKey) -> bool {
-    read_about(dir).is_some_and(|a| a["key"] == key.id() && a["url"] == url)
+pub(super) fn is_of(dir: &Path, url: &str, key: &BackupKey) -> Res<bool> {
+    Ok(read_about(dir)?.is_some_and(|a| a["key"] == key.id() && a["url"] == url))
 }
 
 // --- Reading
@@ -527,7 +599,7 @@ impl SiteStore {
     /// Only to read, also from a folder that isn't this computer's.
     pub fn look(dir: &Path, key: Arc<BackupKey>) -> Res<Self> {
         ready(dir.parent().unwrap_or(dir))?;
-        let Some(about) = read_about(dir) else {
+        let Some(about) = read_about(dir)? else {
             return Err(StoreError::Gone(dir.display().to_string()));
         };
         if about["format"].as_u64().is_none_or(|f| f > FORMAT) {
@@ -605,7 +677,7 @@ impl SiteStore {
         }
         if self.open.as_ref().is_none_or(|(n, _)| n != name) {
             let path = self.pack_path(name);
-            let open = |p: &Path| plain_file(p).and_then(|_| File::open(p));
+            let open = |p: &Path| plain_file(p).and_then(|_| patiently(p, || File::open(p)));
             let file = match open(&path) {
                 Err(e) if e.kind() == ErrorKind::NotFound => open(&beside(&path)),
                 r => r,
@@ -657,9 +729,14 @@ impl SiteStore {
                 && only.is_some_and(|o| !o.contains(name))
             {
                 // Not read now, but it has to be there.
-                let size = *sizes
-                    .entry(p.pack)
-                    .or_insert_with(|| self.pack_size(name).unwrap_or(0));
+                let size = match sizes.get(&p.pack) {
+                    Some(size) => *size,
+                    None => {
+                        let size = self.pack_size(name)?.unwrap_or(0);
+                        sizes.insert(p.pack, size);
+                        size
+                    }
+                };
                 if size < p.at.saturating_add(u64::from(p.len)) {
                     bad.insert(p.hash);
                 }
@@ -685,14 +762,16 @@ impl SiteStore {
     }
 
     fn there(&self) -> bool {
-        root_ready(self.dir.parent().unwrap_or(&self.dir)) && self.dir.join(ABOUT).is_file()
+        root_ready(self.dir.parent().unwrap_or(&self.dir)) && is_there(&self.dir.join(ABOUT))
     }
 
-    fn pack_size(&self, name: &str) -> Option<u64> {
+    /// `None`: it isn't there. One that is held is an error, and not a pack that is lost.
+    fn pack_size(&self, name: &str) -> io::Result<Option<u64>> {
         let path = self.pack_path(name);
-        plain_file(&path)
-            .or_else(|_| plain_file(&beside(&path)))
-            .ok()
+        match unless_held(plain_file(&path))? {
+            None => unless_held(plain_file(&beside(&path))),
+            size => Ok(size),
+        }
     }
 
     /// The names of all lists there are, opened or not.
@@ -955,14 +1034,15 @@ impl Writer {
         let (mut frames, mut end) = store.read_progress(name)?;
         let mut ends = pack_ends(&frames);
         // The notes come after what they are about, so a pack that is shorter lost something.
-        if ends
-            .iter()
-            .any(|(p, _, end)| store.pack_size(p).unwrap_or(0) < *end)
-        {
+        let mut short = false;
+        for (p, _, end) in &ends {
+            short |= store.pack_size(p)?.unwrap_or(0) < *end;
+        }
+        if short {
             (frames, ends, end) = (vec![], vec![], 0);
         }
         let path = store.progress_path(name);
-        let mut notes = patiently(|| {
+        let mut notes = patiently(&path, || {
             let mut o = OpenOptions::new();
             o.write(true).create(true).truncate(false).open(&path)
         })?;
@@ -974,7 +1054,7 @@ impl Writer {
             let path = store.pack_path(pack);
             let part = beside(&path);
             if part.exists() {
-                let f = patiently(|| OpenOptions::new().write(true).open(&part))?;
+                let f = patiently(&part, || OpenOptions::new().write(true).open(&part))?;
                 f.set_len(*end)?;
                 f.sync_all()?;
                 drop(f);
@@ -1097,12 +1177,11 @@ impl Writer {
     }
 
     /// The older piece with this content, if it can be used again.
-    fn again(&mut self, kind: Kind, hash: [u8; 32], size: u32) -> Option<Piece> {
-        let k = self
-            .known
-            .get(&(kind, hash))
-            .filter(|k| k.size == size)?
-            .clone();
+    fn again(&mut self, kind: Kind, hash: [u8; 32], size: u32) -> Res<Option<Piece>> {
+        let k = self.known.get(&(kind, hash)).filter(|k| k.size == size);
+        let Some(k) = k.cloned() else {
+            return Ok(None);
+        };
         let mut p = Piece {
             hash,
             pack: 0,
@@ -1113,38 +1192,42 @@ impl Writer {
         if !self.own.contains(&*k.pack) {
             let there = if self.careful {
                 let packs = [k.pack.to_string()];
-                self.store.piece(&packs, kind, &p).is_ok()
+                match self.store.piece(&packs, kind, &p) {
+                    // Waiting for it again with each of its pieces would take hours.
+                    Err(StoreError::Held) => return Err(StoreError::Held),
+                    r => r.is_ok(),
+                }
             } else {
-                self.store.pack_size(&k.pack).unwrap_or(0) >= p.at + u64::from(p.len)
+                self.store.pack_size(&k.pack)?.unwrap_or(0) >= p.at + u64::from(p.len)
             };
             if !there {
-                return None;
+                return Ok(None);
             }
         }
         p.pack = self.number(&k.pack);
-        Some(p)
+        Ok(Some(p))
     }
 
     /// Take a file from the backup before, or from what this one has, if the site still has it with the same size and
     /// times.
-    pub fn unchanged(&mut self, file: &FileEntry) -> bool {
+    pub fn unchanged(&mut self, file: &FileEntry) -> Res<bool> {
         let key = (file.root.clone(), file.path.clone());
         let same = |f: &FileEntry| {
             !f.fresh && (f.size, f.mtime, f.ctime) == (file.size, file.mtime, file.ctime)
         };
         if let Some(f) = self.files.get_mut(&key).filter(|f| f.done && same(f)) {
             f.mode = file.mode;
-            return true;
+            return Ok(true);
         }
         let Some(old) = self.before.get(&key).filter(|f| same(f) && !f.moving) else {
-            return false;
+            return Ok(false);
         };
         let old = old.clone();
         let mut pieces = Vec::with_capacity(old.pieces.len());
         for p in &old.pieces {
-            match self.again(Kind::File, p.hash, p.size) {
+            match self.again(Kind::File, p.hash, p.size)? {
                 Some(p) => pieces.push(p),
-                None => return false,
+                None => return Ok(false),
             }
         }
         let f = FileEntry {
@@ -1154,7 +1237,7 @@ impl Writer {
             ..old
         };
         self.files.insert(key, f);
-        true
+        Ok(true)
     }
 
     /// How much of a file is here from before a stop, if the site still has it with the same size and times.
@@ -1171,7 +1254,7 @@ impl Writer {
         debug_assert!(!data.is_empty() && data.len() <= PIECE);
         let hash: [u8; 32] = Sha256::digest(data).into();
         let size = data.len() as u32;
-        if let Some(p) = self.again(kind, hash, size) {
+        if let Some(p) = self.again(kind, hash, size)? {
             return Ok(p);
         }
         let sealed = self.store.key.seal(kind, &hash, data);
@@ -1218,8 +1301,7 @@ impl Writer {
             return Err(StoreError::Full);
         }
         let name = random_name();
-        let path = beside(&self.store.pack_path(&name));
-        let file = OpenOptions::new().write(true).create_new(true).open(path)?;
+        let file = make_new(&beside(&self.store.pack_path(&name)))?;
         sync_dir(&self.store.dir.join("packs"))?;
         self.own.insert(name.clone());
         self.unsaved.push(Record::Pack(name.clone()));
@@ -1278,7 +1360,9 @@ impl Writer {
         list.format = FORMAT;
         list.packs = self.packs.clone();
         let own = self.own.clone();
-        list.written = own.iter().filter_map(|p| self.store.pack_size(p)).sum();
+        for p in &own {
+            list.written += self.store.pack_size(p)?.unwrap_or(0);
+        }
         let only = (!full).then_some(&own);
         if !self.store.check_list(&list, only, go)?.is_empty() {
             return Err(StoreError::Damaged);
@@ -1294,13 +1378,15 @@ impl Writer {
         self.store.sure()?;
         write_whole(&path, &sealed)?;
         let whole = || {
-            if std::fs::read(&path)? != sealed {
+            if patiently(&path, || std::fs::read(&path))? != sealed {
                 return Err(StoreError::Damaged);
             }
             // Whoever thought this one was gone took packs no list named until now.
             self.store.sure()?;
-            if self.packs.iter().any(|p| self.store.pack_size(p).is_none()) {
-                return Err(StoreError::Damaged);
+            for p in &self.packs {
+                if self.store.pack_size(p)?.is_none() {
+                    return Err(StoreError::Damaged);
+                }
             }
             Ok(())
         };
