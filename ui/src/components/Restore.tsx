@@ -102,7 +102,6 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
       fail(e);
     }
   };
-  const gained = look?.gained && gainedWords(look.gained);
   return (
     <Sheet
       dialog
@@ -185,14 +184,16 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
               </span>
             </label>
           )}
-          {gained === "" && what !== "files" && <p className="dim-2">Changes to posts and settings that were there already aren&rsquo;t counted.</p>}
         </div>
       )}
     </Sheet>
   );
 }
 
-/** What the site got since the backup, which a restore of the database takes away. */
+/** What goes with the database and is in no count. */
+const UNCOUNTED = "Not counted, but lost too: changes to older orders, comments and users, and to settings, menus and design.";
+
+/** What is new or changed on the site since the backup, which a restore of the database takes away. */
 function Lost({ what, gained, since }: { what: RestoreWhat; gained: Gained | null; since?: string }) {
   if (what === "files") {
     return (
@@ -208,13 +209,14 @@ function Lost({ what, gained, since }: { what: RestoreWhat; gained: Gained | nul
       <Glyph name={words === "" ? "info" : "alert"} />
       <span>
         {words === "" ? (
-          <>The site has no new posts, media, orders, comments or users{since ? ` since ${since}` : " since the backup"}.</>
+          <>The site has no new or changed posts, pages or media files, and no new orders, comments or users since {since ?? "the backup"}.</>
         ) : (
           <>
-            <b>Newer posts, orders and comments will be gone{words ? `: ${words} since then.` : "."}</b> {words == null && "The site couldn't count them. "}
-            Undo brings them back within 24 hours. Once the restore is kept they are lost for good.
+            <b>What is new or changed since the backup will be gone{words ? `: ${words}.` : "."}</b> {words == null && "The site couldn't count it. "}
+            Undo brings it back within 24 hours. Once the restore is kept it is lost for good.
           </>
-        )}
+        )}{" "}
+        {UNCOUNTED}
       </span>
     </p>
   );
@@ -398,7 +400,7 @@ export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClos
         )}
         {ready && !ask && (
           <p className="dim-2">
-            <b>Keep it</b> deletes what was there before the restore. After that it can&rsquo;t be undone{files ? "" : ", and what was new since the backup is lost for good"}. {r.well ? `If you do nothing, it is kept at ${until(r.until)}.` : "It isn't kept by itself, because something may be wrong."} Updates of this site wait until then.
+            <b>Keep it</b> deletes what was there before the restore. After that it can&rsquo;t be undone{files ? "" : ", and what was new or changed since the backup is lost for good"}. {r.well ? `If you do nothing, it is kept at ${until(r.until)}.` : "It isn't kept by itself, because something may be wrong."} Updates of this site wait until then.
           </p>
         )}
         {ready && ask === "undo" && (
@@ -416,10 +418,11 @@ export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClos
                     {undo.gained == null ? (
                       <b>The site couldn&rsquo;t count what is new since the restore. New posts, orders and comments will be gone.</b>
                     ) : gainedWords(undo.gained) ? (
-                      <b>New since the restore, and gone for good: {gainedWords(undo.gained)}.</b>
+                      <b>New or changed since the restore, and gone for good: {gainedWords(undo.gained)}.</b>
                     ) : (
-                      "Nothing new was added since the restore."
-                    )}
+                      "The site counted nothing new or changed since the restore."
+                    )}{" "}
+                    {UNCOUNTED}
                   </p>
                 )}
                 <Changed all={undo.changed} />
@@ -437,7 +440,7 @@ export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClos
         )}
         {ready && ask === "keep" && (
           <div className="rs-sure" role="alertdialog" aria-label="Keep the restore">
-            <p>What was on the site before the restore is deleted from it now. {files ? "This" : "Posts, orders and comments from after the backup are lost with it. This"} can&rsquo;t be undone.</p>
+            <p>What was on the site before the restore is deleted from it now. {files ? "This" : "What was new or changed since the backup is lost with it. This"} can&rsquo;t be undone.</p>
             <div className="row">
               <Button small back autoFocus onClick={() => setAsk(null)}>
                 Back

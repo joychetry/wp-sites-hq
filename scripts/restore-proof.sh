@@ -73,7 +73,7 @@ damage() {
 damage; snap damaged
 echo "damaged: $(rs differs "$WORK/original" "$WORK/damaged" | jq length) files, folders, links and tables are other than they were"
 R=$(restore look); echo "look: $(said .)"
-check 'what it got since is counted before anything is sent' "$(said '.gained | [.posts, .comments, .orders, .users]')" '[2,1,0,1]'
+check 'what it got since is counted before anything is sent' "$(said '.gained | [.posts, .changed, .comments, .orders, .users]')" '[1,1,1,0,1]'
 check 'who is an administrator again is named' "$(said '.returning | type')" '"array"'
 check 'and nothing is there yet' "$(leftover)" ''
 
@@ -84,7 +84,7 @@ is restored original 'without a maintenance page'
 check 'a backup waits until the restore is finished' "$(app back-up "$SITE")" "~isn't finished yet"
 wpe "wp_insert_comment(['comment_post_ID' => 1, 'comment_content' => 'since the switch']);" >/dev/null
 echo '<?php // newer' >"$CONTENT/plugins/proof-updated.php"
-R=$(restore undo-look); check 'what is new since the switch is named before an undo' "$(said '.gained | [.posts, .comments, .orders, .users]')" '[0,1,0,0]'
+R=$(restore undo-look); check 'what is new since the switch is named before an undo' "$(said '.gained | [.posts, .changed, .comments, .orders, .users]')" '[0,0,1,0,0]'
 check 'and what it leaves as it is' "$(said .changed)" '["the plugin proof-updated.php"]'
 rm "$CONTENT/plugins/proof-updated.php"
 R=$(restore undo); echo "undone: $(said '{state, steps, seconds, message}')"

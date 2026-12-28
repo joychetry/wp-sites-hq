@@ -310,7 +310,7 @@ export type Backups = {
 };
 export type RestoreWhat = "everything" | "files" | "database";
 /** What a site got since a moment. orders is null without a shop. */
-export type Gained = { posts: number; media: number; comments: number; orders: number | null; users: number; /** Administrators among the users. */ admins: string[] };
+export type Gained = { /** New ones, pages too. */ posts: number; /** New files. */ media: number; /** Posts, pages and media files that were there before. */ changed: number; comments: number; orders: number | null; users: number; /** Administrators among the users. */ admins: string[] };
 /** gained is null when the site couldn't count it. returning: who is an administrator again; null when the backup doesn't say. files_only: why only the files can be restored, or "". */
 export type RestoreLook = { backup_id: number; site_name: string; at: number; files: number; tables: number; gained: Gained | null; returning: string[] | null; files_only: string };
 /** changed: what an undo leaves as it is by now. null: not known. */

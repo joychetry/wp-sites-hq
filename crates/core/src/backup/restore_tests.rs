@@ -162,8 +162,8 @@ async fn a_restore_brings_the_site_back_and_undo_takes_it_away_again() {
     assert_eq!((look.files, look.tables), (35, 11));
     let g = look.gained.unwrap();
     assert_eq!(
-        (g.orders, g.comments, g.users, g.media),
-        (Some(3), 12, 1, 2)
+        (g.orders, g.comments, g.users, g.media, g.changed),
+        (Some(3), 12, 1, 2, 4)
     );
     assert_eq!(g.admins, ["new"]);
     let mut since = None;
@@ -192,7 +192,10 @@ async fn a_restore_brings_the_site_back_and_undo_takes_it_away_again() {
     let r = t.row(id);
     assert!(r.until > t.core.now() + 23 * 3600 && r.until <= t.core.now() + DAY);
     let g = t.core.look_at_undo(id).await.unwrap().gained.unwrap();
-    assert_eq!((g.posts, g.comments, g.orders, g.media), (1, 2, None, 1));
+    assert_eq!(
+        (g.posts, g.comments, g.orders, g.media, g.changed),
+        (1, 2, None, 1, 3)
+    );
 
     t.core.undo_restore(id).unwrap();
     // Twice, as people press.

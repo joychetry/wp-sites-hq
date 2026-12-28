@@ -23,8 +23,10 @@ const restore = (over: Partial<Restore> = {}): Restore => ({
   switched_at: null, ended_at: null, well: true, reach: true, message: "", busy: null, ...over,
 });
 const busy = (doing: string, over = {}) => ({ doing, done: 42, total: 100, message: "", stopping: false, ...over });
-const GAINED: Gained = { posts: 0, media: 0, comments: 12, orders: 3, users: 0, admins: [] };
+const GAINED: Gained = { posts: 0, media: 0, changed: 0, comments: 12, orders: 3, users: 0, admins: [] };
 const LOOK = { backup_id: 5, site_name: "Shop", at: NOW - 60, files: 10, tables: 3, gained: GAINED, returning: [] as string[] | null, files_only: "" };
+
+const UNCOUNTED = "Not counted, but lost too: changes to older orders, comments and users, and to settings, menus and design.";
 
 let restores: Restore[];
 let backups: Backup[];
@@ -71,13 +73,29 @@ const press = (el: HTMLElement, name: string) => fireEvent.click(within(el).getB
 
 test("what the site got since is counted before anything is sent, and Keep it is said to lose it", async () => {
   const d = await ask();
-  expect(await within(d).findByText(/3 orders and 12 comments since then/)).toBeInTheDocument();
-  expect(d).toHaveTextContent("Once the restore is kept they are lost for good.");
+  expect(await within(d).findByText(/since the backup will be gone: 3 orders and 12 comments\./)).toBeInTheDocument();
+  expect(d).toHaveTextContent("Once the restore is kept it is lost for good.");
   expect(calls("restore_start")).toEqual([]);
   fireEvent.click(within(d).getByRole("radio", { name: /^Only the files/ }));
   expect(d).toHaveTextContent("Newer posts, orders and comments stay.");
   fireEvent.click(within(d).getByRole("radio", { name: /^Only the database/ }));
   expect(within(d).queryByRole("checkbox")).toBeNull();
+});
+
+test.each([
+  ["something", GAINED],
+  ["nothing", { ...GAINED, comments: 0, orders: 0 }],
+  ["what the site couldn't count", null],
+])("what isn't counted is said whenever the database goes back: %s", async (_, gained) => {
+  answers.restore_look = { ...LOOK, gained };
+  const d = await ask();
+  await within(d).findByRole("radio", { name: /^Everything/ });
+  expect(d).toHaveTextContent(UNCOUNTED);
+  fireEvent.click(within(d).getByRole("radio", { name: /^Only the files/ }));
+  expect(d).not.toHaveTextContent(UNCOUNTED);
+  fireEvent.click(within(d).getByRole("radio", { name: /^Only the database/ }));
+  press(d, "Next");
+  expect(d).toHaveTextContent(UNCOUNTED);
 });
 
 test("the dialog names who can sign in after it, and says nothing of that for the files alone", async () => {
@@ -118,7 +136,7 @@ test("one with something wrong promises no end, and can be checked again", async
 
 test("nothing starts without the site's own name", async () => {
   const d = await ask();
-  await within(d).findByText(/since then/);
+  await within(d).findByText(/3 orders/);
   press(d, "Next");
   const go = within(d).getByRole("button", { name: "Restore Shop" });
   const name = within(d).getByRole("textbox", { name: "Type Shop to go on" });
@@ -186,12 +204,13 @@ test.each([
 });
 
 test("Undo names what is lost, Keep it asks once more, and each says how it ended", async () => {
-  answers.restore_undo_look = { gained: { ...GAINED, posts: 1, media: 1, comments: 0, orders: 2 }, changed: ["the plugin shop", "files in uploads"] };
+  answers.restore_undo_look = { gained: { ...GAINED, posts: 1, media: 1, changed: 1, comments: 0, orders: 2 }, changed: ["the plugin shop", "files in uploads"] };
   const ready = restore({ step: "check", state: "ready", switched_at: NOW });
   const d = await strip(ready);
   press(d, "Undo the restore");
-  expect(await within(d).findByText("New since the restore, and gone for good: 2 orders, 1 post or page and 1 media file.")).toBeInTheDocument();
+  expect(await within(d).findByText("New or changed since the restore, and gone for good: 2 orders, 1 new post or page, 1 new media file and 1 changed post, page or media file.")).toBeInTheDocument();
   expect(d).toHaveTextContent("Changed since the restore, and left as it is now: the plugin shop, files in uploads.");
+  expect(d).toHaveTextContent(UNCOUNTED);
   expect(calls("restore_undo")).toEqual([]);
   press(d, "Back");
   press(d, "Keep it");
@@ -229,7 +248,9 @@ test("ended ones from before the start are not said again", async () => {
 });
 
 test("words", () => {
-  expect(gainedWords({ ...GAINED, posts: 1, comments: 2, orders: null, users: 1 })).toBe("2 comments, 1 post or page and 1 user");
+  expect(gainedWords({ ...GAINED, posts: 1, comments: 2, orders: null, users: 1 })).toBe("2 comments, 1 new post or page and 1 user");
+  expect(gainedWords({ ...GAINED, posts: 2, media: 1, changed: 1, users: 2 })).toBe("3 orders, 12 comments, 2 new posts or pages, 1 new media file, 2 users and 1 changed post, page or media file");
+  expect(gainedWords({ ...GAINED, comments: 0, orders: 0, media: 2, changed: 4 })).toBe("2 new media files and 4 changed posts, pages or media files");
   expect(gainedWords({ ...GAINED, comments: 0, orders: 0 })).toBe("");
   expect(until(new Date(2027, 0, 5, 14, 10).getTime() / 1000, new Date(2027, 0, 4, 15))).toBe("14:10 tomorrow");
   for (const step of ["begin", "look", "compare", "send", "load"] as const) expect(restoreSaid(restore({ step, state: "stopped" })).detail).toContain("The site is as it was");

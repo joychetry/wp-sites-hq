@@ -83,8 +83,12 @@ impl What {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Gained {
+    /// New ones, pages too.
     pub posts: u64,
+    /// New files.
     pub media: u64,
+    /// Posts, pages and media files that were there before.
+    pub changed: u64,
     pub comments: u64,
     /// `None`: no shop.
     pub orders: Option<u64>,
@@ -2009,6 +2013,15 @@ mod tests {
 
     fn changes(had: &[&str], there: &[&str], odd: &[&str]) -> Vec<String> {
         planned(had, there, odd, false).0
+    }
+
+    #[test]
+    fn what_a_site_gained_is_read_with_and_without_what_changed() {
+        let mut said = json!({ "posts": 1, "media": 2, "changed": 3, "comments": 4, "orders": 5, "users": 6, "admins": ["ada"] });
+        let read = |v: &Value| serde_json::from_value::<Gained>(v.clone()).unwrap();
+        assert_eq!((read(&said).posts, read(&said).changed), (1, 3));
+        said.as_object_mut().unwrap().remove("changed");
+        assert_eq!((read(&said).posts, read(&said).changed), (1, 0));
     }
 
     #[test]

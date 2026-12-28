@@ -243,7 +243,7 @@ impl Site {
             "left_out": self.left_out,
             "people": self.people,
             "ties": args["since"].as_i64().map(|_| self.ties.clone()),
-            "gained": args["since"].as_i64().map(|_| json!({ "posts": 0, "media": 2, "comments": 12, "orders": 3, "users": 1, "admins": ["new"] })),
+            "gained": args["since"].as_i64().map(|_| json!({ "posts": 0, "media": 2, "changed": 4, "comments": 12, "orders": 3, "users": 1, "admins": ["new"] })),
         })
     }
 
@@ -474,7 +474,7 @@ impl Site {
             }),
             "state" => {
                 let work = self.work.as_ref().unwrap();
-                let gained = json!({ "posts": 1, "media": 1, "comments": 2, "orders": null, "users": 0, "admins": [] });
+                let gained = json!({ "posts": 1, "media": 1, "changed": 3, "comments": 2, "orders": null, "users": 0, "admins": [] });
                 json!({ "phase": phase.to_string(), "since": work.since, "time": now, "free": self.free, "good": work.good,
                         "gained": if phase == 'S' { gained } else { Value::Null } })
             }

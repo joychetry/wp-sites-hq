@@ -122,9 +122,16 @@ const BEFORE_SWITCH = ["begin", "look", "compare", "send", "load"];
 export const untouched = (r: Restore) => BEFORE_SWITCH.includes(r.step);
 export const openRestore = (all: Restore[] | null, site: number | undefined) => all?.find((r) => r.site_id === site && r.ended_at == null);
 
-/** "3 orders, 12 comments and 1 user", or "" for nothing. */
+/** "3 orders, 12 comments, 1 user and 2 changed posts, pages or media files", or "" for nothing. The changed ones come last: they have a comma of their own. */
 export function gainedWords(g: Gained): string {
-  const all = [g.orders && n(g.orders, "order"), g.comments && n(g.comments, "comment"), g.posts && n(g.posts, "post or page", "posts and pages"), g.media && n(g.media, "media file"), g.users && n(g.users, "user")].filter(Boolean) as string[];
+  const all = [
+    g.orders && n(g.orders, "order"),
+    g.comments && n(g.comments, "comment"),
+    g.posts && n(g.posts, "new post or page", "new posts or pages"),
+    g.media && n(g.media, "new media file"),
+    g.users && n(g.users, "user"),
+    g.changed && n(g.changed, "changed post, page or media file", "changed posts, pages or media files"),
+  ].filter(Boolean) as string[];
   return all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}` : (all[0] ?? "");
 }
 

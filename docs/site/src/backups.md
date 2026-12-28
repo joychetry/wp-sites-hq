@@ -61,22 +61,24 @@ without a backup**.
 
 Open a site under **Backups** and choose **Restore** beside a complete backup.
 
-1. **What to restore.** Everything, only the files, or only the database. The app asks the
-   site what it got since the backup, for example 3 orders, 5 media files and 12 comments.
-   With the database, those will be gone. Changes to posts and settings that were there
-   already can't be counted. It also names who can sign in after it, see below.
+1. **What to restore.** Everything, only the files, or only the database. The app asks
+   the site what is new since the backup, for example 3 orders, 12 comments and 2 new
+   media files, and how many older posts, pages and media files were changed. With the
+   database, that will be gone. Not counted, but lost too, are changes to older orders,
+   comments and users, and to settings, menus and design. An older draft that was
+   changed counts as a new post. It also names who can sign in after it, see below.
 2. **The site's name.** Type it to go on, so the wrong site isn't restored by a slip.
 3. **The restore.** The app compares the site with the backup and sends only what is
    different. All of that waits beside the site, which goes on running. Then the site is
    switched: visitors see a maintenance page while files and tables change places.
 4. **Have a look.** Open the site and see if it is what you wanted. The app has loaded the
    home page and checked that Undo can be reached. Then choose:
-   - **Keep it** deletes what was there before the restore. What was new since the backup
-     is lost for good.
-   - **Undo the restore** puts back what the restore replaced, as it was right before. The
-     app first says what is new since the restore, because that goes, and what else changed,
-     because that stays: a plugin that was updated since keeps its new version. Files that
-     were deleted since aren't noticed.
+   - **Keep it** deletes what was there before the restore. What was new or changed
+     since the backup is lost for good.
+   - **Undo the restore** puts back what the restore replaced, as it was right before.
+     The app first says what is new or changed since the restore, because that goes, and
+     what else changed, because that stays: a plugin that was updated since keeps its
+     new version. Files that were deleted since aren't noticed.
    - If you do nothing and the site was fine, the restore is kept after 24 hours. The app
      asks the site first, and says so if it doesn't confirm it.
 

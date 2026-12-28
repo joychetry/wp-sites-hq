@@ -1403,7 +1403,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
     case "restore_look": {
       if (RS === "refused") throw "This site's plugin can't restore yet. Update WP Sites HQ on the site.";
       const b = BACKUPS.find((x) => x.id === id)!;
-      const gained = RS === "blind" ? null : RS === "nothing" ? { posts: 0, media: 0, comments: 0, orders: 0, users: 0, admins: [] } : { posts: 2, media: 5, comments: 12, orders: 3, users: 2, admins: ["lena"] };
+      const gained = RS === "blind" ? null : RS === "nothing" ? { posts: 0, media: 0, changed: 0, comments: 0, orders: 0, users: 0, admins: [] } : { posts: 1, media: 2, changed: 4, comments: 12, orders: 3, users: 2, admins: ["lena"] };
       return r({ backup_id: b.id, site_name: b.site_name, at: b.started_at, files: b.files, tables: b.tables, gained, returning: RS === "blind" ? null : RS === "nothing" ? [] : ["old-agency"],
         files_only: RS === "ties" ? "Tables of another program point into this site's: crm_customers, crm_orders. The site's tables have triggers: stock_log on wp_postmeta. A restore of the database would break that, so only the files can be restored." : "" });
     }
@@ -1432,7 +1432,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return r(null);
     case "restore_undo_look":
       if (RS === "unreached") throw "The site doesn't answer.";
-      return r({ gained: { posts: 0, media: 0, comments: 1, orders: 2, users: 0, admins: [] }, changed: ["the plugin woocommerce", "files in uploads"] });
+      return r({ gained: { posts: 0, media: 0, changed: 1, comments: 1, orders: 2, users: 0, admins: [] }, changed: ["the plugin woocommerce", "files in uploads"] });
     case "backup_recovery_key":
       // Not a real one: the words around it are what is looked at.
       return r("DEMO-0000-1111-2222-3333-4444-5555-6666-7777-8888-9999-AAAA-BBBB");
