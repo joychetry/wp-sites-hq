@@ -25,7 +25,7 @@ const BANNED: [RegExp, string][] = [
   [/tool groups/i, "plain words"],
   [/\s.*\boperator\b|\boperator\b.*\s/i, "plain words"],
   [/\bsnippet\b/i, "plain words"],
-  [/(^|[^/])wp-admin/, "the dashboard"],
+  [/(^|[^/])wp-admin(?!$)|\swp-admin$/, "the dashboard"], // By itself it is the folder's name.
   [/[–—]/, "no dashes"],
   [/Close without (adding|deleting|publishing)/, "Close without saving / changes"],
   [/^Later$/, "Close"],

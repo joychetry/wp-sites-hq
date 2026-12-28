@@ -20,11 +20,11 @@ const backup = (over: Partial<Backup> = {}): Backup => ({
 });
 const restore = (over: Partial<Restore> = {}): Restore => ({
   id: 3, backup_id: 5, backup_at: NOW - 60, site_id: 1, site_name: "Shop", site_url: "https://shop.test", what: "everything", step: "send", state: "running", until: NOW + 86000, started_at: NOW,
-  switched_at: null, ended_at: null, well: true, reach: true, message: "", busy: null, ...over,
+  switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: "", hand: null, signed_out: false, busy: null, ...over,
 });
 const busy = (doing: string, over = {}) => ({ doing, done: 42, total: 100, message: "", stopping: false, ...over });
 const GAINED: Gained = { posts: 0, media: 0, changed: 0, comments: 12, orders: 3, users: 0, admins: [] };
-const LOOK = { backup_id: 5, site_name: "Shop", at: NOW - 60, files: 10, tables: 3, gained: GAINED, returning: [] as string[] | null, files_only: "" };
+const LOOK = { backup_id: 5, site_name: "Shop", at: NOW - 60, files: 10, tables: 3, gained: GAINED, returning: [] as string[] | null, files_only: "", network: 0, by_hand: false, reason: "", sign_in: false, older: false, clock: 0 };
 
 const UNCOUNTED = "Not counted, but lost too: changes to older orders, comments and users, and to settings, menus and design.";
 
@@ -123,7 +123,7 @@ test("what other programs built on the database leaves only the files to restore
   press(d, "Next");
   fireEvent.change(within(d).getByRole("textbox"), { target: { value: "Shop" } });
   press(d, "Restore Shop");
-  await waitFor(() => expect(calls("restore_start")).toEqual([{ id: 5, what: "files", config: false, name: "Shop" }]));
+  await waitFor(() => expect(calls("restore_start")).toEqual([{ id: 5, what: "files", config: false, name: "Shop", byHand: false }]));
 });
 
 test("one with something wrong promises no end, and can be checked again", async () => {
@@ -147,7 +147,7 @@ test("nothing starts without the site's own name", async () => {
   expect(calls("restore_start")).toEqual([]);
   fireEvent.change(name, { target: { value: "Shop" } });
   fireEvent.click(go);
-  await waitFor(() => expect(calls("restore_start")).toEqual([{ id: 5, what: "everything", config: false, name: "Shop" }]));
+  await waitFor(() => expect(calls("restore_start")).toEqual([{ id: 5, what: "everything", config: false, name: "Shop", byHand: false }]));
   await now([restore({ step: "look", busy: busy("look", { total: 0 }) })]);
   expect(await screen.findByRole("list", { name: "Steps" })).toBeInTheDocument();
 });

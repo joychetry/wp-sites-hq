@@ -61,6 +61,20 @@ const openRestore = async (page: Page) => {
   await page.getByRole("button", { name: "Open the restore of Corner Bakery" }).click();
   await page.getByRole("dialog", { name: "Restore Corner Bakery" }).waitFor();
 };
+/** What the file of a restore by hand found. pick: one of two databases. */
+const openFound = (pick?: string) => async (page: Page) => {
+  await openRestore(page);
+  await page.getByText("The database it goes into").waitFor();
+  if (pick) await page.getByRole("radio", { name: new RegExp(`^${pick}`) }).click();
+  if (pick) await page.getByText("Asking the database").waitFor({ state: "detached" });
+};
+const typeLogin = async (page: Page) => {
+  await openFound()(page);
+  await page.getByRole("textbox", { name: "Database name" }).fill("customer_48213_bakery_shop_new");
+  await page.getByRole("textbox", { name: "User" }).fill("bakery_admin");
+  await page.getByLabel("Password").fill("not a real one");
+  await page.getByRole("textbox", { name: "Server" }).fill("db-cluster-07.eu-west.hosting-provider.example:3307");
+};
 const firstBackup = (answers = true) => async (page: Page) => {
   await nav("Backups")(page);
   await page.getByRole("button", { name: "Back up a site" }).click();
@@ -612,6 +626,25 @@ export const SCREENS: Screen[] = [
   { name: "restore-undo-ask", fixture: "rs-ready", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Undo the restore" }).click()).then(() => page.getByText("2 orders, 1 comment and 1 changed").waitFor()) },
   { name: "restore-undo-blind", fixture: "rs-unreached", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Undo the restore" }).click()).then(() => page.getByText("couldn’t count").waitFor()) },
   { name: "restore-keep-ask", fixture: "rs-ready", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Keep it" }).click()) },
+  { name: "restore-network", fixture: "rs-network", open: (page) => restoreBackup(page).then(() => page.getByText("network of 14 sites").waitFor()) },
+  ...["down", "signin", "older", "clock", "network"].map((f): Screen => ({ name: `restore-hand-${f}`, fixture: `rs-hand-${f}`, open: (page) => restoreBackup(page).then(() => page.getByText("can’t ask the site").waitFor()) })),
+  { name: "restore-hand-name", fixture: "rs-hand-down", open: restoreNamed },
+  {
+    name: "restore-hand-removed",
+    fixture: "rs-hand-removed",
+    open: async (page) => {
+      await backupsOf("Old Shop")(page);
+      await page.getByRole("button", { name: /^Restore the backup/ }).click();
+      await page.getByText("isn't in WP Sites HQ any more").waitFor();
+    },
+  },
+  ...["new", "saved", "up", "missing", "outside", "gone", "asking", "login", "login-wrong", "login-discard", "ready"].map((f): Screen => ({ name: `restore-hand-${f}`, fixture: `rs-hand-${f}`, open: openRestore })),
+  ...["confirm", "empty", "both", "none", "elsewhere", "ties", "again", "typed"].map((f): Screen => ({ name: `restore-found-${f}`, fixture: `rs-hand-${f}`, open: openFound() })),
+  { name: "restore-found-both-backup", fixture: "rs-hand-both", open: openFound("bakery_wp1") },
+  { name: "restore-found-login", fixture: "rs-hand-none", open: typeLogin },
+  { name: "restore-found-typed-new", fixture: "rs-hand-none", open: (page) => typeLogin(page).then(() => page.getByRole("button", { name: "Try this login" }).click()).then(() => page.getByText("You typed its login in").waitFor()) },
+  { name: "restore-hand-strip", fixture: "rs-hand-saved" },
+  { name: "restore-hand-strip-login", fixture: "rs-hand-login", open: nav("Backups") },
   { name: "restore-strip", fixture: "rs-halfway" },
   { name: "restore-strip-send", fixture: "rs-send", open: nav("Backups") },
   { name: "restore-site", fixture: "rs-ready", open: backupsOf("Corner Bakery") },

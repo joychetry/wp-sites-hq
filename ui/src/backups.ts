@@ -143,7 +143,7 @@ export function restoreSaid(r: Restore): { tone: Tone | "info"; title: string; d
   if (b || r.state === "running") {
     const back = r.step === "undo" || (r.step === "discard" && r.switched_at != null);
     const title = back ? `Putting ${name} back as it was.` : r.step === "keep" ? `Keeping the restored ${name}.` : r.step === "discard" ? `Discarding the restore of ${name}.` : `Restoring ${name}.`;
-    const detail = b?.message || (untouched(r) ? "Your site is still running normally." : r.step === "switch" || r.step === "undo" ? "Visitors see a short maintenance page." : r.step === "check" ? "The site is back. Its home page is being checked." : "What isn't needed any more is deleted from the site.");
+    const detail = b?.message || (untouched(r) ? (r.hand ? "Nothing on the site is changed yet." : "Your site is still running normally.") : r.step === "switch" || r.step === "undo" ? "Visitors see a short maintenance page." : r.step === "check" ? "The site is back. Its home page is being checked." : "What isn't needed any more is deleted from the site.");
     return { tone: "info", title, detail, pct };
   }
   switch (r.state) {
@@ -153,10 +153,19 @@ export function restoreSaid(r: Restore): { tone: Tone | "info"; title: string; d
     }
     case "stopped": {
       const why = r.message ? `${r.message} ` : "";
-      if (untouched(r)) return { tone: "warning", title: `The restore of ${name} stopped.`, detail: `${why}The site is as it was, and visitors noticed nothing.`, pct: null };
+      if (untouched(r)) return { tone: "warning", title: `The restore of ${name} stopped.`, detail: `${why}The site is as it was${r.hand ? "" : ", and visitors noticed nothing"}.`, pct: null };
       if (r.step === "switch") return { tone: "danger", title: `The restore of ${name} stopped halfway.`, detail: `${why}Visitors may see a maintenance page. Finish it, or put everything back.`, pct: null };
       if (r.step === "undo") return { tone: "danger", title: `Putting ${name} back stopped halfway.`, detail: `${why}Visitors may see a maintenance page. Continue, and it goes on where it was.`, pct: null };
       return { tone: "warning", title: `The restore of ${name} isn't finished.`, detail: why + (r.step === "check" ? "The site is restored, but it wasn't checked yet." : "The site itself is done. Continue, to delete what isn't needed any more."), pct: null };
+    }
+    case "waiting": {
+      const [title, detail] = {
+        "": [`The restore of ${name} waits for you.`, ""],
+        upload: [`The restore of ${name} waits for its file.`, "Save it, put it into the site's folder and say so."],
+        confirm: [`The restore of ${name} waits for you.`, "Look at what it found on the site, and say whether to go on. Nothing is changed yet."],
+        login: [`The restore of ${name} needs the password of the database.`, "Type it again to go on."],
+      }[r.waits];
+      return { tone: "warning", title, detail: r.message || detail, pct: null };
     }
     case "kept":
       return { tone: "ok", title: `${name} stays as it was restored.`, detail: r.message, pct: null };

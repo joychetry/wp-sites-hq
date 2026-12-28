@@ -37,3 +37,14 @@
 .rs-steps .rs-pct { margin-left: auto; }
 .rs-who { display: grid; gap: var(--sp-1); overflow-wrap: anywhere; }
 .rs-sure { display: grid; gap: var(--sp-3); padding: var(--sp-4); border-radius: var(--radius); background: var(--danger-bg); }
+.rs .mono, .rs-long { overflow-wrap: anywhere; }
+.rs small { display: block; margin-top: 2px; font-size: var(--fs-sm); color: var(--text-2); }
+.rs-todo { counter-reset: todo; list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-4); }
+.rs-todo li { counter-increment: todo; position: relative; padding-left: var(--sp-6); display: grid; gap: var(--sp-1); justify-items: start; }
+.rs-todo li::before { content: counter(todo); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--tint); color: var(--brand-text); font: 500 var(--fs-xs)/1 var(--mono); }
+.rs-todo .btn { margin-top: var(--sp-1); }
+.rs-db { display: grid; gap: var(--sp-3); justify-items: start; }
+.rs-db > .rs-what, .rs-db > .rs-login, .rs-db > .callout { width: 100%; }
+.rs-db h3 { margin: 0; font-size: var(--fs-md); }
+.rs-login { display: grid; gap: var(--sp-3); }
+.rs-list { margin: 0; padding-left: var(--sp-5); display: grid; gap: var(--sp-2); }

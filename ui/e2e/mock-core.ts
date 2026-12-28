@@ -9,7 +9,7 @@ import { version } from "../package.json";
 import { ACF_FIELDS } from "./acf-fixture";
 import { vulnTitle } from "../src/format";
 import { inWindow } from "../src/fleet";
-import type { Action, Backup, BackupBusy, BackupNote, Backups, ActivityRow, Alert, AppSettings, BackupFirst, BackupKeep, BackupPlan, Channel, ChannelEdit, OpenedBackups, Restore, Held, Rule, UpdateWindow, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
+import type { Action, Backup, BackupBusy, BackupNote, Backups, ActivityRow, Alert, AppSettings, BackupFirst, BackupKeep, BackupPlan, Channel, ChannelEdit, OpenedBackups, HandLook, Restore, Held, Rule, UpdateWindow, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
 
 const now = Math.floor(Date.now() / 1000);
 // Real tool names first, so the screens offer the actions a Classic Monks site has.
@@ -1082,11 +1082,17 @@ const backupsNow = (): Backups => ({
 });
 // A restore (crates/core/src/backup/restore.rs), its words as the core says them. ?fixture=rs-<state>: one of Corner Bakery that is
 // there already, but rs-refused (the site can't), rs-ties (only its files), rs-blind (it couldn't count), rs-nothing (nothing new) and rs-failed (one that is begun).
+// rs-hand-<state>: a site that can't be asked. The first ones are what its dialog begins with, the others one that waits for a person.
 const RS = fixture.startsWith("rs-") ? fixture.slice(3) : "";
+if (RS === "hand-removed") BACKUPS = BACKUPS.map((b) => (b.site_id == null ? { ...b, damaged: false } : b));
 const restoreOf = (over: Partial<Restore>): Restore => ({
   id: 3, backup_id: 5, backup_at: now - 86400 * 3, site_id: 2, site_name: "Corner Bakery", site_url: "https://corner-bakery-and-cafe-downtown.local", what: "everything",
-  step: "send", state: "running", until: now + 86400 - 600, started_at: now - 900, switched_at: null, ended_at: null, well: true, reach: true, message: "", busy: null, ...over,
+  step: "send", state: "running", until: now + 86400 - 600, started_at: now - 900, switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: "", hand: null, signed_out: false, busy: null, ...over,
 });
+const HAND_FILE = "wpshq-restore-7be01f94c2ad5063e81b9fd4427ac650.php";
+const HAND: NonNullable<Restore["hand"]> = { base: "https://corner-bakery-and-cafe-downtown.local", config_up: false, file: HAND_FILE, path: `/home/you/Downloads/${HAND_FILE}`, database: null };
+const TYPED = { which: "typed", name: "bakery_shop_new", host: "db-cluster-07.eu-west.hosting-provider.example:3307", user: "bakery_admin", config: "changed", agreed: true } as const;
+const waits = (what: Restore["waits"], over: Partial<Restore> = {}): Partial<Restore> => ({ step: "begin", state: "waiting", waits: what, hand: HAND, signed_out: true, ...over });
 const at = (doing: Restore["step"], done = 0, total = 0, message = ""): Partial<Restore> => ({ step: doing, state: "running", busy: { doing, done, total, message, stopping: false } });
 const RS_STATES: Record<string, Partial<Restore>> = {
   look: at("look"),
@@ -1104,9 +1110,57 @@ const RS_STATES: Record<string, Partial<Restore>> = {
   stopped: { step: "send", state: "stopped", message: "The site didn't answer for ten minutes." },
   halfway: { step: "switch", state: "stopped", message: "WP Sites HQ was closed." },
   undo: { ...at("undo", 80, 640), switched_at: now - 600 },
+  "hand-new": waits("upload", { hand: { ...HAND, file: "", path: "" } }),
+  "hand-saved": waits("upload"),
+  "hand-up": waits("upload", { hand: { ...HAND, base: `${HAND.base}/shop/wordpress`, config_up: true } }),
+  "hand-missing": waits("upload", { message: `The file isn't at ${HAND.base}/${HAND_FILE} yet. It may be in another folder or have another name, or its upload isn't done.` }),
+  "hand-outside": waits("upload", { message: "The backup has files for the folder /home/bakery/domains/corner-bakery.local/private_html/app, and that belongs to another WordPress now. Nothing was changed. If you know that folder, move the other WordPress away. Otherwise restore by hand: the guide says how." }),
+  "hand-gone": waits("upload", { step: "load", message: "The restore file isn't on the site any more. Save it again and upload it: the restore goes on where it was." }),
+  "hand-asking": { ...waits("upload", at("begin")), state: "running" },
+  "hand-confirm": waits("confirm", { step: "look" }),
+  "hand-empty": waits("confirm", { step: "look" }),
+  "hand-both": waits("confirm", { step: "look" }),
+  "hand-none": waits("confirm", { step: "look" }),
+  "hand-typed": waits("confirm", { step: "look" }),
+  "hand-elsewhere": waits("confirm", { step: "look" }),
+  "hand-ties": waits("confirm", { step: "look" }),
+  "hand-again": waits("confirm", { step: "look", message: "The site names another database, or its wp-config.php changed, since you looked. Nothing was changed. Have a look at it again." }),
+  "hand-login": waits("login", { step: "load", hand: { ...HAND, database: TYPED }, message: "WP Sites HQ doesn't save the password of the database. Type it again." }),
+  "hand-login-wrong": waits("login", { step: "undo", switched_at: now - 600, hand: { ...HAND, database: TYPED }, message: "The database doesn't open with this password. Type it again." }),
+  "hand-login-discard": waits("login", { step: "discard", hand: { ...HAND, database: TYPED }, message: "WP Sites HQ doesn't save the password of the database. Type it again." }),
+  "hand-ready": { step: "check", state: "ready", switched_at: now - 600, hand: { ...HAND, path: "" }, signed_out: true },
   "undo-stopped": { step: "undo", state: "stopped", switched_at: now - 600, message: "WP Sites HQ was closed." },
 };
 let RESTORES: Restore[] = RS_STATES[RS] ? [restoreOf(RS_STATES[RS])] : [];
+const DB = { site: { name: "bakery_wp1", host: "localhost", user: "bakery_wp1", opens: true, tables: 31, why: "" }, other: { name: "tmp_x81", host: "203.0.113.40", user: "root", opens: true, tables: 0, why: "" } };
+/** What the file of rs-hand-<state> found. */
+const handLook = (which: string | null, typed: { name: string; host: string; user: string } | null): HandLook => {
+  const none = { ...DB.site, opens: false, tables: 0, why: "There is no database bakery_wp1 on this server." };
+  const look: HandLook = {
+    site: DB.site, backup: DB.site, typed: null, database: { which: "site", name: DB.site.name, host: DB.site.host, user: DB.site.user, config: "keep", agreed: false }, error: "", tables: 31,
+    gained: { posts: 1, media: 2, changed: 4, comments: 12, orders: 3, users: 2, admins: ["lena"] }, admins: ["old-agency"], outside: [], others: [], files_only: "",
+  };
+  const empty = { tables: 0, gained: null, admins: ["maria", "old-agency"] };
+  if (typed) return { ...look, ...empty, site: none, backup: none, typed: { ...typed, opens: true, tables: 0, why: "" }, database: { ...typed, which: "typed", config: "changed", agreed: false } };
+  switch (RS) {
+    case "hand-empty":
+      return { ...look, ...empty, site: null, database: { ...look.database!, which: "backup", config: "backup" }, outside: ["/home/bakery/domains/corner-bakery.local/private_html/app"], others: ["new_commentmeta", "new_comments", "new_links", "new_options", "new_postmeta", "new_posts", "new_users"] };
+    case "hand-both": {
+      const l = { ...look, site: DB.other };
+      return which === "backup" ? { ...l, database: { ...look.database!, which: "backup", config: "backup" } } : which === "site" ? { ...l, ...empty, database: { ...DB.other, which: "site", config: "keep", agreed: false } } : { ...l, ...empty, database: null };
+    }
+    case "hand-none":
+      return { ...look, ...empty, site: null, backup: none, database: null };
+    case "hand-typed":
+      return { ...look, ...empty, site: null, backup: none, typed: { ...TYPED, opens: true, tables: 0, why: "" }, database: { ...TYPED, agreed: false } };
+    case "hand-elsewhere":
+      return { ...look, site: null, database: { ...look.database!, which: "backup", config: "elsewhere" } };
+    case "hand-ties":
+      return { ...look, files_only: "Tables of another program point into this site's: crm_customers, crm_orders. A restore of the database would break that, so only the files can be restored." };
+    default:
+      return look;
+  }
+};
 const restoreTo = (id: number, over: Partial<Restore>) => {
   RESTORES = RESTORES.map((r) => (r.id === id ? { ...r, busy: null, message: "", ...over } : r));
   changed();
@@ -1403,18 +1457,33 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
     case "restore_look": {
       if (RS === "refused") throw "This site's plugin can't restore yet. Update WP Sites HQ on the site.";
       const b = BACKUPS.find((x) => x.id === id)!;
-      const gained = RS === "blind" ? null : RS === "nothing" ? { posts: 0, media: 0, changed: 0, comments: 0, orders: 0, users: 0, admins: [] } : { posts: 1, media: 2, changed: 4, comments: 12, orders: 3, users: 2, admins: ["lena"] };
+      const gained = RS === "blind" || RS.startsWith("hand") ? null : RS === "nothing" ? { posts: 0, media: 0, changed: 0, comments: 0, orders: 0, users: 0, admins: [] } : { posts: 1, media: 2, changed: 4, comments: 12, orders: 3, users: 2, admins: ["lena"] };
       return r({ backup_id: b.id, site_name: b.site_name, at: b.started_at, files: b.files, tables: b.tables, gained, returning: RS === "blind" ? null : RS === "nothing" ? [] : ["old-agency"],
-        files_only: RS === "ties" ? "Tables of another program point into this site's: crm_customers, crm_orders. The site's tables have triggers: stock_log on wp_postmeta. A restore of the database would break that, so only the files can be restored." : "" });
+        files_only: RS === "ties" ? "Tables of another program point into this site's: crm_customers, crm_orders. The site's tables have triggers: stock_log on wp_postmeta. A restore of the database would break that, so only the files can be restored." : "",
+        network: RS.endsWith("network") ? 14 : 0, by_hand: RS.startsWith("hand"), sign_in: RS === "hand-signin", older: RS === "hand-older", clock: RS === "hand-clock" ? 3 * 3600 + 40 : 0,
+        reason: !RS.startsWith("hand") ? "" : RS === "hand-signin" ? "The site answers, but WP Sites HQ isn't signed in to it. Sign in again: then its restore needs no file."
+          : b.site_id == null ? "This site isn't in WP Sites HQ any more. If it still works, add it and sign in first: then its restore needs no file." : "The home page answered with HTTP 500 from the server." });
     }
     case "restore_start": {
       const b = BACKUPS.find((x) => x.id === id)!;
-      const s = sites.find((x) => x.id === b.site_id)!;
-      const over: Partial<Restore> = RS === "failed" ? { step: "discard", state: "failed", ended_at: now, message: "The site's disk has 310 MB free. This restore needs up to 2.1 GB. Nothing was changed on the site." } : at("look");
+      const s = sites.find((x) => x.id === b.site_id) ?? { ...sites[0], id: 99, name: b.site_name, url: b.site_url };
+      const over: Partial<Restore> = RS === "failed" ? { step: "discard", state: "failed", ended_at: now, message: "The site's disk has 310 MB free. This restore needs up to 2.1 GB. Nothing was changed on the site." } : args.byHand ? RS_STATES["hand-new"] : at("look");
       RESTORES = [restoreOf({ id: 4, backup_id: b.id, backup_at: b.started_at, site_id: s.id, site_name: s.name, site_url: s.url, what: args.what as Restore["what"], ...over })];
       changed();
       return r(4);
     }
+    case "restore_save_file":
+      restoreTo(id, { hand: HAND });
+      return r(true);
+    case "restore_uploaded":
+      restoreTo(id, { waits: "confirm", step: "look" });
+      return r(null);
+    case "restore_hand_look":
+      return r(handLook(args.which as string | null, args.typed as { name: string; host: string; user: string } | null));
+    case "restore_confirm":
+    case "restore_password":
+      restoreTo(id, { ...at("send", 42e6, 1e8), waits: "" });
+      return r(null);
     case "restore_stop":
       restoreTo(id, { state: "stopped" });
       return r(null);

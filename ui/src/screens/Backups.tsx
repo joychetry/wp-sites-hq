@@ -38,7 +38,7 @@ type Props = {
 export function Backups({ sites, everySite = true, open, onAdd }: Props) {
   const { data, error, reload } = useBackups();
   const restores = useRestores().data;
-  const [restoring, setRestoring] = useState<{ backup: Backup; site: Site } | null>(null);
+  const [restoring, setRestoring] = useState<{ backup: Backup; site: Site | null } | null>(null);
   const [first, setFirst] = useState<{ site: Site | null } | null>(null);
   const [opened, setOpened] = useState<string | null>(open == null ? null : `s${open}`);
   const [key, setKey] = useState(false);
@@ -140,7 +140,7 @@ export function Backups({ sites, everySite = true, open, onAdd }: Props) {
       )}
       {first && <FirstBackup site={first.site} sites={can} data={data} onChoose={chooseFolder} onClose={() => setFirst(null)} />}
       {sheet && !restoring && (
-        <OneSite row={sheet} data={data} restore={openRestore(restores, sheet.site?.id)} onStart={start} onRestore={(backup) => setRestoring({ backup, site: sheet.site! })} onClose={() => setOpened(null)} />
+        <OneSite row={sheet} data={data} restore={openRestore(restores, sheet.site?.id)} onStart={start} onRestore={(backup) => setRestoring({ backup, site: sheet.site })} onClose={() => setOpened(null)} />
       )}
       {restoring && <RestoreBackup backup={restoring.backup} site={restoring.site} onClose={() => setRestoring(null)} />}
       {key && <RecoveryKeySheet saved={data.key_saved_at != null} onClose={() => setKey(false)} />}
@@ -437,7 +437,7 @@ function OneSite({ row: r, data, restore, onStart, onRestore, onClose }: OneSite
           {r.all
             .filter((b) => b.id !== r.busy?.id || r.busy.doing === "check")
             .map((b, i) => (
-              <One key={b.id} b={b} all={r.all} busy={!!r.busy || !!restore} onRestore={why ? undefined : () => onRestore(b)} ready={data.ready && !moves(data)} onLeave={() => (left.current = i)} />
+              <One key={b.id} b={b} all={r.all} busy={!!r.busy || !!restore} onRestore={() => onRestore(b)} ready={data.ready && !moves(data)} onLeave={() => (left.current = i)} />
             ))}
         </ul>
       </div>
@@ -521,7 +521,7 @@ function Schedule({ site, data, why }: { site: Site; data: All; why: string | nu
   );
 }
 
-function One({ b, all, busy, ready, onRestore, onLeave }: { b: Backup; all: Backup[]; busy: boolean; ready: boolean; onRestore?: () => void; onLeave: () => void }) {
+function One({ b, all, busy, ready, onRestore, onLeave }: { b: Backup; all: Backup[]; busy: boolean; ready: boolean; onRestore: () => void; onLeave: () => void }) {
   const [inside, setInside] = useState(false);
   const [sure, setSure] = useState(false);
   const [going, setGoing] = useState(false);
@@ -578,7 +578,7 @@ function One({ b, all, busy, ready, onRestore, onLeave }: { b: Backup; all: Back
         </div>
       ) : (
         <div className="row">
-          {onRestore && b.state === "complete" && !b.damaged && (
+          {b.state === "complete" && !b.damaged && (
             <Button small disabled={busy || !ready} aria-label={`Restore the backup from ${at}`} onClick={onRestore}>
               Restore
             </Button>

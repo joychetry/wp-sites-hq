@@ -312,7 +312,25 @@ export type RestoreWhat = "everything" | "files" | "database";
 /** What a site got since a moment. orders is null without a shop. */
 export type Gained = { /** New ones, pages too. */ posts: number; /** New files. */ media: number; /** Posts, pages and media files that were there before. */ changed: number; comments: number; orders: number | null; users: number; /** Administrators among the users. */ admins: string[] };
 /** gained is null when the site couldn't count it. returning: who is an administrator again; null when the backup doesn't say. files_only: why only the files can be restored, or "". */
-export type RestoreLook = { backup_id: number; site_name: string; at: number; files: number; tables: number; gained: Gained | null; returning: string[] | null; files_only: string };
+export type RestoreLook = { backup_id: number; site_name: string; at: number; files: number; tables: number; gained: Gained | null; returning: string[] | null; files_only: string;
+  /** So many sites of a network, or 0. */
+  network: number;
+  /** The site can't be asked, so a person puts a file there. reason: why. sign_in: the site works, so signing in may be all it needs. */
+  by_hand: boolean; reason: string; sign_in: boolean;
+  /** The backup is from a plugin that didn't note what such a file has to know. */
+  older: boolean;
+  /** Seconds the site's clock is off, if by more than an hour. */
+  clock: number };
+/** One login of a database, as the site tried it. why: it doesn't open. */
+export type DbLogin = { name: string; host: string; user: string; opens: boolean; tables: number; why: string };
+/** The database a restore by hand goes into. config: what becomes of wp-config.php. */
+export type DbChosen = { which: "site" | "backup" | "typed"; name: string; host: string; user: string; config: "keep" | "backup" | "changed" | "elsewhere"; agreed: boolean };
+/** What a person agrees to before a restore by hand sends anything. database null: none opens, or two different ones do. */
+export type HandLook = {
+  site: DbLogin | null; backup: DbLogin | null; typed: DbLogin | null; database: DbChosen | null; error: string;
+  tables: number; gained: Gained | null; admins: string[] | null; outside: string[]; others: string[]; files_only: string;
+};
+export type DbTyped = { name: string; user: string; password: string; host: string };
 /** changed: what an undo leaves as it is by now. null: not known. */
 export type UndoLook = { gained: Gained | null; changed: string[] | null };
 export type Restore = {
@@ -325,8 +343,8 @@ export type Restore = {
   what: RestoreWhat;
   /** How far it is. Up to load the site is as it was; undo, keep and discard are the ways out. */
   step: "begin" | "look" | "compare" | "send" | "load" | "switch" | "check" | "undo" | "keep" | "discard";
-  /** ready: restored, and a person has a look. The last four are its ends. */
-  state: "running" | "stopped" | "ready" | "kept" | "undone" | "discarded" | "failed";
+  /** ready: restored, and a person has a look. waiting: for what `waits` says. The last four are its ends. */
+  state: "running" | "stopped" | "waiting" | "ready" | "kept" | "undone" | "discarded" | "failed";
   /** The site was fine after the switch, so it is kept by itself at `until`. Otherwise it stays open. */
   well: boolean;
   /** Undo can be reached. */
@@ -336,6 +354,12 @@ export type Restore = {
   switched_at: number | null;
   ended_at: number | null;
   message: string;
+  /** upload: the restore file. confirm: what it found. login: the password of a database that was typed in. */
+  waits: "" | "upload" | "confirm" | "login";
+  /** It goes through a file a person puts into `base`. config_up: wp-config.php is one folder further up. path: its copy here. */
+  hand: { base: string; config_up: boolean; file: string; path: string; database: DbChosen | null } | null;
+  /** WP Sites HQ has to sign in to the site again. */
+  signed_out: boolean;
   /** While it runs; doing is its step. */
   busy: { doing: string; done: number; total: number; message: string; stopping: boolean } | null;
 };
@@ -822,7 +846,14 @@ export const api = {
   allRestores: () => invoke<Restore[]>("restore_list"),
   restoreLook: (backup: number) => invoke<RestoreLook>("restore_look", { id: backup }),
   /** `config`: also wp-config.php. `name`: what the person typed; the core compares it with the site's name. */
-  restoreStart: (backup: number, what: RestoreWhat, config: boolean, name: string) => invoke<number>("restore_start", { id: backup, what, config, name }),
+  restoreStart: (backup: number, what: RestoreWhat, config: boolean, name: string, byHand: boolean) => invoke<number>("restore_start", { id: backup, what, config, name, byHand }),
+  /** Opens the system's save dialog; false when it was closed. */
+  restoreSaveFile: (id: number) => invoke<boolean>("restore_save_file", { id }),
+  restoreUploaded: (id: number) => invoke<void>("restore_uploaded", { id }),
+  restoreHandLook: (id: number, which: DbChosen["which"] | null, typed: DbTyped | null) => invoke<HandLook>("restore_hand_look", { id, which, typed }),
+  /** `database` and `host`: what the person saw and agreed to. */
+  restoreConfirm: (id: number, database: string, host: string) => invoke<void>("restore_confirm", { id, database, host }),
+  restorePassword: (id: number, password: string) => invoke<void>("restore_password", { id, password }),
   restoreStop: (id: number) => invoke<void>("restore_stop", { id }),
   restoreContinue: (id: number) => invoke<void>("restore_continue", { id }),
   restoreUndo: (id: number) => invoke<void>("restore_undo", { id }),
