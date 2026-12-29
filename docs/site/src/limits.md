@@ -111,7 +111,7 @@ Honest limits of a desktop app, and of this first beta:
 - **Pictures before and after need a browser** on this computer: Chrome, Edge, Chromium or
   Brave. Without one, the other checks still run. One installed from Flatpak isn't found, and
   Chromium from Snap may not be able to hand its picture over.
-- **Pictures were tried on Linux with Google Chrome only;** on Windows and macOS not yet.
+- **Pictures were tried on Linux with Google Chrome and Chromium only;** on Windows and macOS not yet.
 - **What a picture shows** is the top 2400 pixels of a page, 1280 pixels wide, as a visitor who
   isn't signed in sees it. A phone's view, a menu that opens or the rest of a long page isn't in it.
 - **A page that never finishes loading isn't compared.** One image or script that doesn't answer for
