@@ -142,8 +142,8 @@ in again first: then it needs no file.
    type the login in; your hosting shows it under Databases.
 4. **The restore**, and Keep or Undo, as above.
 
-The file is no use to anybody without this app. It deletes itself when the restore is
-finished. If nobody finishes it within a day and nothing was switched, the restore ends.
+The file is no use to anybody without this app. When the restore is finished it deletes itself, and the app
+deletes the copy it saved on your computer. If nobody finishes it within a day and nothing was switched, the restore ends.
 
 After a restore of the database this way nobody is let in as before: no user is logged in, and no
 Application Password and no app's sign-in works any more.

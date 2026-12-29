@@ -69,7 +69,9 @@ Updates for WP Sites HQ), so staying current is one click.
   WordPress before anything is sent, because an attacker may have named others. If the site names another
   database meanwhile, it asks again. A site in the app that can be asked is never restored this way; the app
   checks that itself when the restore begins. A site you removed from the app isn't asked: if it still works,
-  add it and sign in first.
+  add it and sign in first. The copy the app saved on your computer stays until the restore ends, because it may be the
+  very file on the site if you saved it straight into the site's folder. Whoever finds it can't use it: the secret
+  isn't in it, only in this app.
 - **The password of a database** you type in for such a restore is only in memory. It goes
   to the site with each request, over https, and is written to one place: the site's new
   `wp-config.php`. After a restart the app asks for it again. If the login comes from a `wp-config.php`

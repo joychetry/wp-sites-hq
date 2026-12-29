@@ -156,8 +156,8 @@ async fn a_site_that_is_down_comes_back_through_a_file() {
     h.uploaded().await;
     h.is("look", "waiting", "confirm");
     assert!(
-        !Path::new(&second.path).exists(),
-        "it has done its work here"
+        Path::new(&second.path).exists(),
+        "it may be the file on the site itself"
     );
     t.is(&t.bad, "before a person agreed");
     t.s.fake(|f| assert_eq!(f.knocks, ["open"]));
@@ -200,6 +200,7 @@ async fn a_site_that_is_down_comes_back_through_a_file() {
     t.is(&t.bad, "undone");
     t.nothing_left();
     assert_eq!(h.row().message, "");
+    assert!(!Path::new(&second.path).exists(), "of no use any more");
 
     // Again, to keep it.
     let h = Hand::new(&t).await;
@@ -893,7 +894,49 @@ async fn a_file_that_cant_delete_itself_is_named() {
     );
 }
 
-/// The copy on this computer goes when it has done its work, but only while it is what the app wrote.
+/// Saved straight into the site's folder, the copy is the file the site runs: a site on this computer, or its folder as a drive.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_saved_into_the_sites_own_folder_stays_until_the_end() {
+    for (press, ends) in [
+        (
+            Core::keep_restore as fn(&Arc<Core>, i64) -> Result<(), SiteError>,
+            ("keep", "kept"),
+        ),
+        (Core::undo_restore, ("discard", "undone")),
+    ] {
+        let t = shop().await;
+        let h = Hand::new(&t).await;
+        let f = h.save();
+        let there = f.path.clone();
+        t.s.fake(|s| {
+            s.upload(&f.name, &f.text);
+            s.on_knock = Some(Box::new(move |_, _| match Path::new(&there).exists() {
+                true => Knock::None,
+                false => Knock::Status(404),
+            }));
+        });
+        h.uploaded().await;
+        h.agree().await;
+        h.is("check", "ready", "");
+        t.is(&t.good, "restored");
+        h.done(press).await;
+        h.is(ends.0, ends.1, "");
+        assert_eq!(h.row().message, "");
+        assert!(!Path::new(&f.path).exists());
+    }
+
+    // Thrown away before anything was sent.
+    let t = shop().await;
+    let h = Hand::new(&t).await;
+    let f = h.save();
+    t.s.fake(|s| s.upload(&f.name, &f.text));
+    h.uploaded().await;
+    h.done(Core::discard_restore).await;
+    h.is("discard", "discarded", "");
+    assert!(!Path::new(&f.path).exists());
+}
+
+/// The copy on this computer goes when the restore ends, but only while it is what the app wrote.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_saved_copy_goes_only_if_it_is_still_ours() {
     let t = shop().await;
@@ -902,13 +945,12 @@ async fn the_saved_copy_goes_only_if_it_is_still_ours() {
     std::fs::write(&f.path, "somebody's own notes").unwrap();
     t.s.fake(|s| s.upload(&f.name, &f.text));
     h.uploaded().await;
-    h.is("look", "waiting", "confirm");
+    h.done(Core::discard_restore).await;
+    h.is("discard", "discarded", "");
     assert_eq!(
         std::fs::read_to_string(&f.path).unwrap(),
         "somebody's own notes"
     );
-    h.done(Core::discard_restore).await;
-    h.is("discard", "discarded", "");
     t.nothing_left();
 
     // One that is held stays, and nothing waits for it.
@@ -917,11 +959,11 @@ async fn the_saved_copy_goes_only_if_it_is_still_ours() {
     t.s.fake(|s| s.upload(&f.name, &f.text));
     store_tests::hold(Path::new(&f.path), 0, u32::MAX);
     h.uploaded().await;
-    h.is("look", "waiting", "confirm");
+    h.done(Core::discard_restore).await;
+    h.is("discard", "discarded", "");
     assert!(Path::new(&f.path).exists());
 
     // A folder that isn't there: the one before stays good.
-    h.done(Core::discard_restore).await;
     let h = Hand::new(&t).await;
     let f = h.save();
     let new = t.core.new_restore_file(h.id).unwrap();

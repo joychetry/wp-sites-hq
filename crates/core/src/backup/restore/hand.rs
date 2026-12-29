@@ -47,7 +47,7 @@ pub struct Hand {
     pub config_up: bool,
     /// The name of the file that was saved last, or empty.
     pub file: String,
-    /// Its copy on this computer, until the site has answered through it.
+    /// Its copy on this computer, until the restore ends. It can be the very file on the site, saved straight into its folder.
     pub path: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     sha256: String,
@@ -530,8 +530,7 @@ impl Core {
                 folder.display()
             ))
         })?;
-        // A second one beside it would only be mixed up with this one.
-        forget_copy(&mut hand);
+        let mut before = hand.clone();
         let address = format!("{}/{}", hand.base, file.name);
         hand.file.clone_from(&file.name);
         hand.path = path.display().to_string();
@@ -551,6 +550,8 @@ impl Core {
             let _ = std::fs::remove_file(&path);
             return Err(e);
         }
+        // A second one beside it would only be mixed up with this one.
+        forget_copy(&mut before);
         self.backups_changed();
         Ok(())
     }
@@ -747,9 +748,6 @@ impl Run {
             return wait(STRANGE.into());
         }
         self.hand().opened = true;
-        let mut hand = self.hand().clone();
-        forget_copy(&mut hand);
-        self.row.hand = Some(hand);
         self.save_hand()?;
         self.outside = rows(&said["outside"])
             .filter_map(Value::as_str)

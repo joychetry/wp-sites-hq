@@ -125,7 +125,7 @@ function Upload(p: Press) {
           </li>
         </ol>
         <p className="dim-2">
-          The file works only with this app, for this site and this restore. It deletes itself when the restore is finished.
+          The file works only with this app, for this site and this restore. When the restore is finished it deletes itself, and WP Sites HQ deletes the copy it saved.
           {saved && ` Until ${until(r.until)} it can be used to begin.`} <Guide />
         </p>
       </div>
