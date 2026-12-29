@@ -52,11 +52,18 @@ export function Sheet({ title, intro, steps, icon, dialog, fit, footer, asks, on
     enter(ref.current, ref.current);
     const top = () => [...document.querySelectorAll('[aria-modal="true"]')].pop() === ref.current;
     // A step that replaces the focused button drops focus to the page: put it back on the new step's first control.
-    // A button that turns itself off while it works would drop it too: the sheet holds it then.
+    // A button that turns itself off while it works would drop it too: the sheet holds it until the button works again.
+    let held: HTMLElement | null = null;
     const lost = new MutationObserver(() => {
       if (!top()) return;
       if (!ref.current?.contains(document.activeElement)) enter(ref.current, ref.current!.querySelector<HTMLElement>(".content"));
-      else if (document.activeElement!.matches(":disabled")) ref.current.focus();
+      else if (document.activeElement!.matches(":disabled")) {
+        held = document.activeElement as HTMLElement;
+        ref.current.focus();
+      } else if (held && document.activeElement === ref.current && held.isConnected && !held.matches(":disabled")) {
+        held.focus();
+        held = null;
+      }
     });
     lost.observe(ref.current!, { childList: true, subtree: true, attributeFilter: ["disabled"] });
     // And Tab from anywhere outside (the page behind the scrim) comes back into the sheet.

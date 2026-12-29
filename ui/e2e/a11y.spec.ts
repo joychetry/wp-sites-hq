@@ -291,7 +291,7 @@ test("a feature is turned on, saved and undone from the keyboard", async ({ page
 
 test("an AI agent's plan is confirmed from the keyboard and its progress shows", async ({ page }) => {
   await show(page, SCREENS.find((s) => s.name === "ai")!, "light");
-  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "AI 1 plans to confirm" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "AI 1 plan to confirm" })).toBeVisible();
   await page.getByRole("button", { name: "Decline Update WooCommerce on 3 sites" }).focus();
   await page.keyboard.press("Tab");
   const confirm = page.getByRole("button", { name: "Confirm and make 3 changes: Update WooCommerce on 3 sites" });
@@ -810,7 +810,7 @@ test("backups by keyboard: open a site, delete a backup, and focus stays in its 
   await expect(page.getByRole("button", { name: "Open the backups of MC A" })).toBeFocused();
 });
 
-test("a restore by keyboard: Enter does nothing before the site's name is there, and each step keeps the focus", async ({ page }) => {
+test("a restore by keyboard: Enter in the name never starts it, its button does, and each step keeps the focus", async ({ page }) => {
   await show(page, SCREENS.find((s) => s.name === "restore-what")!, "light");
   const dialog = page.getByRole("dialog", { name: "Restore Corner Bakery" });
   await dialog.getByRole("button", { name: "Next" }).focus();
@@ -821,6 +821,10 @@ test("a restore by keyboard: Enter does nothing before the site's name is there,
   await page.keyboard.press("Enter");
   await expect(dialog.getByRole("button", { name: "Restore Corner Bakery" })).toBeDisabled();
   await page.keyboard.type(" Bakery");
+  // What restores is only its own button.
+  await page.keyboard.press("Enter");
+  await expect(name).toBeFocused();
+  await dialog.getByRole("button", { name: "Restore Corner Bakery" }).focus();
   await page.keyboard.press("Enter");
   await expect(dialog.getByRole("list", { name: "Steps" })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Stop" })).toBeFocused();
