@@ -1550,8 +1550,9 @@ impl Core {
                     "UPDATE reports SET sent_at = ?2, sent_to = ?3 WHERE id = ?1",
                     params![row.run.report_id, at, to],
                 )?;
-                if let Some(p) = &plan
-                    && let Some(who) = who(&tx, p.channel, tried.unwrap_or(&p.mail))?
+                // One that nobody pressed Send on wasn't looked at, so it is no review.
+                if let (Some(p), Some(tried)) = (&plan, tried)
+                    && let Some(who) = who(&tx, p.channel, tried)?
                 {
                     let review = Reviewed { who, sites: row.sites.clone() };
                     review_done(&tx, row.run.client_id, Some(review))?;

@@ -806,8 +806,18 @@ async fn only_what_was_reviewed_goes_by_itself() {
     assert!(w.core.schedules().unwrap()[0].reviewed);
     w.mail.lock().unwrap().mails.pop();
     w.db(|c| c.execute("UPDATE report_schedules SET reviewed = ''", []));
-    // Marked as sent is one.
+    // Marked as sent without a look at it is none; after somebody pressed Send it is one.
     let id = w.ready("2026-11", 0);
+    w.core.run_mark_sent(id).unwrap();
+    assert!(!w.core.schedules().unwrap()[0].reviewed, "nobody looked");
+    let id = w.ready("2026-08", 0);
+    let mail = serde_json::to_string(&w.core.run_look(id).unwrap().mail).unwrap();
+    w.db(|c| {
+        c.execute(
+            "UPDATE report_runs SET state = 'unsure', mail = ?2, maybe_at = 5 WHERE id = ?1",
+            rusqlite::params![id, mail],
+        )
+    });
     w.core.run_mark_sent(id).unwrap();
     assert!(w.core.schedules().unwrap()[0].reviewed);
     assert_eq!((w.took(), &*w.run(id).state), (1, "sent"));
