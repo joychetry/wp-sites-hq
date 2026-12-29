@@ -52,6 +52,11 @@ jobs:
       # On Windows a panic can end the whole program, and then what a test had said so far is lost unless it is shown at once.
       - name: Test
         run: cargo test --workspace --locked ${{ runner.os == 'Windows' && '-- --no-capture' || '' }}
+      # A picture of a page with the Chrome of GitHub's machine: it is what tells when a new Chrome changes. After the
+      # tests and also when one of them failed, so each says how it went.
+      - name: Pictures with a real browser
+        if: ${{ !cancelled() && contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name) }}
+        run: cargo test -p monks-core --lib --locked -- --ignored --exact pictures::tests::a_real_browser_takes_a_picture --nocapture
 
   scripts:
     name: Scripts
