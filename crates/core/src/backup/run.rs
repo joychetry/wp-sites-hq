@@ -29,7 +29,7 @@ use super::store::{
 use super::{READ_ALL_EVERY, select};
 use crate::Core;
 use crate::activity::{Actor, Outcome};
-use crate::connect::{Grant, SiteError, plain, site_said, tool_output};
+use crate::connect::{Grant, SiteError, plain, site_said};
 use crate::net::{self, Retry};
 use crate::sites::{OAuthClient, Site};
 
@@ -335,7 +335,7 @@ impl Asking {
                 .as_str()
                 .unwrap_or_default()
                 .to_owned();
-            return match tool_output(result) {
+            return match self.core.tool_output(self.site_id, result) {
                 Ok(v) if v.is_object() => Ok(v),
                 Ok(_) => Err(again(
                     "The site's answer wasn't one WP Sites HQ could read.",

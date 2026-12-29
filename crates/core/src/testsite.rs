@@ -1322,7 +1322,7 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, sent: String) -> Response {
                 }
                 Err("The update could not be installed.".to_string())
             } else if s.module_off.iter().any(|t| *t == name) {
-                let err = json!({ "error": "Turn it on under Core first.", "code": "cm_module_disabled" });
+                let err = json!({ "error": "Turn on \"Enable Broken Link Detection\" under Core first.", "code": "cm_module_disabled" });
                 return Json(json!({ "jsonrpc": "2.0", "id": req["id"], "result": {
                     "content": [{ "type": "text", "text": err.to_string() }], "structuredContent": err, "isError": true,
                 } })).into_response();

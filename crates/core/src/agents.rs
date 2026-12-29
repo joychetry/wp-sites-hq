@@ -9,7 +9,7 @@
 use serde_json::{Value, json};
 
 use crate::activity::Actor;
-use crate::connect::{Grant, SiteError, plain, tool_output};
+use crate::connect::{Grant, SiteError, plain};
 use crate::fleet::{NO_AGENT_ACCESS, has_tool};
 use crate::net::Retry;
 use crate::sites::{self, Mode, Site};
@@ -195,7 +195,7 @@ impl Core {
                 Retry::Write,
             )
             .await?;
-        tool_output(reply)
+        self.tool_output(site.id, reply)
     }
 }
 

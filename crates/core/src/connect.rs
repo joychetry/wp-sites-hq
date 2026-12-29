@@ -925,9 +925,10 @@ impl Core {
         } else {
             Retry::Write
         };
-        tool_output(rpc_result(
-            self.ability_reply(id, tool, &args, retry).await?,
-        )?)
+        self.tool_output(
+            id,
+            rpc_result(self.ability_reply(id, tool, &args, retry).await?)?,
+        )
     }
 
     /// `call_ability_inner`, for a caller that reads the answer itself or sends raw JSON.
@@ -955,6 +956,20 @@ impl Core {
         };
         self.mcp_reply(&site, Grant::Operator, "tools/call", call, retry)
             .await
+    }
+
+    /// `tool_output` of a site. What is turned off in Classic Monks is looked for there, not in this app.
+    pub(crate) fn tool_output(&self, id: i64, result: Value) -> Result<Value, SiteError> {
+        tool_output(result).map_err(|e| match e {
+            // Others with this code name a theme or plugin to activate.
+            SiteError::ModuleOff(m) if m.to_lowercase().contains("turn on ") => {
+                let site = self.site(id).map_or("the site".into(), |s| s.name);
+                SiteError::ModuleOff(format!(
+                    "{m} That is in Classic Monks on {site}, not in WP Sites HQ."
+                ))
+            }
+            e => e,
+        })
     }
 
     pub(crate) async fn mcp(
@@ -1587,7 +1602,7 @@ pub(crate) fn tool_names(list: &Value) -> (Vec<&str>, Vec<&str>) {
     (names, read_only)
 }
 
-/// A tool call's structured output, or its error text.
+/// A tool call's structured output, or its error text. With a site at hand, use `Core::tool_output`.
 pub(crate) fn tool_output(result: Value) -> Result<Value, SiteError> {
     if result["isError"] == true {
         let err = &result["structuredContent"];

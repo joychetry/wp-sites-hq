@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::Core;
 use crate::activity::{Actor, Outcome};
-use crate::connect::{SiteError, plain, rpc_result, tool_output};
+use crate::connect::{SiteError, plain, rpc_result};
 use crate::content::text;
 use crate::control::on_site;
 use crate::fleet::has_tool;
@@ -413,7 +413,7 @@ impl Core {
             let before = changes();
             let reply = self.ability_reply(id, tool, &args, Retry::ReadOnly).await?;
             let read = typed::<T>(&reply).map(|t| rows(&t, &reply));
-            match rpc_result(reply).and_then(tool_output) {
+            match rpc_result(reply).and_then(|r| self.tool_output(id, r)) {
                 Err(SiteError::ModuleOff(why)) => return Ok((None, vec![], Some(why))),
                 r => r?,
             };
@@ -475,7 +475,7 @@ impl Core {
                 if result["structuredContent"]["code"] == "cm_cron_event_not_found" {
                     return Err(plain(TASK_NOT_FOUND));
                 }
-                tool_output(result)
+                self.tool_output(site, result)
             }
         }
     }
@@ -820,7 +820,7 @@ impl Core {
             total: None,
             events: vec![],
         });
-        tool_output(rpc_result(reply)?)?;
+        self.tool_output(site, rpc_result(reply)?)?;
         if !now.events.iter().any(|e| e.row() == *row) {
             return Err(plain(
                 "This task isn't on the site any more as it was shown. Read the list again.",
@@ -1559,7 +1559,13 @@ mod tests {
         let off = core.links_list(s, false, 0).await.unwrap();
         assert_eq!(
             (off.rows.len(), off.off.as_deref()),
-            (0, Some("Turn it on under Core first."))
+            (
+                0,
+                Some(&*format!(
+                    "Turn on \"Enable Broken Link Detection\" under Core first. That is in Classic Monks on {}, not in WP Sites HQ.",
+                    core.site(s).unwrap().name
+                ))
+            )
         );
         assert!(
             core.emails_list(s, "", "")
@@ -1570,6 +1576,22 @@ mod tests {
                 .is_some()
         );
         assert!(core.snippets_list(s, "").await.unwrap().off.is_some());
+        // Every other call says it too. What isn't a switch of Classic Monks stays as the site says it.
+        let said = |m: &str| {
+            let e = json!({ "isError": true, "structuredContent": { "error": m, "code": "cm_module_disabled" } });
+            core.tool_output(s, e).unwrap_err().to_string()
+        };
+        let name = core.site(s).unwrap().name;
+        assert_eq!(
+            said("Turn on \"Plugin & Theme Rollback\" under Core > Plugins first."),
+            format!(
+                "Turn on \"Plugin & Theme Rollback\" under Core > Plugins first. That is in Classic Monks on {name}, not in WP Sites HQ."
+            )
+        );
+        assert_eq!(
+            said("Activate the Bricks theme first."),
+            "Activate the Bricks theme first."
+        );
         site.state().fail_with = Some(("list-cron-events", "Something broke.".into()));
         assert_eq!(
             core.tasks_list(s, "").await.unwrap_err().to_string(),

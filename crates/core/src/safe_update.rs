@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::Core;
-use crate::connect::{Grant, SiteError, plain, tool_output};
+use crate::connect::{Grant, SiteError, plain};
 use crate::fleet::{Action, Inventory, Item, ItemState, JobItem, done_message, has_tool};
 use crate::monitor::{now, public_host, slept};
 use crate::net::{self, Retry};
@@ -637,7 +637,7 @@ impl Core {
             )
             .await;
         let (lost, e) = match reply {
-            Ok(r) => match tool_output(r) {
+            Ok(r) => match self.tool_output(site.id, r) {
                 Ok(out) => return Ok(Sent::Answered(out)),
                 Err(e @ SiteError::NeedsApproval { .. }) => return Err(e),
                 // The site's own words: it knows what it did.
