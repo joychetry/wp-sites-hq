@@ -14,6 +14,7 @@ an issue.
 | `crates/core` | The core (Rust): store, vault, network, the local socket, sites, jobs, monitoring |
 | `crates/cli` | The `wpshq` command and `wpshq mcp` |
 | `crates/app` | The desktop app (Tauri 2) |
+| `crates/report` | The pages of a client report, as a PDF and a web page |
 | `ui/` | The app's screens (React + TypeScript) |
 | `docs/` | Install guide, UI rules (`docs/ui-rules.md`), docs site (`docs/site`) |
 
@@ -23,7 +24,8 @@ You need Rust (stable), Node 24, and on Linux the WebKitGTK 4.1 development
 packages (see [docs/dev-linux.md](docs/dev-linux.md)).
 
 ```sh
-cd ui && npm ci && cd ..
+(cd ui && npm ci)
+scripts/sidecar.sh                 # once after cloning: the app needs the wpshq command beside it
 ui/node_modules/.bin/tauri dev     # the app, from the repo root
 cargo run -p monks-cli -- doctor https://example.com
 ```
@@ -40,7 +42,7 @@ Run the fast checks for what you touched; they take seconds:
 
 ```sh
 cargo fmt --all --check
-cd ui && npx tsc --noEmit && npx vitest run src/<what you changed>   # types, the tests you touched
+(cd ui && npx tsc --noEmit && npx vitest run src/<what you changed>)   # types, the tests you touched
 bash -n scripts/*.sh && scripts/check-headers.sh   # script syntax; every source file says GPL-3.0-or-later
 ```
 
@@ -54,7 +56,7 @@ everything locally:
 ```sh
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cd ui && npm run build && npm test && npx playwright test
+(cd ui && npm run build && npm test && npx playwright test)
 scripts/licence-audit.sh        # cargo deny check; needs cargo-deny
 ```
 
@@ -71,8 +73,8 @@ Every night CI runs it with the Chrome of GitHub's machines, on the three system
 
 Changed a query, a list or how sites are checked? [docs/speed.md](docs/speed.md) has a made-up fleet of 300 sites to measure it with.
 
-The core keeps at least 80% test coverage
-(`cargo llvm-cov -p monks-core --summary-only`).
+The core should keep at least 80% test coverage
+(`cargo llvm-cov -p monks-core --summary-only`). CI doesn't check it.
 
 ## How we write code
 
@@ -85,7 +87,7 @@ The core keeps at least 80% test coverage
 - Match the code around you: names, comment density, error handling.
 - UI copy is plain English: short sentences, every button says what it does,
   no jargon and no em dashes. Read [docs/ui-rules.md](docs/ui-rules.md) before
-  touching a screen: base text 15px, WCAG 2.2 AA in both themes, status never
+  touching a screen: base text 14px, WCAG 2.2 AA in both themes, status never
   by colour alone, everything by keyboard, nothing moves under the pointer.
 - No new dependency for a few lines of code. Rust dependencies must pass
   `cargo deny check` (advisories, and licences on the `deny.toml` allow-list).
