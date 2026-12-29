@@ -102,7 +102,7 @@ export function Users({ sites }: { sites: Site[] }) {
     body = (
       <Empty
         picture="search"
-        title={filtered ? "Nobody matches" : "No users to show"}
+        title={filtered ? "Nobody matches" : "Users can't be read now"}
         action={
           filtered && (
             <Button

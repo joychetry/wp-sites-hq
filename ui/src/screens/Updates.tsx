@@ -269,7 +269,7 @@ export function Updates({ sites, inventory, reports = [], onPlan, onJob = () => 
           <h2 className="label">What's waiting</h2>
         </div>
         <p className="stat-n">
-          <strong>{rows.length}</strong> {rows.length ? `${rows.length === 1 ? "update" : "updates"} on ${plural(siteCount(rows), "site")}` : "nothing waiting"}
+          <strong>{unread ? "Not known" : rows.length}</strong> {unread ? "" : rows.length ? `${rows.length === 1 ? "update" : "updates"} on ${plural(siteCount(rows), "site")}` : "nothing waiting"}
         </p>
         {rows.length > 0 && (
           <>

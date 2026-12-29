@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A WooCommerce store on one site: how it did over a period, what runs low, and
 // its products with their prices and stock, changed as a job (plan Phase 7).
+import { Blocked } from "../components/blocked";
 import { Empty, Skeleton, toast } from "../components/feedback";
 import { Page, Toolbar } from "../components/page";
 import { SearchInput, Select } from "../components/controls";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "../core";
 import "../styles/screens/store.css";
-import { api, hasTool, type Action, type Product, type ProductQuery, type Products, type Site, type StoreOverview } from "../api";
+import { api, contentBlocked, hasTool, type Action, type Product, type ProductQuery, type Products, type Site, type StoreOverview } from "../api";
 import { Button, Glyph, Status } from "../components/ui";
 import { SiteTile } from "../components/SiteTile";
 import { Sheet } from "../components/Sheet";
@@ -73,7 +74,7 @@ export function Store({ sites, onPlan }: Props) {
   const [editing, setEditing] = useState<Product | null>(null);
   const [round, setRound] = useState(0);
 
-  const can = !!site && shop(site);
+  const can = !!site && !site.sign_in_again && shop(site);
   // Only the newest request's answer is shown: a slow site's products must never appear
   // under another site, where a change would go to that site's product with the same id.
   const asked = useRef(0);
@@ -140,7 +141,7 @@ export function Store({ sites, onPlan }: Props) {
               <option key={s.id} value={s.id}>
                 <SiteTile site={s} size="sm" />
                 {s.name}
-                {shop(s) ? "" : " (no store)"}
+                {s.sign_in_again ? " (not available)" : shop(s) ? "" : " (no store)"}
               </option>
             ))}
           </Select>
@@ -155,7 +156,11 @@ export function Store({ sites, onPlan }: Props) {
           </div>
         )}
       </Toolbar>
-      {!can || !site ? (
+      {site?.sign_in_again ? (
+        <section className="card">
+          <Blocked site={site} reason={contentBlocked(site)!} />
+        </section>
+      ) : !can || !site ? (
         <section className="card">
           <Empty title={`${site?.name ?? "This site"} has no store WP Sites HQ can read`}>
             <p>It needs WooCommerce and Classic Monks Pro with the store tools. Update Classic Monks on the site, then check it again on Sites.</p>

@@ -101,7 +101,7 @@ All notable changes to WP Sites HQ. The format follows
 - "Check again" and "Check all sites" stay busy until the answer is settled.
 
 ### Fixes
-- When no site could be read, Updates said that everything was up to date and Comments that none are waiting. They now say they can't be read, and why.
+- When no site could be read, Updates said that everything was up to date and Comments that none are waiting. They now say they can't be read, and why. Users says the same, and Store asks you to sign in instead of to install WooCommerce.
 - Security offered an update for a site you aren't signed in to. It now asks you to sign in first.
 - Enter after typing the site's name started a restore. Only the red button does now.
 - In a dialog, Enter in a text box is its main button. Escape asks before it throws away what you typed in a client, a cost, a user, a report, an entry for several sites or a place for alerts, and goes back from the review of an entry for several sites.

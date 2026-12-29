@@ -124,7 +124,7 @@ export function Monitoring({ sites, monitors }: Props) {
         <div className="stat">
           <h2 className="label">Uptime, 30 days</h2>
           <p className="stat-n">
-            <strong>{months.length ? pct(avg(months)) : "Not known"}</strong> {months.length > 0 && "across your sites"}
+            <strong>{months.length ? pct(avg(months)) : "Not known"}</strong> {months.length > 1 && "across your sites"}
           </p>
           <p className="stat-note">
             {down.length > 0

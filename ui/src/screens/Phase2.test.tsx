@@ -67,6 +67,8 @@ test("Updates: nothing waiting, and reading every site again", async () => {
   // Basic mode can't see updates, so nothing is called up to date.
   expect(screen.getByText("Updates can't be read now")).toBeInTheDocument();
   expect(screen.queryByText("No updates waiting")).toBeNull();
+  expect(screen.getByText("Not known")).toBeInTheDocument();
+  expect(screen.queryByText(/nothing waiting/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
   expect(mockInvoke).toHaveBeenCalledWith("inventory_refresh", { id: undefined });
   await waitFor(() => expect(screen.getByRole("button", { name: "Check for updates" })).toBeEnabled());
