@@ -93,6 +93,9 @@ Backups you can restore, safer updates, alerts that reach you, and new client re
 - Leaving **Agent access** or Settings while a sign-in waited in the browser made the app forget that it waits. It now still waits when you come back, and says how the sign-in ended wherever you are.
 - Closing the dialog of a sign-in by going to another site's ends the first one, so it can't finish unseen.
 - In a dialog, Enter in a text box is its main button, and Escape asks before it throws away what you typed.
+- **Close without changes** in the review of an entry for several sites threw the entry away. It asks first now.
+- When something is turned off in Classic Monks on a site, the message now says that it is there, and on which site.
+- Settings said that you have the newest version before it had looked for one.
 - With the keyboard, focus could fall out of a dialog when its content changed, or be nowhere after a dialog closed.
 - In windows between 900 and 1300 pixels wide, tables squeezed the name to a few letters. Long names, addresses and versions ran out of their cards, and on AI they pushed the switches of Agent access out of sight. At 200% zoom, Plugins and Updates could scroll the whole page sideways.
 - `wpshq doctor` no longer changes the database of an older version that may be running.
