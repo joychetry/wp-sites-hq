@@ -473,6 +473,8 @@ impl Core {
     /// Delete a client and its own costs. Its sites stay, with no client.
     pub fn delete_client(&self, id: i64) -> Result<(), SiteError> {
         self.db(|c| c.execute("DELETE FROM clients WHERE id = ?1", [id]))?;
+        // Its schedule and what waited to be sent went with it.
+        self.reports_changed();
         self.notify();
         Ok(())
     }

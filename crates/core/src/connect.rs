@@ -1317,6 +1317,21 @@ impl Core {
         if !self.headless {
             self.restores_at_start();
             self.after_a_move();
+            self.reports_at_start();
+            let reports = weak.clone();
+            let wake = self.reports.wake.clone();
+            tokio::spawn(async move {
+                loop {
+                    let Some(core) = reports.upgrade() else {
+                        return;
+                    };
+                    // A slow site doesn't hold up what is asked for meanwhile.
+                    tokio::spawn(async move { core.report_round().await });
+                    let _ =
+                        tokio::time::timeout(crate::report_schedule::LOOK_EVERY, wake.notified())
+                            .await;
+                }
+            });
         }
         // The first home page round and the first check of every site.
         self.starting.store(2, Ordering::SeqCst);
@@ -1381,6 +1396,7 @@ impl Core {
         if std::mem::take(first) && self.starting.fetch_sub(1, Ordering::SeqCst) == 1 {
             let _ = self.changed.send(Changed::Alerts);
             self.outbox.notify_one();
+            self.reports.wake.notify_one();
         }
     }
 

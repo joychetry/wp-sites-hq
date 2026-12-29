@@ -518,7 +518,7 @@ mod tests {
 
     #[test]
     fn socket_has_no_confirm_or_backup_method() {
-        for word in ["confirm", "backup", "restore"] {
+        for word in ["confirm", "backup", "restore", "report", "schedule", "mail"] {
             assert!(!SOCKET_METHODS.iter().any(|m| m.contains(word)), "{word}");
         }
     }
@@ -594,6 +594,19 @@ mod tests {
             "channel.set_on",
             "channel.delete",
             "send_email",
+            "schedule_save",
+            "schedules_list",
+            "runs_list",
+            "run_look",
+            "run_send",
+            "run_make",
+            "run_make_again",
+            "run_use",
+            "run_dismiss",
+            "run_mark_sent",
+            "run_save",
+            "report.send",
+            "report_save",
             "telegram_start",
             "telegram_wait",
             "job.start",

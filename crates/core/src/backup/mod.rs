@@ -826,7 +826,7 @@ impl Core {
         })
     }
 
-    fn backup_runs(&self, site_id: i64) -> bool {
+    pub(crate) fn backup_runs(&self, site_id: i64) -> bool {
         let busy = self.backups.busy.lock().unwrap();
         busy.values().any(|b| b.site_id == Some(site_id))
     }

@@ -33,8 +33,8 @@ struct Slot {
 /// What a person changed.
 #[derive(Deserialize)]
 pub struct Edits {
-    choices: Choices,
-    branding: Branding,
+    pub choices: Choices,
+    pub branding: Branding,
 }
 
 #[derive(Serialize)]
@@ -70,12 +70,12 @@ fn gone() -> String {
     "That report isn't open any more.".into()
 }
 
-fn said(e: SiteError) -> String {
+pub fn said(e: SiteError) -> String {
     e.to_string()
 }
 
 impl OpenReport {
-    fn opened(&self, id: u64) -> Res<Arc<Opened>> {
+    pub fn opened(&self, id: u64) -> Res<Arc<Opened>> {
         let s = self.0.lock().expect("no panics while held");
         s.report.clone().filter(|_| s.id == id).ok_or_else(gone)
     }

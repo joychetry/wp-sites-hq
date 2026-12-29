@@ -120,13 +120,29 @@ pub struct File {
     pub bytes: Vec<u8>,
 }
 
+/// An email for somebody else, through a saved channel.
+pub struct Letter<'a> {
+    pub to: &'a [String],
+    /// Gets it too, and nobody else sees that: an address for the server, not in the message.
+    pub copy: Option<&'a str>,
+    /// Who it is from, beside the channel's address.
+    pub from: &'a str,
+    pub subject: &'a str,
+    pub text: &'a str,
+    pub files: Vec<File>,
+}
+
 /// What became of an email.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mailed {
     /// The server took it, but not for the addresses in `refused`.
     Sent { refused: Vec<String> },
-    /// It didn't go out, and why.
+    /// It didn't go out, and why. Another try may help.
     NotSent(String),
+    /// The same, and another try can't help: a bad address or a refused sign-in.
+    Refused(String),
+    /// Nobody was reached, so nothing was handed over.
+    NoAnswer(String),
     /// The server had all of it and never answered: it may have gone out.
     Unknown(String),
 }
@@ -142,6 +158,8 @@ struct Failed {
 enum How {
     /// Trying again can't help.
     Final,
+    /// Not this message, whenever it comes. The channel itself works.
+    NotThis,
     Later,
     /// The service said for how many seconds.
     Wait(i64),
@@ -221,7 +239,7 @@ fn service(kind: &str) -> &'static str {
 }
 
 /// Due at `at`. A time further off than any wait we give is from a clock that was set back.
-fn is_due(at: Option<i64>, now: i64, longest: i64) -> bool {
+pub(crate) fn is_due(at: Option<i64>, now: i64, longest: i64) -> bool {
     at.is_none_or(|t| t <= now || t > now + longest)
 }
 
@@ -596,7 +614,7 @@ fn is_local(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "::1")
 }
 
-fn address(s: &str) -> Result<Address, String> {
+pub(crate) fn address(s: &str) -> Result<Address, String> {
     let s = s.trim();
     let not = || format!("{} isn't an email address.", tidy(s, 80));
     if s.is_empty() {
@@ -974,26 +992,24 @@ impl Core {
     }
 
     /// Send an email through a saved channel, once: the caller decides what to do when it
-    /// didn't go out. `to` replaces the channel's own addresses.
-    pub async fn send_email(
+    /// didn't go out, and holds `working` while it waits.
+    pub(crate) async fn send_email(
         &self,
         id: i64,
-        to: Option<&[String]>,
-        subject: &str,
-        text: &str,
-        files: Vec<File>,
+        letter: Letter<'_>,
     ) -> Result<Mailed, SiteError> {
         let w = self
             .db(|c| find(c, id))?
             .filter(|w| w.kind == "email")
             .ok_or_else(|| plain("That email channel is gone."))?;
-        let _work = self.working().await;
         let mail = Mail {
-            to: to.unwrap_or(&w.settings.to),
-            subject,
-            text,
+            to: letter.to,
+            copy: letter.copy,
+            from: letter.from,
+            subject: letter.subject,
+            text: letter.text,
             mark: &mark_now(),
-            files,
+            files: letter.files,
         };
         let sent = match self.channel_secret(id) {
             Ok(secret) => self.smtp(&w.settings, &secret, mail).await,
@@ -1001,8 +1017,12 @@ impl Core {
         };
         Ok(match sent {
             Ok(refused) => Mailed::Sent { refused },
-            Err(f) if f.how == How::Unknown => Mailed::Unknown(f.why),
-            Err(f) => Mailed::NotSent(f.why),
+            Err(f) => match f.how {
+                How::Unknown => Mailed::Unknown(f.why),
+                How::Final | How::NotThis => Mailed::Refused(f.why),
+                How::NoAnswer => Mailed::NoAnswer(f.why),
+                How::Later | How::Wait(_) => Mailed::NotSent(f.why),
+            },
         })
     }
 
@@ -1105,6 +1125,8 @@ impl Core {
             "email" => {
                 let mail = Mail {
                     to: &s.to,
+                    copy: None,
+                    from: "WP Sites HQ",
                     subject: &note.subject,
                     text: &note.text(sign, as_is, usize::MAX),
                     mark,
@@ -1191,6 +1213,7 @@ impl Core {
             .map(|a| address(a))
             .collect::<Result<_, _>>()
             .map_err(bad)?;
+        let copy = mail.copy.map(address).transpose().map_err(bad)?;
         if to.is_empty() || to.len() > MAX_TO {
             return Err(bad(format!("An email goes to 1 to {MAX_TO} addresses.")));
         }
@@ -1350,23 +1373,37 @@ impl Core {
             };
             return Err(failed(how, refused_addresses(&refused)));
         }
+        // After the others: a copy alone isn't the email.
+        if let Some(a) = copy.filter(|a| !to.contains(a)) {
+            match within(STEP_WAIT, conn.command(Rcpt::new(a.clone(), vec![]))).await {
+                Ok(_) => {}
+                Err(Some(e)) if e.status().is_some() => refused.push(a.to_string()),
+                Err(_) => {
+                    conn.abort().await;
+                    return Err(gone());
+                }
+            }
+        }
         let no = || bad(format!("{host} didn't take the message."));
+        let refused_it = |e: &lettre::transport::smtp::Error| match e.is_permanent() {
+            true => failed(How::NotThis, no().why),
+            false => no(),
+        };
         match within(STEP_WAIT, conn.command(Data)).await {
             Ok(r) if r.code().severity == Severity::PositiveIntermediate => {}
             Ok(_) => return Err(no()),
             Err(e) => {
                 conn.abort().await;
-                return Err(if e.is_some_and(|e| e.status().is_some()) {
-                    no()
-                } else {
-                    gone()
+                return Err(match e {
+                    Some(e) if e.status().is_some() => refused_it(&e),
+                    _ => gone(),
                 });
             }
         }
         match within(END_WAIT, conn.message(&bytes)).await {
             Ok(r) if r.code().severity == Severity::PositiveCompletion => {}
             Ok(_) => return Err(no()),
-            Err(Some(e)) if e.status().is_some() => return Err(no()),
+            Err(Some(e)) if e.status().is_some() => return Err(refused_it(&e)),
             Err(_) => {
                 return Err(failed(
                     How::Unknown,
@@ -1413,6 +1450,8 @@ async fn post(
 /// An email to write.
 struct Mail<'a> {
     to: &'a [String],
+    copy: Option<&'a str>,
+    from: &'a str,
     subject: &'a str,
     text: &'a str,
     /// The same for the same message.
@@ -1429,7 +1468,7 @@ impl Mail<'_> {
             .collect();
         let auto = header::HeaderName::new_from_ascii_str("Auto-Submitted");
         let mut m = Message::builder()
-            .from(Mailbox::new(Some("WP Sites HQ".into()), from.clone()))
+            .from(Mailbox::new(Some(tidy(self.from, NAME)), from.clone()))
             .date(at.into())
             // Ours: lettre's own has this computer's name in it.
             .message_id(Some(format!("<{id}@{}>", from.domain())))
@@ -1559,7 +1598,7 @@ fn settle(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::Options;
     use crate::security::Feeds;
@@ -1573,22 +1612,22 @@ mod tests {
     use tokio::net::TcpListener;
     use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
-    const PASSWORD: &str = "p4ss-Zebra-word";
+    pub(crate) const PASSWORD: &str = "p4ss-Zebra-word";
     const TOKEN: &str = "T000/B000/s3cretTokenx4Tq";
     const HOOK: &str = "1234567/s3cret-Token_x4Tq";
     const BOT: &str = "123456789:s3cret-Telegram_Token-AAAA";
 
     /// A mail server on this computer.
     #[derive(Default)]
-    struct Smtp {
+    pub(crate) struct Smtp {
         /// Encrypted from the first byte (465) or not (587, localhost).
         implicit: bool,
         no_starttls: bool,
-        /// Answers other than the usual ones, by how the command starts. "" hangs up.
-        answers: Vec<(&'static str, &'static str)>,
+        /// Answers other than the usual ones, by how the command starts. "" hangs up, "wait" says nothing.
+        pub(crate) answers: Vec<(&'static str, &'static str)>,
         /// Every line the server read, with "TLS" where encryption began.
-        heard: Vec<String>,
-        mails: Vec<String>,
+        pub(crate) heard: Vec<String>,
+        pub(crate) mails: Vec<String>,
     }
 
     impl Smtp {
@@ -1636,6 +1675,9 @@ mod tests {
                 _ => "250 ok\r\n",
             };
             let answer = s.lock().unwrap().answer(&line, usual);
+            if answer == "wait" {
+                std::future::pending::<()>().await;
+            }
             io.write_all(answer.as_bytes()).await.ok()?;
             io.flush().await.ok()?;
             if answer.is_empty() {
@@ -1658,6 +1700,9 @@ mod tests {
                     s.mails.push(mail);
                     s.answer("end", "250 taken\r\n")
                 };
+                if end == "wait" {
+                    std::future::pending::<()>().await;
+                }
                 io.write_all(end.as_bytes()).await.ok()?;
                 io.flush().await.ok()?;
                 if end.is_empty() {
@@ -1668,7 +1713,7 @@ mod tests {
     }
 
     /// Starts one with a certificate for `name`, and hands back its address and certificate.
-    async fn smtp(name: &str) -> (Arc<Mutex<Smtp>>, (SocketAddr, Vec<u8>)) {
+    pub(crate) async fn smtp(name: &str) -> (Arc<Mutex<Smtp>>, (SocketAddr, Vec<u8>)) {
         let ck = rcgen::generate_simple_self_signed(vec![name.to_string()]).unwrap();
         let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(ck.signing_key.serialize_der()));
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
@@ -1950,7 +1995,7 @@ mod tests {
     }
 
     /// The text of a mail, decoded.
-    fn body(mail: &str) -> String {
+    pub(crate) fn body(mail: &str) -> String {
         let (head, body) = mail.split_once("\r\n\r\n").unwrap();
         let body = body.trim_end_matches("\r\n.\r\n");
         if head.contains("quoted-printable") {
@@ -3234,20 +3279,19 @@ mod tests {
             bytes: b"%PDF-1.7 \x00\xff".repeat(2000),
         };
         let to = ["client@example.net".to_string()];
-        let send = async |files| {
-            w.core
-                .send_email(
-                    id,
-                    Some(&to),
-                    "Your report\r\nBcc: x@example.org",
-                    "Hello",
-                    files,
-                )
-                .await
+        let send = async |files, copy| {
+            let letter = Letter {
+                to: &to,
+                copy,
+                from: "Studio\r\nX: 2",
+                subject: "Your report\r\nBcc: x@example.org",
+                text: "Hello",
+                files,
+            };
+            w.core.send_email(id, letter).await
         };
-        let got = send(vec![pdf("July.pdf"), pdf("a\"\r\nX: 1.pdf")])
-            .await
-            .unwrap();
+        let files = vec![pdf("July.pdf"), pdf("a\"\r\nX: 1.pdf")];
+        let got = send(files, Some("me@example.com")).await.unwrap();
         assert_eq!(got, Mailed::Sent { refused: vec![] });
         let mail = w.mail.lock().unwrap().mails.pop().unwrap();
         assert!(
@@ -3258,36 +3302,59 @@ mod tests {
         assert_eq!(mail.matches("Content-Type: application/pdf").count(), 2);
         assert_eq!(mail.matches("Content-Disposition: attachment").count(), 2);
         assert!(mail.contains("July.pdf"));
-        assert!(!mail.contains("\r\nX: 1"));
+        assert!(!mail.contains("\r\nX: "));
+        let from = mail.lines().find(|l| l.starts_with("From: ")).unwrap();
+        // "Studio X: 2", in one line.
+        assert_eq!(from, "From: =?utf-8?b?U3R1ZGlvIFg6IDI=?= <joe@example.com>");
+        // The copy is between this computer and the server.
+        assert!(!mail.contains("me@example.com"));
         let heard = std::mem::take(&mut w.mail.lock().unwrap().heard);
         assert!(heard.contains(&"RCPT TO:<client@example.net>".into()));
+        assert!(heard.contains(&"RCPT TO:<me@example.com>".into()));
         assert!(!heard.iter().any(|l| l.contains("ann@example.com")));
-        for (answer, unknown) in [
-            (("end", ""), true),
-            (("end", "554 no\r\n"), false),
-            (("AUTH", "535 no\r\n"), false),
-            (("DATA", ""), false),
+        let kind = |m: &Mailed| match m {
+            Mailed::Sent { .. } => "sent",
+            Mailed::NotSent(_) => "not sent",
+            Mailed::Refused(_) => "refused",
+            Mailed::NoAnswer(_) => "no answer",
+            Mailed::Unknown(_) => "unknown",
+        };
+        for (answer, is) in [
+            (("end", ""), "unknown"),
+            (("end", "554 no\r\n"), "refused"),
+            (("end", "451 no\r\n"), "not sent"),
+            (("AUTH", "535 no\r\n"), "refused"),
+            (("DATA", ""), "not sent"),
+            (("RCPT TO:<client", "550 no\r\n"), "refused"),
+            // The client got it; the copy didn't.
+            (("RCPT TO:<me", "550 no\r\n"), "sent"),
         ] {
             w.mail.lock().unwrap().answers = vec![answer];
-            let got = send(vec![]).await.unwrap();
-            assert_eq!(
-                matches!(got, Mailed::Unknown(_)),
-                unknown,
-                "{answer:?} {got:?}"
-            );
-            assert_eq!(matches!(got, Mailed::NotSent(_)), !unknown);
+            let got = send(vec![], Some("me@example.com")).await.unwrap();
+            assert_eq!(kind(&got), is, "{answer:?} {got:?}");
         }
+        assert_eq!(w.mail.lock().unwrap().mails.len(), 4);
         let heard = w.mail.lock().unwrap().heard.clone();
         assert_eq!(
             heard.iter().filter(|l| l.starts_with("AUTH")).count(),
-            4,
+            7,
             "one try each"
         );
         assert!(w.channel(id).on, "its caller decides");
         let slack = w.add("slack").await;
         assert!(
             w.core
-                .send_email(slack, None, "x", "y", vec![])
+                .send_email(
+                    slack,
+                    Letter {
+                        to: &to,
+                        copy: None,
+                        from: "x",
+                        subject: "x",
+                        text: "y",
+                        files: vec![],
+                    }
+                )
                 .await
                 .is_err()
         );

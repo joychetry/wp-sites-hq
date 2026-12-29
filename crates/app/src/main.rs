@@ -43,6 +43,7 @@ use tauri_plugin_notification::NotificationExt;
 
 mod backups;
 mod reports;
+mod schedules;
 mod update;
 
 /// The in-process core, or why it couldn't start (shown in the window).
@@ -1926,6 +1927,7 @@ fn main() {
                                     Changed::Alerts,
                                     Changed::Channels,
                                     Changed::Backups,
+                                    Changed::Reports,
                                 ]
                             }
                             Err(RecvError::Closed) => break,
@@ -2098,6 +2100,17 @@ fn main() {
             reports::report_logo,
             reports::report_example,
             reports::report_branding,
+            schedules::schedules_list,
+            schedules::schedule_save,
+            schedules::runs_list,
+            schedules::run_look,
+            schedules::run_send,
+            schedules::run_make,
+            schedules::run_make_again,
+            schedules::run_use,
+            schedules::run_dismiss,
+            schedules::run_mark_sent,
+            schedules::run_save,
             file_open,
             gsc_status,
             gsc_set_client,

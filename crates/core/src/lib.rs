@@ -27,6 +27,7 @@ pub mod packages;
 pub mod paths;
 pub mod people;
 pub mod report;
+pub mod report_schedule;
 pub mod rules;
 pub mod safe_update;
 pub mod security;
@@ -85,6 +86,8 @@ pub enum Changed {
     Channels,
     /// A backup began, moved on or ended.
     Backups,
+    /// A report's schedule was changed, or a scheduled report was made, moved on or sent.
+    Reports,
     /// The app was started again: bring its window forward.
     Show,
 }
@@ -102,6 +105,7 @@ impl Changed {
             Changed::Alerts => "alerts-changed",
             Changed::Channels => "channels-changed",
             Changed::Backups => "backups-changed",
+            Changed::Reports => "reports-changed",
             Changed::Show => "app-show",
         }
     }
@@ -194,6 +198,7 @@ pub struct Core {
     /// A message couldn't leave because nothing on the internet answered.
     cut_off: AtomicBool,
     backups: backup::Backups,
+    reports: report_schedule::Making,
     /// The Telegram bot whose chat is being chosen.
     telegram: Mutex<Option<channels::telegram::Setup>>,
     shutdown: Notify,
@@ -247,6 +252,7 @@ impl Core {
             sending: tokio::sync::Mutex::new(()),
             cut_off: AtomicBool::new(false),
             backups: Default::default(),
+            reports: Default::default(),
             telegram: Mutex::new(None),
             shutdown: Notify::new(),
             work: RwLock::new(()),

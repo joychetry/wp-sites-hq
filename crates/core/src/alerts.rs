@@ -40,6 +40,7 @@ pub struct Notices {
     pub domain: bool,
     pub sign_in: bool,
     pub backup: bool,
+    pub report: bool,
 }
 
 impl Default for Notices {
@@ -51,6 +52,7 @@ impl Default for Notices {
             domain: true,
             sign_in: true,
             backup: true,
+            report: true,
         }
     }
 }
@@ -64,6 +66,7 @@ impl Notices {
             "domain" => self.domain,
             "sign_in" => self.sign_in,
             "backup" => self.backup,
+            "report" => self.report,
             _ => true,
         }
     }
@@ -361,6 +364,18 @@ fn problems(c: &Connection, now: i64) -> rusqlite::Result<Vec<Problem>> {
             title: t.title,
             body: tidy(&t.body, 400),
             since: t.since,
+        });
+    }
+    if let Some((stage, title, body)) = crate::report_schedule::waiting(c)? {
+        out.push(Problem {
+            key: "report".into(),
+            kind: "report",
+            site: None,
+            severity: "warning",
+            stage,
+            title,
+            body,
+            since: now,
         });
     }
     // Refused for good, so it stopped by itself. Turned off by a person, it has no error.
