@@ -84,6 +84,7 @@ All notable changes to WP Sites HQ. The format follows
 - "Check again" and "Check all sites" stay busy until the answer is settled.
 
 ### Fixes
+- A report on a shop is made when the month before can't be compared. It failed with "The report couldn't be laid out".
 - When a site shows another page after you signed in, the app says so after half a minute, and **Open the page again** goes back to the one that connects it.
 - A site with an older WP Sites HQ plugin (0.2.0 or before) whose connection is switched off was told it has no plugin. It now says where the switch is.
 - On Security, the row for WordPress itself opens to the full list of its known vulnerabilities, with a link for each, and says what to do: the version your site is offered, and how many known vulnerabilities that one still has.

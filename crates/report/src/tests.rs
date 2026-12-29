@@ -2303,6 +2303,22 @@ fn every_accent_from_white_to_black_can_be_read() {
 }
 
 #[test]
+fn a_shop_with_no_month_before_has_its_pages() {
+    let mut c = case("base");
+    c.facts.sites.remove(0);
+    c.site().store = Read::Got(Store {
+        now: Sales {
+            currency: "EUR".into(),
+            revenue: "120.00".into(),
+            orders: 3,
+        },
+        before: None,
+        out_of_stock: 0,
+    });
+    check("shop-no-before", &c.doc());
+}
+
+#[test]
 fn parts_can_be_left_out_and_put_in_another_order() {
     let mut c = case("base");
     c.choices.off = ["figures", "note", "next", "store"]

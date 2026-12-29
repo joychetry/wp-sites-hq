@@ -199,7 +199,7 @@
   glance: (cols: (1fr, 28mm, 18mm, 38mm, 17mm), gap: 4mm, right: (1, 2, 4)),
 )
 #let cell(c, size: 9.5pt) = {
-  if c.kind == "version" {
+  if c.kind == "empty" {} else if c.kind == "version" {
     p(size, 1.45, { text(fill: soft, c.from); h(1.6mm); box(baseline: 0.35mm, arrow); h(1.6mm); c.to })
   } else {
     let mark = if c.mark == "open" { box(baseline: 0.5mm, warn(3.2mm, ink)); h(1.4mm) } else if c.mark == "fixed" { box(baseline: 0.5mm, tick(3.2mm, ink)); h(1.4mm) }
