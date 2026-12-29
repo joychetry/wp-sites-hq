@@ -186,6 +186,15 @@ test("a refusal, a file that changed, and email that is off", async () => {
   await waitFor(() => expect(c.calls("run_make_again")).toEqual([{ id: 1 }]));
 });
 
+test("a file that changed while its email was written leaves nothing to press", async () => {
+  const c = core({ run_send: new Error("The file was changed or moved. Make it again.") });
+  const sheet = await look();
+  c.answers.run_look = new Error("The file was changed or moved. Make it again.");
+  fireEvent.click(sheet.getByRole("button", { name: /^Send to/ }));
+  expect(await sheet.findByText("This report can't be shown")).toBeInTheDocument();
+  expect(sheet.queryByRole("button", { name: /^Send/ })).toBeNull();
+});
+
 test("Don't send can be undone, and a report nobody is sure about marked as sent", async () => {
   const c = core({ runs_list: [run({ state: "unsure", maybe_at: 5 })], run_dismiss: () => run({ state: "dismissed" }) });
   page();
@@ -237,6 +246,14 @@ test("sending by itself is there after a review, and goes with other people or a
   // The report about last month is offered at once.
   fireEvent.click(await screen.findByRole("button", { name: "Make December now" }));
   await waitFor(() => expect(c.calls("run_make")).toEqual([{ client: 1, month: "2026-12" }]));
+});
+
+test("other people take sending by itself out of what is saved", async () => {
+  const c = core({ schedules_list: [plan({ reviewed: true, send: true })] });
+  const sheet = await open();
+  fireEvent.click(sheet.getByRole("checkbox", { name: /^A copy to me/ }));
+  fireEvent.click(sheet.getByRole("button", { name: "Save the schedule" }));
+  await waitFor(() => expect(c.calls("schedule_save")).toMatchObject([{ edit: { send: false, mail: { copy: false } } }]));
 });
 
 test("a word in braces that means nothing is a mistake while it is typed", async () => {

@@ -218,7 +218,7 @@ pub(crate) struct Watch {
     /// Sites being tried again, and when each first failed.
     checking: HashMap<i64, i64>,
     /// Sites whose last check didn't count because this computer was offline.
-    offline: HashSet<i64>,
+    pub(crate) offline: HashSet<i64>,
     /// When each site last answered, and whether it is on the public internet.
     answered: HashMap<i64, (Instant, bool)>,
     /// When this computer was last found offline, asked for a public site or a local one.

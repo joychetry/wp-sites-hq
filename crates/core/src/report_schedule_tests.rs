@@ -552,7 +552,8 @@ async fn what_ends_while_sending_is_never_sent_again_by_itself() {
             "Corner Bakery, December 2026: not sure it was sent."
         );
         // Made again it is still not known, and pressing Send alone isn't enough.
-        assert!(w.press(id).await.is_err());
+        let no = w.press(id).await.unwrap_err().to_string();
+        assert!(no.starts_with("It was sent before"), "{no}");
         let r = w.press_with(id, |p| p.again = true).await.unwrap();
         assert_eq!((&*r.state, w.took()), ("sent", took + 1));
     }
@@ -796,6 +797,15 @@ async fn only_what_was_reviewed_goes_by_itself() {
         (w.took(), w.core.schedules().unwrap()[0].reviewed),
         (1, false)
     );
+    // Nor does it take back the review there is.
+    w.reviewed();
+    let id = w.ready("2026-10", 0);
+    w.press_with(id, |p| p.mail.to = vec!["me@studio.example".into()])
+        .await
+        .unwrap();
+    assert!(w.core.schedules().unwrap()[0].reviewed);
+    w.mail.lock().unwrap().mails.pop();
+    w.db(|c| c.execute("UPDATE report_schedules SET reviewed = ''", []));
     // Marked as sent is one.
     let id = w.ready("2026-11", 0);
     w.core.run_mark_sent(id).unwrap();
@@ -899,7 +909,9 @@ async fn names_and_words_from_outside_stay_in_their_place() {
     assert!(w.core.schedule_save(&e).is_err());
     e.mail.message = "Hello {client}\r\n.\r\nMAIL FROM:<x@y.example>\u{7}".into();
     e.mail.subject = "{client}\r\nBcc: x@y.example".into();
-    w.save(&e);
+    let kept = w.save(&e).mail;
+    assert_eq!(kept.subject, "{client} Bcc: x@y.example");
+    assert!(!kept.message.contains(['\r', '\u{7}']));
     assert!(
         w.core
             .schedule_save(&Edit {
@@ -942,6 +954,7 @@ async fn names_and_words_from_outside_stay_in_their_place() {
     );
     assert!(!mail.contains("\r\nX-Bad") && !mail.contains("\r\nBcc"));
     assert!(mail.contains(".pdf"), "a long name keeps its end");
+    assert!(mail.contains("december-2026.pdf"), "and says the month");
 }
 
 #[tokio::test]
@@ -1099,6 +1112,7 @@ async fn it_gives_way_to_a_restore_and_two_clients_are_read_at_once() {
         .acquire_many(AT_ONCE as u32)
         .await
         .unwrap();
+    assert!(w.core.reports.turns.try_acquire().is_err(), "2 at most");
     let core = w.core.clone();
     let round = tokio::spawn(async move { core.report_round().await });
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1210,4 +1224,135 @@ async fn what_a_person_doesnt_want_is_left_and_can_be_taken_back() {
     assert!(w.core.run_make_again(id).is_err(), "it is being made");
     let s = w.core.run_mark_sent(id);
     assert!(s.is_err(), "there is nothing to have sent yet");
+
+    // On its way, it can't be made again or put away.
+    let id = w.ready("2026-11", 0);
+    w.db(|c| {
+        c.execute(
+            "UPDATE report_runs SET state = 'sending' WHERE id = ?1",
+            [id],
+        )
+    });
+    assert!(w.core.run_make_again(id).is_err());
+    assert!(w.core.run_dismiss(id, false).is_err());
+    assert!(w.core.run_mark_sent(id).is_err());
+    assert_eq!(w.run(id).state, "sending");
+}
+
+#[tokio::test]
+async fn what_changed_since_it_was_made_holds_it() {
+    let w = World::new().await;
+    let (_t, site) = w.add_site().await;
+    w.sends_by_itself();
+    w.at("2027-01-05T10:00:00+01:00");
+    // The client got another site, or lost one.
+    let id = w.ready(DECEMBER, 1);
+    w.db(|c| c.execute("UPDATE sites SET client_id = NULL WHERE id = ?1", [site]));
+    w.round().await;
+    let r = w.run(id);
+    assert_eq!((w.took(), r.goes), (0, false));
+    assert!(r.message.starts_with("The sites changed"), "{r:?}");
+    w.core.set_site_client(site, Some(w.client)).unwrap();
+
+    // Sent before, whatever else the row says.
+    for was in ["sent_at", "maybe_at"] {
+        w.db(|c| c.execute("DELETE FROM report_runs", []));
+        let id = w.ready(DECEMBER, 1);
+        w.db(|c| c.execute(&format!("UPDATE report_runs SET {was} = 1"), []));
+        w.round().await;
+        let r = w.run(id);
+        assert_eq!((w.took(), r.goes), (0, false));
+        assert_eq!(r.message, "It was sent before.");
+    }
+
+    // A person sends it again and the server says not now: it isn't tried again without them.
+    w.answers(&[("end", "452 mailbox full\r\n")]);
+    let id = w.of(DECEMBER).unwrap().id;
+    let r = w.press_with(id, |p| p.again = true).await.unwrap();
+    assert_eq!((&*r.state, r.goes, r.next_at), ("failed", false, None));
+    w.answers(&[]);
+    // The server above keeps what it says no to.
+    w.mail.lock().unwrap().mails.clear();
+    w.pass(26 * 60);
+    w.round().await;
+    assert_eq!(w.took(), 0);
+
+    // Written for Anna, and the schedule now says somebody else: the new ones are in the email.
+    w.db(|c| c.execute("DELETE FROM report_runs", []));
+    let id = w.ready(DECEMBER, 0);
+    w.answers(&[("end", "452 mailbox full\r\n")]);
+    assert!(w.press(id).await.unwrap().goes, "tried again in an hour");
+    w.mail.lock().unwrap().mails.clear();
+    w.answers(&[]);
+    let mut e = w.edit(false);
+    e.mail.to = vec!["new@bakery.example".into()];
+    w.save(&e);
+    w.pass(61);
+    w.round().await;
+    assert_eq!((w.took(), w.run(id).goes), (0, false));
+    assert_eq!(w.core.run_look(id).unwrap().mail.to, ["new@bakery.example"]);
+}
+
+#[tokio::test]
+async fn before_the_first_checks_nothing_goes_by_itself() {
+    let w = World::new().await;
+    let (_t, site) = w.add_site().await;
+    w.sends_by_itself();
+    w.at("2027-01-05T10:00:00+01:00");
+    w.core.reports_due();
+    let old = w.ready("2026-11", 2);
+    w.core.starting.store(1, Ordering::SeqCst);
+    w.round().await;
+    assert_eq!(w.of(DECEMBER).unwrap().state, "making");
+    assert_eq!((w.took(), &*w.run(old).state), (0, "ready"));
+    w.core.starting.store(0, Ordering::SeqCst);
+    // Offline: it stays to be made, and says why.
+    w.core.watch.lock().unwrap().offline.insert(site);
+    w.round().await;
+    let r = w.of(DECEMBER).unwrap();
+    assert_eq!((&*r.state, r.goes, &*r.message), ("making", true, OFFLINE));
+    assert_eq!((w.took(), &*w.run(old).state), (0, "ready"));
+    w.core.watch.lock().unwrap().offline.clear();
+    w.round().await;
+    assert_eq!(w.of(DECEMBER).unwrap().state, "sent");
+    assert_eq!(w.took(), 2);
+}
+
+#[tokio::test]
+async fn a_report_for_nobody_leaves_no_file_and_not_all_posts_is_a_hole() {
+    let w = World::new().await;
+    let (_t, _) = w.add_site().await;
+    w.save(&w.edit(false));
+    let ask = ReportAsk {
+        client_id: Some(w.client),
+        month: DECEMBER.into(),
+        ..Default::default()
+    };
+    let mut o = w.core.report_open(&ask, None, |_, _| {}).await.unwrap();
+    let put = Put {
+        choices: o.choices.clone(),
+        branding: o.branding.clone(),
+        sites: vec![],
+        holes: vec![],
+        goes: false,
+        message: String::new(),
+    };
+    // Its run went while it was laid out.
+    w.core.run_put(77, o.clone(), put).await.unwrap();
+    assert!(w.core.reports().unwrap().is_empty());
+    let dir = w.core.reports_dir().join(w.client.to_string());
+    let left = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path());
+    let left: Vec<_> = left
+        .filter(|f| f.extension().is_some_and(|e| e != "json"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    let sites = w.core.sites_for(w.client).unwrap();
+    let holes = |f: &Facts| w.core.report_holes(w.client, &sites, f).unwrap().join(" ");
+    assert!(!holes(&o.facts).contains("not everything"));
+    o.facts.sites[0].posts = monks_report::facts::Read::Got(monks_report::facts::Posts {
+        more: true,
+        ..Default::default()
+    });
+    assert!(holes(&o.facts).contains("not everything it published"));
 }
