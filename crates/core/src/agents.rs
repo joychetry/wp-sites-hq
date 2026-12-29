@@ -46,7 +46,7 @@ impl Core {
         let site = self.site(id)?;
         if site.mode != Mode::ClassicMonks {
             return Err(plain(
-                "AI agents can work only with sites that have Classic Monks, which asks you before each change.",
+                "AI agents can change only sites that are connected through the WP Sites HQ plugin or Classic Monks.",
             ));
         }
         if site.sign_in_again {
