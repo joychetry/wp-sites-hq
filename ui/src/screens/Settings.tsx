@@ -300,7 +300,7 @@ function DataSources({ s, setS, gsc, setGsc, busy, google, connectGoogle, run, s
             </label>
             <small className="lockline" id="gsc-kept">
               <Glyph name="lock" />
-              Kept in this computer&rsquo;s keychain.
+              Encrypted on this computer.
             </small>
           </div>
         </Sheet>

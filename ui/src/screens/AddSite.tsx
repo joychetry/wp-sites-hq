@@ -379,7 +379,7 @@ export function AddSite({ again, first, use, onClose, onDone }: Props) {
                 <b>
                   WP Sites HQ plugin <span className="tag ok">Recommended</span>
                 </b>
-                <span>{ANY_PLUGIN} Sign in on the site once and every tool works, including undo.</span>
+                <span>{ANY_PLUGIN} Sign in on the site once to update, roll back and log in from here.</span>
               </label>
               <label className="choice">
                 <input className="sr-only" type="radio" name="mode" checked={basic} onChange={() => setMode("basic")} />

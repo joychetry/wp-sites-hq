@@ -99,8 +99,8 @@ function OnSites({ sites, onApprovals }: { sites: Site[]; onApprovals?: () => vo
       <div className="card-body">
         <b id="onsites-t">Waiting for approval on a site</b>
         <p className="dim">
-          {n === 0 ? "Nothing waits on a site now." : n === 1 ? "1 change waits on a site." : `${n} changes wait on their sites.`} When an AI app asks to change one site, you approve
-          that single change on the site itself, not here.
+          {n === 0 ? "Nothing waits on a site now." : n === 1 ? "1 change waits on a site." : `${n} changes wait on their sites.`} When an AI app asks to replace or delete something on
+          one site, you approve that single change on the site itself, not here.
         </p>
         {n > 0 && onApprovals && (
           <div>
@@ -283,7 +283,7 @@ function accessWord(s: Site): string {
   if (s.mode === "basic") return "Needs the WP Sites HQ plugin";
   if (neverSignedIn(s)) return "Not signed in";
   if (s.sign_in_again) return neverSignedIn(s) ? "Not signed in" : "Sign-in expired";
-  return s.agent_access ? "Can change, with your approval on the site" : "Can read only";
+  return s.agent_access ? "Can change; the site asks before it replaces or deletes" : "Can read only";
 }
 
 /** Agent access per site: a switch each. `full` (the Agent access tab) says what each one means. */
@@ -296,7 +296,7 @@ function Access({ sites, full }: { sites: Site[]; full?: boolean }) {
     await signIn(
       key(s),
       () => (s.agent_access ? api.agentAccessOff(s.id) : api.agentAccessOn(s.id)),
-      () => note({ text: s.agent_access ? `AI agents can only read ${s.name} now.` : `AI agents can change ${s.name} now. The site asks you to approve each change.`, ok: true }),
+      () => note({ text: s.agent_access ? `AI agents can only read ${s.name} now.` : `AI agents can change ${s.name} now. The site asks you before one replaces or deletes something.`, ok: true }),
       (text) => note({ text, ok: false }),
     );
     if (steps != null) dismiss(steps);
@@ -314,7 +314,7 @@ function Access({ sites, full }: { sites: Site[]; full?: boolean }) {
       )}
       {full && (
         <p className="note" id="access-legend">
-          AI agents read every site you signed in to. Where you turn on access, they may also change it, and the site asks you to approve each change first. Tools that other plugins add need this access too, even to read. Changes on many sites always wait for you under Plans to confirm.
+          AI agents read every site connected through a plugin. Where you turn on access, they may also change it. The site asks you first before one replaces or deletes something. New posts, comments and media can be added without asking. Tools that other plugins add need this access too, even to read. Changes on many sites always wait for you under Plans to confirm.
         </p>
       )}
       {sites.length === 0 ? (
@@ -377,7 +377,7 @@ function How() {
         <ul>
           <li>
             <Glyph name="check" />
-            An agent reads every site you signed in to, and changes only sites you switch on. The site asks you first.
+            An agent reads every site connected through a plugin. By itself it changes only sites you switch on, and the site asks you before it replaces or deletes something.
           </li>
           <li>
             <Glyph name="check" />
@@ -385,7 +385,7 @@ function How() {
           </li>
           <li>
             <Glyph name="check" />
-            Everything an agent did or asked for shows under Activity on this page, beside your own changes.
+            Every change an agent made or asked for shows under Activity on this page, beside your own. Reading doesn&rsquo;t.
           </li>
         </ul>
       </div>
@@ -437,7 +437,7 @@ function Log() {
       ) : !rows ? (
         <Skeleton label="Reading the activity log" />
       ) : rows.length === 0 ? (
-        <p className="quiet">Nothing in the log yet. Changes you make here, and anything an AI app asks WP Sites HQ to do, show here with who started them.</p>
+        <p className="quiet">Nothing in the log yet. Changes you make here, and those an AI app makes or asks for, show here with who started them.</p>
       ) : (
         <ul className="feed" aria-label="Activity">
           {rows.map((r) => {
@@ -611,7 +611,7 @@ function Connect({ onClose, onAccess }: { onClose: () => void; onAccess: () => v
         <p className="callout">
           <Glyph name="lock" />
           <span>
-            Every change on several sites waits for you under Plans to confirm, and the app changes only the sites you switch on in{" "}
+            Every change on several sites waits for you under Plans to confirm. By itself, the app changes only the sites you switch on in{" "}
             <button type="button" className="link" onClick={onAccess}>
               Agent access
             </button>

@@ -256,7 +256,7 @@ function Form({ of, onClose, onSaved }: { of: Channel | ChannelKind; onClose: ()
       <Glyph name="lock" />
       <span>
         {kept && <b>{kept} </b>}
-        Kept in this computer&rsquo;s keychain.
+        Encrypted on this computer.
       </span>
     </small>
   );

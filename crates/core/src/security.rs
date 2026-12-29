@@ -707,7 +707,7 @@ impl Core {
         }
         if !has_tool(site, "verify-core-checksums") {
             notes.push(
-                "Comparing files with WordPress.org needs Classic Monks Pro on the site.".into(),
+                "Comparing files with WordPress.org needs a current WP Sites HQ plugin or Classic Monks Pro on the site.".into(),
             );
             return None;
         }
@@ -1158,7 +1158,7 @@ mod tests {
         let r = core.scan_security(s.id).await.unwrap();
         assert!(r.checksums.is_none());
         assert!(r.notes.contains(
-            &"Comparing files with WordPress.org needs Classic Monks Pro on the site.".to_string()
+            &"Comparing files with WordPress.org needs a current WP Sites HQ plugin or Classic Monks Pro on the site.".to_string()
         ));
     }
 

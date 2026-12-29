@@ -54,7 +54,7 @@ export function PicturesLine({ on, set }: { on: boolean | null; set: (on: boolea
       <input type="checkbox" role="switch" id="job-shots" aria-describedby="job-shots-d" checked={!!kept.browser && (on ?? usual)} disabled={!kept.browser} onChange={(e) => set(e.target.checked)} />
       <div>
         <label htmlFor="job-shots">Take pictures before and after</label>
-        <span id="job-shots-d">{kept.browser ? "Adds about 1 minute per site." : "Needs Chrome, Edge or Chromium on this computer. The other checks still run."}</span>
+        <span id="job-shots-d">{kept.browser ? "Adds about 1 minute per site." : "Needs Chrome, Edge, Chromium or Brave on this computer. The other checks still run."}</span>
       </div>
     </div>
   );
@@ -336,7 +336,7 @@ export function PictureSettings({ on, busy, onChange }: { on: boolean; busy: boo
   const [asking, setAsking] = useState(false);
   const [deleting, setDeleting] = useState(false);
   useEffect(() => void api.picturesBrowser().then(setHas, () => {}), []);
-  const uses = !has ? "Looking for a browser" : has.browser ? `Uses ${`${has.browser.name} ${has.browser.version}`.trim()} on this computer.` : "Needs Chrome, Edge or Chromium on this computer. The other checks still run.";
+  const uses = !has ? "Looking for a browser" : has.browser ? `Uses ${`${has.browser.name} ${has.browser.version}`.trim()} on this computer.` : "Needs Chrome, Edge, Chromium or Brave on this computer. The other checks still run.";
   const remove = async () => {
     setDeleting(true);
     await api.deletePictures().then((k) => (setHas(k), toast("Deleted the pictures.")), fail);

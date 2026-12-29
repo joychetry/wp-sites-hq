@@ -51,7 +51,7 @@ const ABOUT: Record<Section, string> = {
   Clients: "Who owns which sites, and what each one costs you and earns you.",
   Store: "WooCommerce sales and stock, site by site.",
   Reports: "A monthly report for each client, with your branding.",
-  AI: "Confirm what AI agents plan to change, and decide which sites they can reach. Nothing runs without your OK.",
+  AI: "Confirm what AI agents plan, and choose which sites they may change.",
   Settings: "How the app looks and runs, its rules for updates and backups, and where alerts go.",
 };
 /** What a person may type for a page that is called something else. */

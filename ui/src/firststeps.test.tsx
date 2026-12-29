@@ -229,7 +229,7 @@ test("someone who updated reads What's new once and never the first steps", asyn
   await start("news");
   expect(await heading("What's new in version 1")).toBeInTheDocument();
   expect(screen.queryByText(/Every WordPress site/)).toBeNull();
-  expect(document.body.textContent).not.toMatch(/automatic backups|schedule/i);
+  for (const page of ["Backups", "Updates", "Site tools"]) expect((await screen.findAllByRole("button", { name: new RegExp(`^Open ${page}: `) })).length).toBeGreaterThan(0);
   await press("Go to Overview");
   await heading("Overview");
   await waitFor(() => expect(saved().at(-1)).toMatchObject({ step: "done", news: false }));

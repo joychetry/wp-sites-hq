@@ -72,7 +72,7 @@ test("with no browser the switch is off and says what is needed", async () => {
   const sw = await screen.findByRole("switch", { name: "Take pictures before and after" });
   expect(sw).toBeDisabled();
   expect(sw).not.toBeChecked();
-  expect(sw).toHaveAccessibleDescription("Needs Chrome, Edge or Chromium on this computer. The other checks still run.");
+  expect(sw).toHaveAccessibleDescription("Needs Chrome, Edge, Chromium or Brave on this computer. The other checks still run.");
 });
 
 test("a change that is no update has no switch", async () => {
@@ -227,5 +227,5 @@ test("Settings names the browser and the room used, and asks before it deletes",
 test("Settings says what is needed when there is no browser", async () => {
   core({ pictures_browser: { browser: null, bytes: 0 } });
   render(<PictureSettings on busy={false} onChange={vi.fn()} />);
-  expect(await screen.findByText("Needs Chrome, Edge or Chromium on this computer. The other checks still run.")).toBeInTheDocument();
+  expect(await screen.findByText("Needs Chrome, Edge, Chromium or Brave on this computer. The other checks still run.")).toBeInTheDocument();
 });

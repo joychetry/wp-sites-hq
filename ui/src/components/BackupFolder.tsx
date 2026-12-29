@@ -117,7 +117,7 @@ export function KeepBackups({ data }: { data: Backups }) {
           </div>
         ))}
       </div>
-      <small>Older ones are deleted right after a new complete backup, never before. The newest complete one always stays, and so do those you mark Keep and those of sites without a schedule.</small>
+      <small>Older ones are deleted right after a new complete backup, never before. The newest complete one always stays, and so do those you mark Keep. On a site without a schedule only those from before an update go.</small>
       {ask != null ? (
         <AskToDelete n={ask} what="Each site's go after its next complete backup." onNo={() => setAsk(null)} onYes={() => save(ask)} />
       ) : (

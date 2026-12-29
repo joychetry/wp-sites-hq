@@ -172,7 +172,7 @@ export function TelegramSteps({ of, value, onChange }: { of: number | null; valu
                 </div>
                 <small className="lockline" id={`${id}-k`}>
                   <Glyph name="lock" />
-                  Kept in this computer&rsquo;s keychain.
+                  Encrypted on this computer.
                 </small>
                 <p className="err" role="alert" id={`${id}-e`}>
                   {error}

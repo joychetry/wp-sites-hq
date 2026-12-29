@@ -390,7 +390,7 @@ test("AI agent access is turned on from the keyboard", async ({ page }) => {
   const access = page.getByRole("tabpanel").getByRole("switch", { name: "Access for Portfolio" });
   await access.focus();
   await page.keyboard.press("Space");
-  await expect(page.getByText("AI agents can change Portfolio now. The site asks you to approve each change.")).toBeVisible();
+  await expect(page.getByText("AI agents can change Portfolio now. The site asks you before one replaces or deletes something.")).toBeVisible();
   // The browser steps go once access is on.
   await expect(page.getByText(/Finish in your browser/)).toHaveCount(0);
   await expect(access).toBeChecked();
