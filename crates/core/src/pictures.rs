@@ -753,7 +753,8 @@ impl Core {
                 "SELECT p.site_id, s.name, p.id, p.path, p.changed, p.note, p.areas, p.before_file IS NOT NULL,
                         p.after_file IS NOT NULL, p.before_at, p.taken_at, p.gone,
                         EXISTS (SELECT 1 FROM job_items i WHERE i.job_id = p.job_id AND i.site_id = p.site_id AND i.state IN ('waiting', 'running'))
-                 FROM pictures p JOIN sites s ON s.id = p.site_id WHERE p.job_id = ?1 ORDER BY s.name, p.site_id, p.id",
+                          OR (p.before_file IS NOT NULL AND p.taken_at IS NULL AND p.note = '' AND j.finished_at IS NULL)
+                 FROM pictures p JOIN sites s ON s.id = p.site_id JOIN jobs j ON j.id = p.job_id WHERE p.job_id = ?1 ORDER BY s.name, p.site_id, p.id",
             )?
             .query_map([job], |r| {
                 let areas: String = r.get(6)?;
@@ -783,10 +784,13 @@ impl Core {
         };
         for (site, name, open, page) in rows {
             if out.last().is_none_or(|s| s.site_id != site) {
-                let step = if open { Step::Between } else { Step::Done };
-                out.push(new(site, name, step));
+                out.push(new(site, name, Step::Done));
             }
             let s = out.last_mut().expect("pushed above");
+            // Also after the last update, until the after picture of each page is there.
+            if open {
+                s.step = Step::Between;
+            }
             s.looks = s.looks.max(page.looks);
             s.pages.push(page);
         }

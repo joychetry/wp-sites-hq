@@ -479,6 +479,34 @@ echo out >> "$D/moves"
         no_profile_left(&w);
     }
 
+    /// Its updates are done and its versions are read again: the after picture is still to come, so nobody says "not compared".
+    #[tokio::test(flavor = "multi_thread")]
+    async fn between_the_last_update_and_the_after_picture_it_isnt_done() {
+        let (w, _f) = world(1).await;
+        let job = w.run(woo(&w)).await.id;
+        let step = || w.core.pictures_of(job).unwrap()[0].step;
+        assert_eq!(step(), Step::Done);
+        w.core
+            .db(|c| {
+                c.execute("UPDATE pictures SET taken_at = NULL, changed = NULL", [])?;
+                c.execute("UPDATE jobs SET finished_at = NULL", [])
+            })
+            .unwrap();
+        assert_eq!(step(), Step::Between);
+        // Nothing follows once the job is over, or when it is known why.
+        w.core
+            .db(|c| c.execute("UPDATE jobs SET finished_at = 1", []))
+            .unwrap();
+        assert_eq!(step(), Step::Done);
+        w.core
+            .db(|c| {
+                c.execute("UPDATE jobs SET finished_at = NULL", [])?;
+                c.execute("UPDATE pictures SET note = 'why'", [])
+            })
+            .unwrap();
+        assert_eq!(step(), Step::Done);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_picture_that_says_nothing_is_never_the_same() {
         let white = file("white");
