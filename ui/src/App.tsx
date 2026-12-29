@@ -2,9 +2,10 @@
 // The shell: sidebar, top bar, page head, Ctrl K palette, theme.
 import { Empty, PageError, Skeleton, Toaster, Tooltips, dismissAll, toast } from "./components/feedback";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { api, contentBlocked, hasTool, neverSignedIn, useAlerts, useAppUpdate, useInventory, useMonitors, usePlans, useSecurity, useSites, type Alert, type Change, type CheckAsk, type ContentHit, type CoreStatus, type Site } from "./api";
+import { api, contentBlocked, hasTool, neverSignedIn, useAlerts, useAppUpdate, useInventory, useMonitors, usePlans, useSecurity, useSites, useRuns, type Alert, type Change, type CheckAsk, type ContentHit, type CoreStatus, type Site } from "./api";
 import { useDensity, useTheme, type ThemeChoice } from "./theme";
 import { ago, dayTime, time } from "./format";
+import { needsYou } from "./reportruns";
 import { AddSiteButton, Button, CmLogo, Glyph, HeadSlot, Kbd } from "./components/ui";
 import { NAV_ICONS, Rail, SECTIONS, type Counts, type Section } from "./components/Rail";
 import { Palette, PALETTE_KEYS, type Command } from "./components/Palette";
@@ -102,6 +103,7 @@ export default function App({ open: opened }: { open?: Open }) {
   const monitors = useMonitors();
   const { data: alerts, error: alertsError, reload: reloadAlerts } = useAlerts();
   const news = (alerts ?? []).filter((a) => !a.seen && !a.hidden).length;
+  const toReview = (useRuns().data ?? []).filter(needsYou);
   const [alerting, setAlerting] = useState(false);
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const [installing, setInstalling] = useState<boolean | InstallStart>(false);
@@ -251,7 +253,7 @@ export default function App({ open: opened }: { open?: Open }) {
   const counts: Counts = Object.fromEntries(
     (
       [
-        ["Overview", toFix(needs, ending, vulnerable, livePlans, waiting.length), "to do", true],
+        ["Overview", toFix(needs, ending, vulnerable, livePlans, waiting.length, toReview.length), "to do", true],
         ["Sites", scoped.length, scoped.length === 1 ? "site" : "sites"],
         ["Updates", waiting.length, "waiting"],
         ["Plugins", ofKind("Plugin"), "with an update waiting"],
@@ -260,6 +262,7 @@ export default function App({ open: opened }: { open?: Open }) {
         ["Monitoring", down, "down", true],
         ["Security", advisories, advisories === 1 ? "security problem" : "security problems", true],
         ["AI", livePlans, "plans to confirm"],
+        ["Reports", toReview.length, toReview.length === 1 ? "report waits for you" : "reports wait for you"],
       ] as const
     )
       .filter(([, n]) => n > 0)
@@ -306,13 +309,15 @@ export default function App({ open: opened }: { open?: Open }) {
   const login = (s: Site) => api.login(s.id).catch((e) => setJobError(`Log in to ${s.name}: ${e}`));
   // An alert may be about a site outside the group shown: the page it opens must have it.
   const toChannels = useRef(false);
+  const openChannels = () => {
+    toChannels.current = true;
+    setSection("Settings");
+  };
   const actOn = (a: Alert) => {
     setAlerting(false);
     if (a.kind === "sign_in") return signInAgain(a.site_id!);
-    if (a.kind === "channel") {
-      toChannels.current = true;
-      return setSection("Settings");
-    }
+    if (a.kind === "channel") return openChannels();
+    if (a.kind === "report") return setSection("Reports");
     if (!scoped.some((s) => s.id === a.site_id)) guarded(() => setScope(""));
     if (a.kind === "broke") return openSite(a.site_id!);
     if (a.kind === "missed") return setSection("Updates");
@@ -508,6 +513,7 @@ export default function App({ open: opened }: { open?: Open }) {
         plans={plans ?? []}
         reports={reports ?? []}
         monitors={monitors ?? []}
+        toReview={toReview}
         onOpen={openSite}
         onCheck={checkOne}
         onSignInAgain={signInAgain}
@@ -566,12 +572,12 @@ export default function App({ open: opened }: { open?: Open }) {
   } else if (section === "Backups") {
     body = <S.Backups key={pick.backups} sites={scoped} everySite={scoped.length === all.length} open={pick.backups} onAdd={() => setAdding({})} />;
   } else if (section === "Clients") {
-    body = <S.Clients key={pick.client} sites={all} focus={pick.client} />;
+    body = <S.Clients key={pick.client} sites={all} focus={pick.client} onSettings={openChannels} />;
   } else if (section === "Store") {
     body = <S.Store sites={scoped} onPlan={plan} />;
   } else if (section === "Reports") {
     // Every site, whatever the bar shows: a client's report with a site left out would mislead.
-    body = <S.Reports sites={all} onHead={setReport} onAdd={() => setAdding({})} onClients={() => setSection("Clients")} onSecurity={() => setSection("Security")} />;
+    body = <S.Reports sites={all} onHead={setReport} onAdd={() => setAdding({})} onClients={() => setSection("Clients")} onSecurity={() => setSection("Security")} onSettings={openChannels} />;
   } else if (section === "AI") {
     body = <S.Ai tab={aiTab} sites={all} plans={plans ?? []} focusPlan={focusPlan} onWatch={(job) => setSheet({ title: job.title, jobId: job.id })} onApprovals={() => setSection("Classic Monks")} />;
   } else {

@@ -98,6 +98,23 @@
   logo, name and colour for every report or for this client only. **Save as PDF**
   puts the PDF, and the same report as a web page, in Downloads. Each one is kept
   under **Past reports**; **Make again** says which numbers have changed since.
+- **A report every month.** Under **Reports**, **To review**, choose **Set one up**, pick the
+  client, a day and an hour, the email account it is sent from and who gets it. On that day
+  the report about the month before is made. It waits under **To review**, and Alerts tells you.
+  - **Review and send** shows the pages of the very file that will be sent, beside the email.
+    Change the words for this time, or **Change the report** itself: then a new file is made
+    and shown to you first. The button names who gets it.
+  - **Send it by itself** can be chosen once you have reviewed and sent one report to that
+    client. It goes out only when nothing is missing in it. A site that is down, needs a new
+    sign-in, wasn't checked for a day or more, or couldn't be read is a hole: that report waits
+    for you and says why. Other people, another account or another choice about the copy to you
+    need a new review first.
+  - A client gets a month's report once. To send it again you press the button yourself, and
+    the app says when it was sent before.
+  - If a mail server says no for now, the app tries again after an hour and then the next
+    morning at 9. After that, or when the server refuses for good, it waits for you.
+  - The first report comes on the next such day. **Make it now** makes last month's at once, and
+    a month that was missed.
 - **What a report says.** A day this computer was off is shown as not measured,
   never as up. Something that couldn't be read says so in its own place. An update
   that was rolled back isn't counted as made. A month that isn't over is reported up

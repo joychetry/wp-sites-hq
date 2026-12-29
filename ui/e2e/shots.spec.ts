@@ -51,7 +51,7 @@ test.describe("960px wide", () => {
 for (const [width, height] of [[960, 700], [1280, 800], [1440, 900]]) {
   test.describe(`at ${width}px wide`, () => {
     test.use({ viewport: { width, height } });
-    for (const s of SCREENS.filter((x) => /^(ob|rules|channels|restore|lost-page|backups-first|backups-site-saving|backups-running)(-|$)/.test(x.name) || x.name === "news")) {
+    for (const s of SCREENS.filter((x) => /^(ob|rules|channels|restore|lost-page|backups-first|backups-site-saving|backups-running|rep)(-|$)/.test(x.name) || x.name === "news")) {
       for (const theme of ["light", "dark"]) {
         const file = `${s.name.replace(/^ob-/, "")}-${width}-${theme}.png`;
         test(file, async ({ page }) => {

@@ -53,6 +53,11 @@ All notable changes to WP Sites HQ. The format follows
 - Report branding is on the report itself, with each change shown on the pages: a PNG, JPG or SVG logo, name, colour and contact line, for every report or for one client. A colour too light to read is darkened for words only.
 - A report on many sites begins with one table of all of them. You can also pick sites from different clients, or from none.
 - **Past reports** lists every report you saved. Make one again and it says which numbers have changed since.
+- **A report every month.** Choose a day for a client under **Reports**, and last month's report is made then and waits under **To review**. See the very file that will be sent, change the email if you like, and send it from your own mail account. A copy can go to you; the client doesn't see that.
+- After you have reviewed and sent one report to a client, the next ones can go by themselves. One with something missing, such as a site that is down or wasn't checked, waits for you and says what. So does the first one to other people or from another account.
+- A client gets a month's report once. If the app is closed in the middle of sending, it says "Not sure it was sent" and leaves it to you. Sending one again takes your press, and the app says when it was sent before.
+- Alerts, Overview and the sidebar say when a report waits for you. The kind of alert is called **Client reports**. Clients shows when each one's report is made and was last sent.
+- AI apps can't see, schedule or send reports.
 - Reports are PDFs people can search, copy from and use with a screen reader, on A4 or US Letter. Names in any writing show as they are: before, letters outside Western European ones became question marks.
 - Every plugin, theme and WordPress update is now checked, on more than the home page. Under Sites, add up to five pages to check on each site, such as the shop and checkout. They are loaded before and after each update. If one breaks, the plugin or theme is put back, and it is called rolled back only after the page was loaded again and works. Putting a version back needs connector 1.1.0 on the site (or, for plugins, Classic Monks Pro); update the plugin on your sites first.
 - Put a theme back to the version from before its last update, under Themes.

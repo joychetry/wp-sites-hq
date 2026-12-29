@@ -96,6 +96,19 @@ const report = (part?: string) => async (page: Page) => {
   if (part) await page.getByRole("button", { name: part, exact: true }).click();
 };
 
+/** Reports made each month. */
+const toReview = (page: Page) => nav("Reports")(page).then(() => page.getByRole("tab", { name: "To review" }).click());
+const lookAt = async (page: Page) => {
+  await nav("Reports")(page);
+  await page.getByRole("button", { name: /^Review and send/ }).click();
+  await page.locator(".rp-paper").first().waitFor();
+};
+const schedule = async (page: Page) => {
+  await nav("Reports")(page);
+  await page.getByRole("button", { name: "Schedule: Corner Bakery" }).click();
+  await page.getByRole("combobox", { name: "Send from" }).waitFor();
+};
+
 /** The card for alerts by email, Slack, Discord and Telegram. */
 const channels = async (page: Page) => {
   await nav("Settings")(page);
@@ -476,6 +489,23 @@ export const SCREENS: Screen[] = [
     },
   },
   { name: "reports", open: nav("Reports") },
+  { name: "rep-review", fixture: "rep", open: nav("Reports") },
+  { name: "rep-overview", fixture: "rep", open: (page) => page.getByRole("button", { name: "Open Reports" }).waitFor() },
+  { name: "rep-40", fixture: "rep-40", open: nav("Reports") },
+  { name: "rep-one", fixture: "rep-one", open: nav("Reports") },
+  { name: "rep-none", fixture: "rep-none", open: toReview },
+  { name: "rep-loading", fixture: "rep-loading", open: toReview },
+  { name: "rep-error", fixture: "rep-error", open: toReview },
+  { name: "rep-look", fixture: "rep-one", open: lookAt },
+  { name: "rep-look-hole", fixture: "rep", open: (page) => nav("Reports")(page).then(() => page.getByRole("button", { name: /^Review and send: Studio North/ }).click()).then(() => page.locator(".rp-paper").first().waitFor()) },
+  { name: "rep-look-again", fixture: "rep-again", open: lookAt },
+  { name: "rep-look-gone", fixture: "rep-gone", open: (page) => nav("Reports")(page).then(() => page.getByRole("button", { name: /^Review and send/ }).click()).then(() => page.getByRole("button", { name: "Make it again" }).waitFor()) },
+  { name: "rep-change", fixture: "rep-one", open: (page) => lookAt(page).then(() => page.getByRole("button", { name: "Change the report" }).click()).then(() => page.getByRole("button", { name: "Use this report" }).waitFor()).then(() => page.locator(".rp-paper").first().waitFor()) },
+  { name: "rep-schedule", fixture: "rep-one", open: schedule },
+  { name: "rep-schedule-foot", fixture: "rep-one", open: (page) => schedule(page).then(() => page.getByRole("textbox", { name: "Message" }).fill("Hi {name},")).then(() => page.getByText("means nothing here").scrollIntoViewIfNeeded()) },
+  { name: "rep-schedule-new", fixture: "rep-no-mail", open: (page) => toReview(page).then(() => page.getByRole("button", { name: "Set one up" }).click()).then(() => choose(page.getByRole("combobox", { name: "Client", exact: true }), { value: "1" })).then(() => page.getByText("Add your email in Settings first.").scrollIntoViewIfNeeded()) },
+  { name: "rep-clients", fixture: "rep", open: nav("Clients") },
+  { name: "rep-client-edit", fixture: "rep-one", open: (page) => nav("Clients")(page).then(() => page.getByRole("button", { name: "Corner Bakery" }).first().click()).then(() => page.getByRole("button", { name: "Change the schedule" }).waitFor()) },
   { name: "reports-past", open: (page) => nav("Reports")(page).then(() => page.getByRole("tab", { name: "Past reports" }).click()) },
   { name: "reports-past-empty", fixture: "nopast", open: (page) => nav("Reports")(page).then(() => page.getByRole("tab", { name: "Past reports" }).click()) },
   { name: "reports-no-clients", fixture: "noclients", open: (page) => nav("Reports")(page).then(() => page.locator(".ex img").waitFor()) },

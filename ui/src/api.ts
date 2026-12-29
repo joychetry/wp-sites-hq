@@ -195,7 +195,7 @@ export type AppSettings = {
   agentedseo: boolean;
   auto_update: boolean;
   /** Which kinds a desktop notice is shown for. Off: listed under Alerts, not told. */
-  notices: { down: boolean; vulnerability: boolean; certificate: boolean; domain: boolean; sign_in: boolean; backup: boolean };
+  notices: { down: boolean; vulnerability: boolean; certificate: boolean; domain: boolean; sign_in: boolean; backup: boolean; report: boolean };
   /** Days a new version waits before it is run, 0 to 30. */
   update_wait: number;
   /** Fixes for known vulnerabilities wait too. */
@@ -205,7 +205,7 @@ export type AppSettings = {
 /** One problem from when it opened to when it was over. The words are the core's own. */
 export type Alert = {
   id: number;
-  /** down, vulnerability, certificate, domain, sign_in or backup; a newer core may know more. */
+  /** down, vulnerability, certificate, domain, sign_in, backup or report; a newer core may know more. */
   kind: string;
   site_id: number | null;
   site: string | null;
@@ -442,7 +442,47 @@ export type DrawnReport = { pages: string[]; missing: string; darker: string | n
 export type ReportEdits = { choices: ReportChoices; branding: ReportBranding };
 export type SavedReport = { id: number; pdf: string; html: string };
 /** `here`: the PDF is still where it was saved. */
-export type PastReport = { id: number; client_id: number | null; client: string; month: string; sites: number; made_at: number; pdf: string; html: string; here: boolean };
+export type PastReport = { id: number; client_id: number | null; client: string; month: string; sites: number; made_at: number; pdf: string; html: string; here: boolean; sent_at: number | null; sent_to: string };
+/** `copy`: also to the address it is sent from, which the client doesn't see. */
+export type ReportMail = { to: string[]; copy: boolean; subject: string; message: string };
+export type ScheduleEdit = { client_id: number; on: boolean; day: number; hour: number; /** Without a person. */ send: boolean; channel_id: number | null; mail: ReportMail };
+/** When a client's report is made, or for a client without one what a new schedule starts from. */
+export type ReportSchedule = ScheduleEdit & {
+  client: string;
+  email: string;
+  sites: number;
+  saved: boolean;
+  /** A report was looked at and sent to these people from this account, so the next may go by itself. */
+  reviewed: boolean;
+  business: string;
+  next: { month: string; at: number } | null;
+  /** Months nothing was made for, newest first. */
+  missed: string[];
+  /** The month before this one, when nothing was made for it. */
+  last_month: string | null;
+  last_sent: number | null;
+};
+/** A client's report for a month that isn't settled yet. */
+export type ReportRun = {
+  id: number;
+  client_id: number;
+  client: string;
+  month: string;
+  state: "making" | "ready" | "sending" | "sent" | "unsure" | "failed" | "dismissed";
+  /** It goes out, or is tried again, without anybody pressing. */
+  goes: boolean;
+  report_id: number | null;
+  holes: string[];
+  message: string;
+  next_at: number | null;
+  made_at: number | null;
+  sent_at: number | null;
+  sent_to: string;
+  /** It may have been sent then: nobody knows. */
+  maybe_at: number | null;
+};
+/** The file that will be sent, page by page, and the email it goes with. `stops`: why it can't go now. */
+export type RunLook = { run: ReportRun; pages: string[]; summary: string[]; sha: string; mail: ReportMail; from: string | null; stops: string | null };
 export type GscStatus = { on: boolean; client: boolean; connected: boolean };
 export type Imported = { sites: number; clients: number; costs: number; update_rules?: number; not_connected: string[] };
 
@@ -1023,6 +1063,20 @@ export const api = {
   reportPage: (id: number, page: string) => invoke<string>("report_page", { id, page }),
   saveReport: (id: number, edits: ReportEdits, documents: boolean) => invoke<SavedReport>("report_save", { id, edits, documents }),
   pastReports: () => invoke<PastReport[]>("reports_list"),
+  schedules: () => invoke<ReportSchedule[]>("schedules_list"),
+  saveSchedule: (edit: ScheduleEdit) => invoke<ReportSchedule>("schedule_save", { edit }),
+  /** The reports that aren't settled: being made, to look at, or not sent. */
+  runs: () => invoke<ReportRun[]>("runs_list"),
+  lookAtRun: (id: number) => invoke<RunLook>("run_look", { id }),
+  /** `sha` names the file that was looked at. `again`: they know it was sent before, or may have been. */
+  sendRun: (id: number, press: { mail: ReportMail; sha: string; again: boolean }) => invoke<ReportRun>("run_send", { id, press }),
+  makeRun: (client: number, month: string) => invoke<void>("run_make", { client, month }),
+  makeRunAgain: (id: number) => invoke<void>("run_make_again", { id }),
+  /** The open report `id`, with these edits, becomes the file of `run`. */
+  useForRun: (run: number, id: number, edits: ReportEdits) => invoke<void>("run_use", { run, id, edits }),
+  dismissRun: (id: number, undo: boolean) => invoke<ReportRun>("run_dismiss", { id, undo }),
+  markRunSent: (id: number) => invoke<void>("run_mark_sent", { id }),
+  saveRun: (id: number) => invoke<string>("run_save", { id }),
   setReportBranding: (client: number, own: boolean) => invoke<ReportBranding>("report_own_branding", { client, own }),
   setReportLogo: (client: number | null, data: string | null) => invoke<ReportLogo | null>("report_logo", { client, data }),
   /** The first page of a made-up report, with this branding when given. */
@@ -1128,6 +1182,8 @@ function useLive<T>(load: () => Promise<T>, event: string) {
 
 export const useBackups = () => useLive(api.backups, "backups-changed");
 export const useRestores = () => useLive(api.allRestores, "backups-changed");
+export const useRuns = () => useLive(api.runs, "reports-changed");
+export const useSchedules = () => useLive(api.schedules, "reports-changed");
 export const useChannels = () => useLive(api.channels, "channels-changed");
 
 const openAlerts = () => api.alerts(false);

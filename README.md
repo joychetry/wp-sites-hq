@@ -150,7 +150,9 @@ Linux notes: `docs/dev-linux.md`.
   unused media, logins, two-factor), and a monthly report per client: a PDF and
   a web page with uptime, speed, updates, security, posts, shop sales and searches,
   in plain sentences. See the pages before you save, choose what is in them, add
-  your own words, and use your logo, name and colour (or a client's own).
+  your own words, and use your logo, name and colour (or a client's own). Have one made
+  each month, look at it, and send it from your own email; after the first one it can go
+  by itself, but never twice and never with something missing.
 - **Search numbers, off by default.** Google Search Console through your own Google
   OAuth client (read-only, kept in the keychain), and AgentedSEO on sites that have
   it. Turn either on in Settings.

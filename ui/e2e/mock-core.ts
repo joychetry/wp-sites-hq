@@ -9,7 +9,7 @@ import { version } from "../package.json";
 import { ACF_FIELDS } from "./acf-fixture";
 import { vulnTitle } from "../src/format";
 import { inWindow } from "../src/fleet";
-import type { Action, Backup, BackupBusy, BackupNote, Backups, ActivityRow, Alert, AppSettings, BackupFirst, BackupKeep, BackupPlan, Channel, ChannelEdit, OpenedBackups, HandLook, Restore, Held, Rule, UpdateWindow, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
+import type { Action, Backup, BackupBusy, BackupNote, Backups, ActivityRow, Alert, AppSettings, BackupFirst, BackupKeep, BackupPlan, Channel, ChannelEdit, OpenedBackups, HandLook, Restore, Held, Rule, UpdateWindow, ReportAsk, ReportBranding, ReportEdits, ReportMail, ReportRun, ReportSchedule, ScheduleEdit, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
 
 const now = Math.floor(Date.now() / 1000);
 // Real tool names first, so the screens offer the actions a Classic Monks site has.
@@ -555,7 +555,7 @@ const post = (id: number, post_type: string, title: string, status: string, over
   },
   ...over,
 });
-let APP: AppSettings = { report_name: "Studio North", report_footer: "hello@studio-north.test", report_accent: "#1f6feb", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true }, ...NO_RULES };
+let APP: AppSettings = { report_name: "Studio North", report_footer: "hello@studio-north.test", report_accent: "#1f6feb", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true }, ...NO_RULES };
 let GSC = { on: false, client: false, connected: false };
 const product = (id: number, name: string, regular_price: string, sale_price: string, stock_status: string, stock_quantity: number | null, sku = "", type = "simple"): Product => ({
   id, name, type, status: "publish", sku, price: sale_price || regular_price, regular_price, sale_price, stock_status, manage_stock: stock_quantity != null, stock_quantity, permalink: `https://mc-a.local/product/${id}`,
@@ -1358,9 +1358,69 @@ const monthsAgo = (n: number) => {
 };
 const pastOf = (id: number, client_id: number, ago: number, days: number, here = true): PastReport => {
   const client = CLIENTS.find((c) => c.id === client_id)?.name ?? "";
-  return { id, client_id, client, month: monthsAgo(ago), sites: client_id === 1 ? 2 : 1, made_at: now - days * 86400, pdf: `/home/you/Downloads/report-${id}.pdf`, html: `/home/you/Downloads/report-${id}.html`, here };
+  return { id, client_id, client, month: monthsAgo(ago), sites: client_id === 1 ? 2 : 1, made_at: now - days * 86400, pdf: `/home/you/Downloads/report-${id}.pdf`, html: `/home/you/Downloads/report-${id}.html`, here, sent_at: null, sent_to: "" };
 };
 let PAST_REPORTS: PastReport[] = none || ["noclients", "nopast"].includes(fixture) ? [] : [pastOf(4, 2, 1, 2), pastOf(3, 1, 2, 31), pastOf(2, 2, 2, 31, false), pastOf(1, 1, 3, 62)];
+
+// Reports made each month: every state with ?fixture=rep, one client with rep-one, 40 with rep-40, and
+// rep-none (no schedule), rep-loading, rep-error, rep-no-mail (no email account), rep-gone (the file was changed).
+const rep = fixture.startsWith("rep");
+if (rep && fixture !== "rep-no-mail") CHANNELS = [place(1, "email", { settings: { ...place(1, "email").settings, host: "smtp.studio-north.test", port: 465, user: "maya", from: "maya@studio-north.test", to: ["maya@studio-north.test"] } })];
+const REP_CLIENTS = ["Corner Bakery", "Studio North", "Lindqvist Joinery", "Harbour Dental", "Maple Street Yoga", "Old Mill Brewery", "Van der Berg & Zonen Installatietechniek Noord-Holland"];
+if (fixture === "rep") CLIENTS = REP_CLIENTS.map((name, i) => ({ id: i + 1, name, email: `anna@${name.toLowerCase().replace(/[^a-z]+/g, "")}.test`, notes: "" }));
+if (fixture === "rep-40") CLIENTS = Array.from({ length: 40 }, (_, i) => ({ id: i + 1, name: `${REP_CLIENTS[i % 7]} ${i + 1}`, email: `client${i + 1}@example.test`, notes: "" }));
+const firstOfNext = () => {
+  const d = new Date();
+  return Math.floor(new Date(d.getFullYear(), d.getMonth() + 1, 1, 9).getTime() / 1000);
+};
+const planned = rep && !["rep-none", "rep-no-mail"].includes(fixture);
+const SUBJECT = "Website report for {month}";
+const MESSAGE = "Hi,\n\nHere is the website report for {month}. Reply to this email if you have questions.\n\n{business}";
+let SCHEDULES: Map<number, Partial<ReportSchedule>> = new Map(
+  planned ? CLIENTS.map((c) => [c.id, { saved: true, on: c.id !== 6, reviewed: c.id !== 2, send: c.id === 4, channel_id: 1, last_sent: c.id === 2 ? null : now - 31 * 86400, missed: c.id === 3 && fixture === "rep" ? [monthsAgo(2), monthsAgo(3)] : [] }]) : [],
+);
+const scheduleOf = (c: Client): ReportSchedule => {
+  const s = SCHEDULES.get(c.id);
+  const on = s?.on ?? false;
+  return {
+    client_id: c.id, client: c.name, email: c.email, sites: rep ? 1 + (c.id % 3) : sites.filter((x) => x.client_id === c.id).length, saved: false, day: 1, hour: 9, send: false, channel_id: null,
+    mail: { to: c.email ? [c.email] : [], copy: true, subject: SUBJECT, message: MESSAGE }, reviewed: false, business: BRAND.name, missed: [], last_sent: null, ...s,
+    on, next: on ? { month: monthsAgo(0), at: firstOfNext() } : null, last_month: RUNS.some((r) => r.client_id === c.id && r.month === monthsAgo(1)) ? null : monthsAgo(1),
+  };
+};
+const runOf = (id: number, state: ReportRun["state"], over: Partial<ReportRun> = {}): ReportRun => ({
+  id, client_id: id, client: CLIENTS.find((c) => c.id === id)?.name ?? "", month: monthsAgo(1), state, goes: false, report_id: state === "making" ? null : id, holes: [], message: "", next_at: null, made_at: now - 3600, sent_at: null, sent_to: "", maybe_at: null, ...over,
+});
+let RUNS: ReportRun[] =
+  fixture === "rep"
+    ? [
+        runOf(1, "ready"),
+        runOf(2, "ready", { holes: ["Studio North needs you to sign in again.", "Studio North wasn't checked for 3 days in November."] }),
+        runOf(3, "unsure", { message: "WP Sites HQ stopped while sending. Look in your Sent folder or ask the client.", maybe_at: now - 1800 }),
+        runOf(4, "failed", { message: "The mail server refused the address anna@harbourdental.test." }),
+        runOf(5, "failed", { goes: true, message: "smtp.studio-north.test didn't take the message.", next_at: now + 3000 }),
+        runOf(6, "making", { message: "Waits until this computer is online." }),
+        runOf(7, "failed", { report_id: null, message: "The database is busy." }),
+      ]
+    : fixture === "rep-40"
+      ? CLIENTS.map((c) => runOf(c.id, "ready", c.id % 9 === 0 ? { holes: ["The shop is down."] } : {}))
+      : ["rep-one", "rep-gone"].includes(fixture)
+        ? [runOf(1, "ready")]
+        : fixture === "rep-again"
+          ? [runOf(1, "ready", { sent_at: now - 5 * 86400, sent_to: "rosa@corner-bakery.test" })]
+          : [];
+const mailOf = (r: ReportRun): ReportMail => {
+  const s = scheduleOf(CLIENTS.find((c) => c.id === r.client_id)!);
+  const [y, m] = r.month.split("-").map(Number);
+  const month = new Date(y, m - 1, 1).toLocaleString("en-GB", { month: "long", year: "numeric" });
+  const put = (t: string) => t.replace("{month}", month).replace("{business}", s.business);
+  return { ...s.mail, subject: put(s.mail.subject), message: put(s.mail.message) };
+};
+const runTo = (id: number, over: Partial<ReportRun>) => {
+  RUNS = RUNS.map((r) => (r.id === id ? { ...r, ...over } : r));
+  setTimeout(changed);
+  return RUNS.find((r) => r.id === id)!;
+};
 
 export async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   const id = args.id as number;
@@ -1763,9 +1823,54 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       const [y, m] = ask.month.split("-").map(Number);
       const month = new Date(y, m - 1, 1).toLocaleString("en", { month: "long" }).toLowerCase();
       const file = `/home/you/${args.documents ? "Documents" : "Downloads"}/${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${month}-${y}`;
-      PAST_REPORTS = [{ id: 100 + PAST_REPORTS.length, client_id: ask.client_id, client: client ?? "", month: ask.month, sites: own.length, made_at: now, pdf: `${file}.pdf`, html: `${file}.html`, here: true }, ...PAST_REPORTS];
+      PAST_REPORTS = [{ id: 100 + PAST_REPORTS.length, client_id: ask.client_id, client: client ?? "", month: ask.month, sites: own.length, made_at: now, pdf: `${file}.pdf`, html: `${file}.html`, here: true, sent_at: null, sent_to: "" }, ...PAST_REPORTS];
       return r({ id: PAST_REPORTS[0].id, pdf: `${file}.pdf`, html: `${file}.html` });
     }
+    case "runs_list":
+      if (fixture === "rep-loading") return new Promise<T>(() => {});
+      if (fixture === "rep-error") throw "The database is busy.";
+      return r(RUNS.filter((x) => x.state !== "sent" && x.state !== "dismissed"));
+    case "schedules_list":
+      return r(CLIENTS.map(scheduleOf));
+    case "schedule_save": {
+      const e = args.edit as ScheduleEdit;
+      await new Promise((ok) => setTimeout(ok, 200));
+      const was = SCHEDULES.get(e.client_id);
+      SCHEDULES = new Map(SCHEDULES).set(e.client_id, { ...was, ...e, saved: true, send: e.send && !!was?.reviewed });
+      setTimeout(changed);
+      return r(scheduleOf(CLIENTS.find((c) => c.id === e.client_id)!));
+    }
+    case "run_look": {
+      if (fixture === "rep-gone") throw "The file was changed or moved. Make it again.";
+      const run = RUNS.find((x) => x.id === id)!;
+      const pages = await Promise.all(["1 #2743b8", "2", "3"].map((page) => invoke<string>("report_page", { page })));
+      return r({ run, pages, summary: ["Both sites were up for 99.92% of the 16,944 checks we made in November."], sha: "a1", mail: mailOf(run), from: "maya@studio-north.test", stops: null });
+    }
+    case "run_send": {
+      await new Promise((ok) => setTimeout(ok, 300));
+      const { mail } = args.press as { mail: ReportMail };
+      return r(runTo(id, { state: "sent", sent_at: now, sent_to: mail.to.join(", ") }));
+    }
+    case "run_make": {
+      const month = String(args.month);
+      const client = args.client as number;
+      const s = SCHEDULES.get(client);
+      SCHEDULES = new Map(SCHEDULES).set(client, { ...s, missed: (s?.missed ?? []).filter((m) => m !== month) });
+      RUNS = [...RUNS.filter((x) => x.client_id !== client || x.month !== month), { ...runOf(100 + RUNS.length, "making"), client_id: client, client: CLIENTS.find((c) => c.id === client)!.name, month }];
+      setTimeout(changed);
+      return r(null);
+    }
+    case "run_make_again":
+    case "run_use":
+      runTo((args.run as number) ?? id, cmd === "run_use" ? { state: "ready", holes: [] } : { state: "making", report_id: null, holes: [], message: "" });
+      return r(null);
+    case "run_dismiss":
+      return r(runTo(id, { state: args.undo ? "ready" : "dismissed" }));
+    case "run_mark_sent":
+      runTo(id, { state: "sent", sent_at: now });
+      return r(null);
+    case "run_save":
+      return r("/home/you/Downloads/corner-bakery-november-2026.pdf");
     case "reports_list":
       return r(PAST_REPORTS);
     case "report_own_branding":

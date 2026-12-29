@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Overview: what needs you across your sites. The summary sentence is
 // the page head's line; here are the stat cards, the fixes, your sites, the latest changes and versions.
-import { ago, api, neverSignedIn, noteOf, noTools, signInWord, siteStatus, slow, type Entry, type Job, type Monitor, type SecurityReport, type Site, type SiteInventory, useInventory } from "../api";
+import { ago, api, neverSignedIn, noteOf, noTools, signInWord, siteStatus, slow, type Entry, type Job, type Monitor, type ReportRun, type SecurityReport, type Site, type SiteInventory, useInventory } from "../api";
 import { useEffect, useState, type ReactNode } from "react";
 import { listen } from "../core";
 import { Button, Glyph, Status, type GlyphName } from "../components/ui";
@@ -15,6 +15,7 @@ import { toolLabel } from "./ClassicMonks";
 import { attention, endings, securityFixes, toFix } from "../fleet";
 import { Page } from "../components/page";
 import { dayTime, speed, vulnTitle } from "../format";
+import { monthOf, runWords } from "../reportruns";
 
 export { attention, summary } from "../fleet";
 
@@ -45,6 +46,8 @@ type Props = {
   plans?: Job[];
   reports?: SecurityReport[];
   monitors?: Monitor[];
+  /** Client reports that wait for a person. */
+  toReview?: ReportRun[];
   onOpen: (id: number) => void;
   onCheck: (s: Site) => Promise<void>;
   onSignInAgain: (id: number) => void;
@@ -53,7 +56,7 @@ type Props = {
   onDemo?: () => void;
   onSetup?: (to: SetupGo) => void;
   /** Opens another part of the app, for the fixes. */
-  onGo?: (section: "Updates" | "AI" | "Sites" | "Security" | "Monitoring" | "Activity") => void;
+  onGo?: (section: "Updates" | "AI" | "Sites" | "Security" | "Monitoring" | "Activity" | "Reports") => void;
   /** The latest changes to show instead of reading them: Welcome draws this page with made-up ones. */
   feed?: Entry[];
 };
@@ -223,7 +226,7 @@ function Latest({ rows, error, inventory, onGo }: { rows: Entry[] | null; error:
 const pct = (n: number | null | undefined) => (n == null ? "Not known" : `${n >= 99.95 || n === 0 ? n.toFixed(0) : n.toFixed(2)}%`);
 const SHOW_SITES = 8;
 
-export function Overview({ sites, waiting = [], plans = [], reports = [], monitors = [], onOpen, onCheck, onSignInAgain, onAdd, onDemo, onSetup, onGo, feed }: Props) {
+export function Overview({ sites, waiting = [], plans = [], reports = [], monitors = [], toReview = [], onOpen, onCheck, onSignInAgain, onAdd, onDemo, onSetup, onGo, feed }: Props) {
   const tone = (t: string) => sites.filter((s) => siteStatus(s).tone === t).length;
   const cm = sites.filter((s) => s.mode === "classic_monks").length;
   const approvals = sites.reduce((n, s) => n + (Number(s.capabilities.pending_approvals) || 0), 0);
@@ -250,7 +253,7 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
   const security = securityFixes(scanned);
   const fixIn = (v: (typeof vulns)[number]) => (v.kind === "wordpress" ? v.todo : v.fixed_in ? `Fixed in ${v.fixed_in}.` : "");
   const ending = endings(sites, monitors);
-  const fixes = toFix(needs.length, ending.length, vulns.length, live.length, waiting.length);
+  const fixes = toFix(needs.length, ending.length, vulns.length, live.length, waiting.length, toReview.length);
   const { at, demo } = useStart();
   const setup = onSetup && !at.hidden && !demo && <SetupList sites={sites} onGo={onSetup} />;
   if (sites.length === 0)
@@ -410,6 +413,20 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
                   }
                 >
                   {live.length === 1 ? `Asked ${ago(live[0].created_at)}. ` : ""}Nothing runs until you confirm.
+                </Fix>
+              )}
+              {toReview.length > 0 && onGo && (
+                <Fix
+                  icon="file"
+                  tone=""
+                  title={toReview.length === 1 ? `${toReview[0].client}'s report for ${monthOf(toReview[0].month)}` : `${toReview.length} client reports wait for you`}
+                  action={
+                    <Button arrow small onClick={() => onGo("Reports")}>
+                      Open Reports
+                    </Button>
+                  }
+                >
+                  {toReview.length === 1 ? runWords(toReview[0]) : "Look at each one, then send it."}
                 </Fix>
               )}
               {waiting.length > 0 && onGo && (

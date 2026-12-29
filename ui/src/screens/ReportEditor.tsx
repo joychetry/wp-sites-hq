@@ -35,6 +35,8 @@ type Props = {
   onSaved: () => void;
   onBack: () => void;
   onSecurity: () => void;
+  /** It is changed before it is sent: the button makes this the file of that report. */
+  run?: { id: number; onUsed: () => void };
 };
 
 /**
@@ -127,7 +129,7 @@ function useReport(ask: ReportAsk, again: number | null) {
   return { open, setOpen, error, edits, drawn, pages, reading, load, edit, settle };
 }
 
-export function ReportEditor({ ask, again, name, sites, onHead, onSaved, onBack, onSecurity }: Props) {
+export function ReportEditor({ ask, again, name, sites, onHead, onSaved, onBack, onSecurity, run }: Props) {
   const r = useReport(ask, again);
   const { open, edits, drawn, pages } = r;
   const [panel, setPanel] = useState<"contents" | "words" | "brand">("contents");
@@ -161,6 +163,18 @@ export function ReportEditor({ ask, again, name, sites, onHead, onSaved, onBack,
       setSaving(false);
     }
   };
+  const use = async () => {
+    if (!open || !edits || !run) return;
+    setSaving(true);
+    try {
+      await r.settle();
+      await api.useForRun(run.id, open.id, edits);
+      run.onUsed();
+    } catch (e) {
+      fail(e);
+      setSaving(false);
+    }
+  };
   const retry = async () => {
     setRetrying(true);
     const o = await r.load();
@@ -189,9 +203,15 @@ export function ReportEditor({ ask, again, name, sites, onHead, onSaved, onBack,
             />
           </>
         )}
-        <Button kind="primary" disc="download" disabled={!ready || saving} onClick={() => save()}>
-          {saving ? "Saving…" : saved ? "Save again" : "Save as PDF"}
-        </Button>
+        {run ? (
+          <Button kind="primary" arrow disabled={!ready || saving} onClick={use}>
+            {saving ? "Making the file…" : "Use this report"}
+          </Button>
+        ) : (
+          <Button kind="primary" disc="download" disabled={!ready || saving} onClick={() => save()}>
+            {saving ? "Saving…" : saved ? "Save again" : "Save as PDF"}
+          </Button>
+        )}
       </HeadActions>
       <Preview month={month} letter={!!edits?.choices.letter} pages={pages} drawn={drawn}>
         {!ready && <Reading own={own} month={month} reading={r.reading} error={r.error} onRetry={r.load} done={!!open} />}
@@ -250,7 +270,7 @@ export function ReportEditor({ ask, again, name, sites, onHead, onSaved, onBack,
 }
 
 /** The pages as they will be saved. Each keeps its size while its picture changes, so nothing jumps. */
-function Preview({ month, letter, pages, drawn, children }: { month: string; letter: boolean; pages: string[]; drawn: DrawnReport | null; children: React.ReactNode }) {
+export function Preview({ month, letter, pages, drawn, children }: { month: string; letter: boolean; pages: string[]; drawn: Pick<DrawnReport, "summary"> | null; children?: React.ReactNode }) {
   const [zoom, setZoom] = useState<"fit" | "100">("fit");
   const [at, setAt] = useState(0);
   const box = useRef<HTMLDivElement>(null);

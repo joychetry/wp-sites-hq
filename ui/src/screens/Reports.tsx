@@ -3,7 +3,7 @@
 // (screens/ReportEditor.tsx).
 import "../styles/screens/reports.css";
 import { useEffect, useState } from "react";
-import { api, type Client, type PastReport, type ReportAsk, type Site } from "../api";
+import { api, useRuns, useSchedules, type Client, type PastReport, type ReportAsk, type ReportRun, type Site } from "../api";
 import { DateInput, Tabs } from "../components/controls";
 import { AddSiteButton, Button, Status } from "../components/ui";
 import { SiteTile } from "../components/SiteTile";
@@ -11,7 +11,9 @@ import { Empty, Skeleton, toast } from "../components/feedback";
 import { Page } from "../components/page";
 import { Sheet } from "../components/Sheet";
 import { day, dayTime, month as monthName } from "../format";
+import { needsYou } from "../reportruns";
 import { ReportEditor } from "./ReportEditor";
+import { ReviewSheet, ScheduleSheet, ToReview } from "./ReportRuns";
 
 /** What the page head says while a report is open (App.tsx). */
 export type ReportHead = { title: string; about: string; back: () => void };
@@ -22,12 +24,21 @@ export const lastMonth = (now = new Date()) => ym(new Date(now.getFullYear(), no
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 const fail = (e: unknown) => toast(String(e), { tone: "danger" });
 
-type Making = { ask: ReportAsk; again: number | null; name: string; from: string };
+type Making = { ask: ReportAsk; again: number | null; name: string; from: string; run?: ReportRun };
 
-export function Reports({ sites, onHead, onAdd, onClients, onSecurity }: { sites: Site[]; onHead: (h: ReportHead | null) => void; onAdd: () => void; onClients: () => void; onSecurity: () => void }) {
+export function Reports({ sites, onHead, onAdd, onClients, onSecurity, onSettings }: { sites: Site[]; onHead: (h: ReportHead | null) => void; onAdd: () => void; onClients: () => void; onSecurity: () => void; onSettings: () => void }) {
   const [clients, setClients] = useState<Client[] | null>(null);
   const [past, setPast] = useState<PastReport[]>([]);
-  const [tab, setTab] = useState<"make" | "past">("make");
+  const runs = useRuns();
+  const schedules = useSchedules();
+  const waits = (runs.data ?? []).filter(needsYou).length;
+  // Opens where something waits; from then on the person chooses.
+  const [picked, setTab] = useState<"review" | "make" | "past" | null>(null);
+  const [first, setFirst] = useState<"review" | "make" | null>(null);
+  if (!first && (runs.data || runs.error)) setFirst(waits ? "review" : "make");
+  const tab = picked ?? first ?? "make";
+  const [looking, setLooking] = useState<ReportRun | null>(null);
+  const [planning, setPlanning] = useState<{ client: number | null } | null>(null);
   const [month, setMonth] = useState(lastMonth());
   const [picking, setPicking] = useState(false);
   const [making, setMaking] = useState<Making | null>(null);
@@ -48,6 +59,16 @@ export function Reports({ sites, onHead, onAdd, onClients, onSecurity }: { sites
         onHead={onHead}
         onSaved={reload}
         onSecurity={onSecurity}
+        run={
+          making.run && {
+            id: making.run.id,
+            // Changed, so it is another file: it is shown before it can be sent.
+            onUsed: () => {
+              setMaking(null);
+              setLooking(making.run!);
+            },
+          }
+        }
         onBack={() => {
           setMaking(null);
           // Back to the button that opened it.
@@ -86,11 +107,27 @@ export function Reports({ sites, onHead, onAdd, onClients, onSecurity }: { sites
       value={tab}
       onChange={setTab}
       tabs={[
+        { id: "review", label: "To review", count: waits || undefined },
         { id: "make", label: "Make reports" },
         { id: "past", label: "Past reports" },
       ]}
     />
   );
+  const change = (r: ReportRun) => {
+    setLooking(null);
+    setMaking({ ask: { client_id: r.client_id, site_ids: [], month: r.month, zone: Intl.DateTimeFormat().resolvedOptions().timeZone ?? "" }, name: r.client, from: "rp-tab-review", again: null, run: r });
+  };
+  if (tab === "review" && clients.length > 0)
+    return (
+      <Page>
+        {tabs}
+        <div className="stack" role="tabpanel" id="rp-panel" aria-labelledby="rp-tab-review">
+          <ToReview runs={runs} schedules={schedules} onLook={setLooking} onChange={change} onSchedule={(client) => setPlanning({ client })} />
+        </div>
+        {looking && <ReviewSheet run={looking} onClose={() => setLooking(null)} onChange={change} onSettings={onSettings} />}
+        {planning && schedules.data && <ScheduleSheet schedules={schedules.data} client={planning.client} onClose={() => setPlanning(null)} onSettings={onSettings} />}
+      </Page>
+    );
   if (tab === "past")
     return (
       <Page>
@@ -143,7 +180,14 @@ export function Reports({ sites, onHead, onAdd, onClients, onSecurity }: { sites
                           </td>
                           <td>{ofMonth(p.month)}</td>
                           <td className="r">{p.sites}</td>
-                          <td>{p.here ? dayTime(p.made_at) : <Status tone="warning">File moved or deleted</Status>}</td>
+                          <td>
+                            {p.here ? dayTime(p.made_at) : <Status tone="warning">File moved or deleted</Status>}
+                            {p.sent_at && (
+                              <small className="rp-sent" data-tip={p.sent_to || undefined}>
+                                Sent {day(p.sent_at)}
+                              </small>
+                            )}
+                          </td>
                           <td className="act">
                             <div className="rowacts">
                               {p.here && (

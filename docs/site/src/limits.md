@@ -26,6 +26,18 @@ Honest limits of a desktop app, and of this first beta:
 - **A notice about a site going down comes about a minute after the first failed
   check.** A failed check is tried again twice first, so one lost connection is
   never called downtime.
+- **Monthly reports are made and sent only while the app runs** on this computer. If it was off
+  that day, the newest one is made the next time it runs; older ones are named as missed and
+  you can make them yourself.
+- **"Not sure it was sent" needs you.** If the app or the connection ends in the middle of
+  sending a report, nobody here can know whether it arrived. It is never sent again by
+  itself: look in your Sent folder or ask the client, then mark it as sent or send it again.
+- **Don't use a copy of the app's data folder on two computers.** Each copy knows only what it
+  sent itself, so a client could get the same report from both.
+- **A report is mailed up to 10 MB.** Many mailboxes refuse more. Save a larger one and share
+  it another way.
+- **"Sent" means that your mail server took it.** A mailbox that doesn't exist, or a spam filter,
+  shows only in your own inbox, as a message from the mail server.
 - **A report can only say what was measured.** Uptime and speed come from this
   computer's checks, so a month it was mostly off has gaps, and the report shows
   them. Months from before this version have what was still kept: at most the last
