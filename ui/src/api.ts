@@ -840,6 +840,18 @@ export type Activity = { rows: ActivityRow[]; total: number; page: number; pages
 /** `input` is the tool's arguments; `preview` the site's view of its target (a post's title, a user's name), when the tool has one. */
 export type Approval = { id: number; tool: string; who: string; time: string; expires_in: number; input?: Record<string, unknown> | null; preview?: Record<string, unknown> | null };
 
+/** One of Classic Monks Pro's lists on a site (crates/core/src/site_tools.rs). Never saved. Each row's `id` works
+ * for one change: the list is read again after it. `off`: that part of Pro is turned off there. */
+export type SiteList<T> = { rows: T[]; total: number | null; off: string | null };
+export type LinkRow = { id: number; url: string; page: string; code: number; error: string; warning: boolean; checked: string };
+export type EmailRow = { id: number; to: string; subject: string; status: string; error: string; at: string; can_send: boolean };
+export type EmailList = SiteList<EmailRow> & { sent_rate: number | null };
+export type TaskRow = { id: number; hook: string; args: string; at: number; schedule: string; interval: number; late: boolean };
+export type TaskList = SiteList<TaskRow> & { stuck: boolean };
+export type SnippetRow = { file: string; name: string; description: string; kind: string; on: boolean; runs: string };
+/** `undo` takes it back, when the site logged the change for certain. */
+export type ToolChange = { places: number; undo: number | null };
+
 // Reads a page asks for first, started early (a nav item's hover or focus, or when the app is idle) by `warm`.
 // Each warmed answer is used once, within 30 s; any change made from here, or any change the core reports,
 // drops them all, so a screen never shows an answer older than the last change.
@@ -1020,6 +1032,20 @@ export const api = {
   setSetting: (id: number, name: string, value: unknown, label?: string) => invoke<number | null>("cm_set_setting", { id, name, value, label }),
   activity: (id: number, page: number) => invoke<Activity>("cm_activity", { id, page }),
   undo: (id: number, row: number) => invoke<void>("cm_undo", { id, row }),
+  // The Site tools page. Plain calls: nothing of these lists waits in `warmed`.
+  linksList: (site: number, warnings: boolean, offset: number) => invoke<SiteList<LinkRow>>("links_list", { site, warnings, offset }),
+  replaceLink: (id: number, newUrl: string) => invoke<ToolChange>("link_replace", { id, newUrl }),
+  undoLink: (undo: number) => invoke<void>("link_undo", { undo }),
+  /** How many broken links the page has now. */
+  rescanLinks: (id: number) => invoke<number>("links_rescan", { id }),
+  emailsList: (site: number, status: string, search: string) => invoke<EmailList>("emails_list", { site, status, search }),
+  resendEmail: (id: number) => invoke<void>("email_resend", { id }),
+  tasksList: (site: number, search: string) => invoke<TaskList>("tasks_list", { site, search }),
+  runTask: (id: number) => invoke<void>("task_run", { id }),
+  deleteTask: (id: number) => invoke<ToolChange>("task_delete", { id }),
+  undoTask: (undo: number) => invoke<void>("task_undo", { undo }),
+  snippetsList: (site: number, search: string) => invoke<SiteList<SnippetRow>>("snippets_list", { site, search }),
+  siteToolsLeft: () => invoke<void>("site_tools_left"),
   approvals: (id: number) => invoke<Approval[]>("cm_approvals", { id }),
   openApproval: (id: number, op: number) => invoke<void>("cm_approval_open", { id, op }),
   agentAccessOn: (id: number) => invoke<Site>("agent_access_on", { id }),
@@ -1126,7 +1152,7 @@ export const api = {
 };
 
 // Any change made from here drops the warmed reads (see `warm`).
-const CHANGES = /^(add|cancel|run|connect|download|signInAgain|remove|check|set|refresh|scan|start|create|edit|trash|restore|untrash|save|upload|replace|stop|update|import|delete|send|moderate|reply|undo|agentAccess|confirm|decline|stage|make|gsc[A-Z])/;
+const CHANGES = /^(add|cancel|run|connect|download|signInAgain|remove|check|set|refresh|scan|start|create|edit|trash|restore|untrash|save|upload|replace|stop|update|import|delete|send|resend|rescan|moderate|reply|undo|agentAccess|confirm|decline|stage|make|gsc[A-Z])/;
 for (const [name, f] of Object.entries(api) as [keyof typeof api, (...a: never[]) => unknown][])
   if (CHANGES.test(name)) (api as Record<string, unknown>)[name] = (...a: never[]) => (cool(), f(...a));
 
@@ -1463,6 +1489,13 @@ export function oldPlugin(s: Site): boolean {
  * A Classic Monks from before the shared connector doesn't say which. */
 export function pluginName(s: Site): string {
   return hostName((s.capabilities.plugin as Host | undefined)?.name) ?? "Classic Monks";
+}
+
+/** Classic Monks Pro is on the site, whether or not it is the plugin running the connector there. */
+export function hasPro(s: Site): boolean {
+  const c = s.capabilities.connector as { hosts?: Host[] } | undefined;
+  const hosts = Array.isArray(c?.hosts) ? c.hosts : [];
+  return s.mode === "classic_monks" && [pluginName(s), ...hosts.map((h) => h.name)].includes("Classic Monks Pro");
 }
 
 /** "Classic Monks Pro 2.6.0, connector 1.1.0", and the other plugins on the site that carry the

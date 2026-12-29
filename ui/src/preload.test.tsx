@@ -72,8 +72,8 @@ test("after the first paint the next pages load one per idle moment", () => {
   try {
     const stop = prefetchIdle("Overview");
     expect(queued).toHaveLength(1);
-    // Sites, Updates, Plugins, Content, Media, Users, Comments, Classic Monks, Monitoring, Security, Backups, then Clients.
-    for (let i = 0; i < 12; i++) queued.shift()!();
+    // Sites, Updates, Plugins, Content, Media, Users, Comments, Classic Monks, Site tools, Monitoring, Security, Backups, then Clients.
+    for (let i = 0; i < 13; i++) queued.shift()!();
     expect(calls("clients_list")).toBe(1);
     expect(queued).toHaveLength(1);
     stop();

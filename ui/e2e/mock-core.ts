@@ -10,6 +10,7 @@ import SHOT_NO_MENU from "../../crates/core/tests/pictures/no-menu.png?inline";
 import { FIRST_STOPS, firstOf, firstSite, readList } from "./mock-first";
 import { version } from "../package.json";
 import { ACF_FIELDS } from "./acf-fixture";
+import { PRO_TOOLS, proSites, siteTools } from "./site-tools-fixture";
 import { vulnTitle } from "../src/format";
 import { inWindow } from "../src/fleet";
 import type { Action, Backup, BackupBusy, BackupNote, Backups, ActivityRow, Alert, AppSettings, BackupFirst, BackupKeep, BackupPlan, Channel, ChannelEdit, OpenedBackups, HandLook, Restore, Held, Rule, UpdateWindow, ReportAsk, ReportBranding, ReportEdits, ReportMail, ReportRun, ReportSchedule, ScheduleEdit, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Kept, Media, Monitor, PicturePage, SitePictures, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
@@ -73,6 +74,7 @@ const TOOLS = [
   "list-products",
   "get-store-overview",
   "update-products",
+  ...PRO_TOOLS,
 ];
 const ABILITIES = [...TOOLS, ...Array(184 - TOOLS.length).fill("x")];
 const fixture = new URLSearchParams(location.search).get("fixture") ?? "fleet";
@@ -180,7 +182,7 @@ const FLEET: Site[] = [
 const first = firstSite(fixture, site({}), fixture === "ob-long" ? "Bäckerei und Konditorei Süßkind-Oberhauser am Marktplatz in Garmisch-Partenkirchen" : fixture === "ob-arabic" ? "مخبز الزاوية للخبز والحلويات" : undefined);
 let AT = firstOf(fixture);
 const later = fixture === "ob-done" || AT.site_id !== null;
-let sites: Site[] = fixture === "empty" || (fixture.startsWith("ob-") && !later) ? [] : fixture.startsWith("ob-") ? [first.site] : fixture === "first" ? [{ ...FLEET[0] }] : FLEET.map((s) => ({ ...s }));
+let sites: Site[] = fixture === "empty" || (fixture.startsWith("ob-") && !later) ? [] : fixture.startsWith("ob-") ? [first.site] : fixture === "first" ? [{ ...FLEET[0] }] : proSites(FLEET.map((s) => ({ ...s })), fixture);
 
 let BUNDLES: Bundle[] = none ? [] : [
   { id: 1, name: "New shop", plugins: [{ source: "woocommerce", name: "WooCommerce" }, { source: "wordpress-seo", name: "Yoast SEO" }, { source: "wp-mail-smtp", name: "" }] },
@@ -1485,6 +1487,8 @@ const runTo = (id: number, over: Partial<ReportRun>) => {
 export async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   const id = args.id as number;
   const r = (v: unknown) => v as T;
+  const pro = siteTools(cmd, args, sites, fixture);
+  if (pro) return (await pro) as T;
   switch (cmd) {
     case "onboarding_get":
       return r({ ...AT });

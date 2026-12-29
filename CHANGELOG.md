@@ -62,6 +62,11 @@ All notable changes to WP Sites HQ. The format follows
 - **Compare** shows both pictures side by side, one over the other with a line to drag, or with the changed parts outlined. From there you can open the page, or put the earlier version back if the site kept one. The app never undoes an update because of a picture.
 - When updates ran by themselves in an update window and a site looks different, Alerts says so. The kind belongs to **Updates** where you choose what goes to email, Slack, Discord or Telegram, and has its own switch under **Notices**.
 - The pictures stay on this computer for 30 days, 500 MB at most. Settings has a switch, the browser it uses, the room they take, and **Delete the pictures**. AI apps read only the words for a plan, never a picture.
+- **Site tools.** Broken links, emails, scheduled tasks and code snippets from every site with Classic Monks Pro, in one place. Search them, or pick one site. A line says which sites aren't listed and why.
+- **Replace a broken link** on a page, with Undo, or have the page checked again. Links that refuse a site's check but may work for people are apart, under **Maybe**.
+- **Send a failed email again** from the site's own log, after a question. Two clicks send one. If the site doesn't answer, the app says so and never repeats it by itself. Nothing of an email log is saved on this computer.
+- **Run or delete a scheduled task.** A deleted one can be put back as it was. Tasks that are late by the site's own clock are marked, and the app says when a site's tasks don't run.
+- **Code snippets** are listed with where they run, and open in the site's Code Manager. The app never reads or changes their code.
 - Reports are PDFs people can search, copy from and use with a screen reader, on A4 or US Letter. Names in any writing show as they are: before, letters outside Western European ones became question marks.
 - Every plugin, theme and WordPress update is now checked, on more than the home page. Under Sites, add up to five pages to check on each site, such as the shop and checkout. They are loaded before and after each update. If one breaks, the plugin or theme is put back, and it is called rolled back only after the page was loaded again and works. Putting a version back needs connector 1.1.0 on the site (or, for plugins, Classic Monks Pro); update the plugin on your sites first.
 - Put a theme back to the version from before its last update, under Themes.
@@ -69,6 +74,7 @@ All notable changes to WP Sites HQ. The format follows
 - If WP Sites HQ closes during a job, the next start says which changes were never sent, and looks at the site to say what a half-finished one left behind.
 
 ### Changes
+- Searching the settings of Classic Monks says "1 setting matches".
 - A site from a list that was never signed in says "Sign in", not "Sign in again".
 - The first window fits a 1280 by 720 screen.
 - `wpshq doctor <address>` now also checks WordPress, the REST API, the plugin and its sign-in page, and fails when the address isn't a WordPress site it can connect.

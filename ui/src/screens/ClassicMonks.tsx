@@ -63,21 +63,27 @@ const suffix = (s: Site) => (cmBlocked(s) ? " (can't change here)" : "");
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // shortcut: the next ClassicMonks opens on this site's waiting changes (set by the AI page's link), upgrade to App state if more pages need it.
+// `search`: on this site's settings instead, with these words looked for (Site tools' "Open its settings").
 let start: number | null = null;
+let search = "";
 export const showApprovals = (siteId: number) => {
-  start = siteId;
+  [start, search] = [siteId, ""];
+};
+export const showSetting = (siteId: number, words: string) => {
+  [start, search] = [siteId, words];
 };
 
 export function ClassicMonks({ sites, onAi }: { sites: Site[]; onAi?: () => void }) {
   const [initial] = useState(() => (sites.some((s) => s.id === start) ? start : null));
+  const [words] = useState(() => (initial != null ? search : ""));
   useEffect(() => {
-    start = null;
+    [start, search] = [null, ""];
   }, []);
   const [siteId, setSiteId] = useState<number | null>(() => initial ?? firstCm(sites));
   const site = sites.find((s) => s.id === siteId) ?? sites.find((s) => s.id === firstCm(sites)) ?? null;
   const { inventory } = useInventory();
   const blocked = site ? cmBlocked(site, inventory?.get(site.id)?.inventory) : null;
-  const [open, setOpen] = useState<Open>(initial != null ? "approvals" : null);
+  const [open, setOpen] = useState<Open>(initial != null && !words ? "approvals" : null);
   // Bumped after an undo so the controls read the site again.
   const [round, setRound] = useState(0);
   const [logged, setLogged] = useState(0);
@@ -163,7 +169,7 @@ export function ClassicMonks({ sites, onAi }: { sites: Site[]; onAi?: () => void
       {blocked || !site ? (
         <section className="card">{site && blocked && <Blocked site={site} reason={blocked} title={site.sign_in_again ? undefined : `Classic Monks can't be changed on ${site.name}`} />}</section>
       ) : hasTool(site, "get-features") ? (
-        <ControlsView key={site.id} site={site} onDone={setDone} round={round} />
+        <ControlsView key={site.id} site={site} onDone={setDone} round={round} words={site.id === initial ? words : ""} />
       ) : hasTool(site, "get-404-report") ? (
         <Reports key={site.id} site={site} />
       ) : (
@@ -240,11 +246,11 @@ const LOGS = "subtab-logs";
 /** Unsaved changes by name: a switch's new state, or a setting's typed value. */
 type Edits = Record<string, boolean | string>;
 
-function ControlsView({ site, onDone, round }: Part) {
+function ControlsView({ site, onDone, round, words: first = "" }: Part & { words?: string }) {
   const { data, error, load } = useRead<Controls>(() => api.controls(site.id), [site.id, round]);
   const [tabKey, setTabKey] = useState("");
   const [subKey, setSubKey] = useState("");
-  const [typed, setTyped] = useState("");
+  const [typed, setTyped] = useState(first);
   const [edits, setEdits] = useState<Edits>({});
   const [saving, setSaving] = useState(false);
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
@@ -369,7 +375,7 @@ function ControlsView({ site, onDone, round }: Part) {
             ) : (
               <>
                 <h2 className="cm-title" role="status">
-                  {plural(found.reduce((n, c) => n + c.toggles.length + c.settings.length, 0), "setting")} match “{typed.trim()}”
+                  {plural(found.reduce((n, c) => n + c.toggles.length + c.settings.length, 0), "setting matches", "settings match")} “{typed.trim()}”
                 </h2>
                 {found.map(card)}
               </>

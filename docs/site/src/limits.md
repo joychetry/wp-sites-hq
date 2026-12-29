@@ -51,8 +51,20 @@ Honest limits of a desktop app, and of this first beta:
   and the app then says "Not rated" instead of guessing. A version it doesn't know,
   such as a beta, can't be compared: Security says so and doesn't call the site clear.
 - **The demo sites are only a look around.** Nothing can be run on them, and Content,
-  Media, Users, Comments, Classic Monks, Backups, Store, Reports and Settings need a real
-  site.
+  Media, Users, Comments, Classic Monks, Site tools, Backups, Store, Reports and Settings need
+  a real site.
+- **Site tools need Classic Monks Pro**, connected and signed in, with the part you want turned on.
+  Each list is read when you open it, not in between, and nothing of it shows without a connection
+  to the site.
+- **Undo of a replaced link puts the whole page back** as it was before the replacement. Text
+  somebody changed on that page in the meantime is lost with it, but the site keeps it as a revision
+  when revisions are on.
+- **A failed email goes to the same people, with the same words.** Attachments go along only if the
+  site still has the files. An email the site is going to try again by itself can't be sent from here.
+- **A few scheduled tasks can't be run or deleted from the app**: those that carry a whole number
+  written with decimals, such as 1.0. The site reports it as 1 and then doesn't find the task. The app
+  says so and changes nothing.
+- **Snippets are only listed.** Read or change their code on the site, in the Code Manager.
 - **An imported list has no sign-ins.** The app never reads passwords or keys from the
   file, so you sign in to each site once.
 - **Reports are in English**, with the client's own names and words in any

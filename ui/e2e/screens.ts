@@ -45,6 +45,13 @@ const updateAll = async (page: Page, run = false) => {
   await page.getByRole("button", { name: /^Review/ }).click();
   if (run) await page.getByRole("button", { name: /^Update \d+ now/ }).click();
 };
+/** Site tools on a tab, its list read. */
+const siteTools = (tab = "Broken links", then?: (page: Page) => Promise<unknown>, wait = true) => async (page: Page) => {
+  await nav("Site tools")(page);
+  await page.getByRole("tab", { name: tab }).click();
+  if (wait) await page.locator(".site-tools .card .skel").waitFor({ state: "detached" });
+  await then?.(page);
+};
 /** The first backup of all, at what it would hold. */
 /** The restore dialog of Corner Bakery's backup, asking what. */
 const restoreBackup = async (page: Page) => {
@@ -644,6 +651,58 @@ export const SCREENS: Screen[] = [
     },
   },
   { name: "security", open: nav("Security") },
+  { name: "site-tools", open: siteTools() },
+  { name: "site-tools-maybe", open: siteTools("Broken links", (page) => page.getByRole("button", { name: "Maybe" }).click().then(() => page.getByText(/^403/).waitFor())) },
+  { name: "site-tools-emails", open: siteTools("Emails") },
+  { name: "site-tools-emails-all", open: siteTools("Emails", (page) => page.getByRole("button", { name: "All", exact: true }).click().then(() => page.locator("td", { hasText: "#1041" }).waitFor())) },
+  { name: "site-tools-tasks", open: siteTools("Scheduled tasks") },
+  { name: "site-tools-snippets", open: siteTools("Snippets") },
+  { name: "site-tools-replace", open: siteTools("Broken links", (page) => page.getByRole("button", { name: /^Replace/ }).first().click()) },
+  {
+    name: "site-tools-replace-bad",
+    open: siteTools("Broken links", async (page) => {
+      await page.getByRole("button", { name: /^Replace/ }).first().click();
+      await page.getByRole("textbox", { name: /^New address/ }).fill("javascript:alert(1)");
+      await page.getByRole("button", { name: "Replace the link" }).click();
+    }),
+  },
+  {
+    name: "site-tools-replaced",
+    open: siteTools("Broken links", async (page) => {
+      await page.getByRole("button", { name: /^Replace/ }).first().click();
+      await page.getByRole("textbox", { name: /^New address/ }).fill("https://new-supplier.example/flour");
+      await page.getByRole("button", { name: "Replace the link" }).click();
+      await page.getByRole("button", { name: "Undo" }).waitFor();
+    }),
+  },
+  { name: "site-tools-send", open: siteTools("Emails", (page) => page.getByRole("button", { name: /^Send again: “Your order/ }).click()) },
+  { name: "site-tools-sending", fixture: "st-wait", open: siteTools("Emails", (page) => page.getByRole("button", { name: /^Send again: “Your order/ }).click().then(() => page.getByRole("button", { name: "Send again", exact: true }).click())) },
+  { name: "site-tools-lost", fixture: "st-lost", open: siteTools("Emails", (page) => page.getByRole("button", { name: /^Send again: “Your order/ }).click().then(() => page.getByRole("button", { name: "Send again", exact: true }).click()).then(() => page.getByText("No answer.").waitFor()).then(() => page.getByRole("button", { name: /^Send again: “Your order/ }).evaluate((b) => Promise.all(b.getAnimations().map((x) => x.finished))))) },
+  { name: "site-tools-email-error", open: siteTools("Emails", (page) => page.getByRole("button", { name: /^See the error/ }).first().click()) },
+  { name: "site-tools-run", open: siteTools("Scheduled tasks", (page) => page.getByRole("button", { name: /^Run now/ }).first().click()) },
+  { name: "site-tools-delete", open: siteTools("Scheduled tasks", (page) => page.getByRole("button", { name: /^Delete/ }).first().click()) },
+  { name: "site-tools-no-match", open: siteTools("Snippets", (page) => page.getByRole("searchbox", { name: "Search the list" }).fill("nothing like this")) },
+  { name: "site-tools-missing", open: siteTools("Broken links", (page) => page.getByRole("button", { name: "Show the sites that aren't listed" }).click()) },
+  ...["Broken links", "Emails", "Scheduled tasks", "Snippets"].flatMap((tab): Screen[] => {
+    const word = tab.split(" ").at(-1)!.toLowerCase();
+    return [
+      { name: `site-tools-empty-${word}`, fixture: "st-empty", open: siteTools(tab) },
+      { name: `site-tools-odd-${word}`, fixture: "st-odd", open: siteTools(tab, tab === "Emails" ? (page) => page.getByRole("button", { name: "All", exact: true }).click().then(() => page.getByText("no subject").first().waitFor()) : undefined) },
+      { name: `site-tools-many-${word}`, fixture: "st-many", open: siteTools(tab, (page) => page.locator(".card-foot").scrollIntoViewIfNeeded()) },
+      ...(tab === "Scheduled tasks" ? [] : [{ name: `site-tools-off-${word}`, fixture: "st-off", open: siteTools(tab) }]),
+    ];
+  }),
+  { name: "site-tools-all-off", fixture: "st-all-off", open: siteTools() },
+  { name: "site-tools-fail", fixture: "st-fail", open: siteTools() },
+  { name: "site-tools-all-fail", fixture: "st-all-fail", open: siteTools() },
+  { name: "site-tools-loading", fixture: "st-loading", open: siteTools("Broken links", undefined, false) },
+  { name: "site-tools-slow", fixture: "st-slow", open: siteTools() },
+  { name: "site-tools-stuck", fixture: "st-stuck", open: siteTools("Scheduled tasks", (page) => page.getByText(/running on/).scrollIntoViewIfNeeded()) },
+  { name: "site-tools-offline", fixture: "offline", open: siteTools() },
+  { name: "site-tools-no-pro", fixture: "st-no-pro", open: nav("Site tools") },
+  { name: "site-tools-sign-in", fixture: "st-sign-in", open: nav("Site tools") },
+  { name: "site-tools-no-sites", fixture: "empty", open: nav("Site tools") },
+  { name: "site-tools-settings", fixture: "st-off", open: siteTools("Broken links", (page) => page.getByRole("button", { name: "Open its settings: Corner Bakery" }).click()) },
   { name: "monitoring", open: nav("Monitoring") },
   ...["offline", "again", "refused", "autostart"].flatMap((f): Screen[] => [
     { name: `monitoring-${f}`, fixture: f, open: nav("Monitoring") },

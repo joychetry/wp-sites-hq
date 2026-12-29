@@ -14,6 +14,7 @@ const LOAD = {
   Users: () => import("./screens/Users"),
   Comments: () => import("./screens/Comments"),
   ClassicMonks: () => import("./screens/ClassicMonks"),
+  SiteTools: () => import("./screens/SiteTools"),
   Monitoring: () => import("./screens/Monitoring"),
   Security: () => import("./screens/Security"),
   Backups: () => import("./screens/Backups"),
@@ -40,6 +41,7 @@ export const SCREENS = {
   Users: screen(LOAD.Users, "Users"),
   Comments: screen(LOAD.Comments, "Comments"),
   ClassicMonks: screen(LOAD.ClassicMonks, "ClassicMonks"),
+  SiteTools: screen(LOAD.SiteTools, "SiteTools"),
   Monitoring: screen(LOAD.Monitoring, "Monitoring"),
   Security: screen(LOAD.Security, "Security"),
   Backups: screen(LOAD.Backups, "Backups"),
@@ -52,7 +54,7 @@ export const SCREENS = {
 };
 
 // Sidebar names to chunks.
-const CHUNK: Record<string, Chunk> = { Plugins: "Matrix", Themes: "Matrix", "Classic Monks": "ClassicMonks", AI: "Ai" };
+const CHUNK: Record<string, Chunk> = { Plugins: "Matrix", Themes: "Matrix", "Classic Monks": "ClassicMonks", "Site tools": "SiteTools", AI: "Ai" };
 const chunkOf = (section: string) => CHUNK[section] ?? (section as Chunk);
 
 // What each page reads first, the same calls with the same arguments, so its first answer is waiting.
@@ -80,7 +82,7 @@ export function preload(section: string, sites: Site[] = []) {
 }
 
 // The pages people go to next, most likely first; the rest follow.
-const NEXT = ["Sites", "Updates", "Plugins", "Content", "Media", "Users", "Comments", "Classic Monks", "Monitoring", "Security", "Backups", "Clients", "Store", "Reports", "AI", "Settings", "Overview"];
+const NEXT = ["Sites", "Updates", "Plugins", "Content", "Media", "Users", "Comments", "Classic Monks", "Site tools", "Monitoring", "Security", "Backups", "Clients", "Store", "Reports", "AI", "Settings", "Overview"];
 
 /** After the first paint, loads the other pages' code one per idle moment. Returns a stop function. */
 export function prefetchIdle(current: string): () => void {
