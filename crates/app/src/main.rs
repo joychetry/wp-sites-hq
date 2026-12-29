@@ -78,16 +78,19 @@ fn browser(url: &str) -> std::io::Result<()> {
 /// Hand a link, file or folder to the system's default app, without waiting for it.
 #[cfg(target_os = "linux")]
 fn open_detached(target: &std::ffi::OsStr) -> std::io::Result<()> {
-    hand_over(open::commands(target))
+    hand_over(
+        open::commands(target),
+        std::time::Duration::from_millis(250),
+    )
 }
 
-/// The first of these programs that starts and doesn't fail right away has it. Not the `open` crate's own
+/// The first of these programs that starts and doesn't fail while we `look` has it. Not the `open` crate's own
 /// way: that hands on what this app's AppImage set for itself.
 #[cfg(target_os = "linux")]
-fn hand_over(ways: Vec<std::process::Command>) -> std::io::Result<()> {
+fn hand_over(ways: Vec<std::process::Command>, look: std::time::Duration) -> std::io::Result<()> {
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
     let mut last = std::io::Error::other("There is no program to open it with.");
     for mut c in ways {
         surroundings::as_before(&mut c);
@@ -101,7 +104,7 @@ fn hand_over(ways: Vec<std::process::Command>) -> std::io::Result<()> {
                 continue;
             }
         };
-        let until = Instant::now() + Duration::from_millis(250);
+        let until = Instant::now() + look;
         loop {
             match child.try_wait()? {
                 Some(s) if s.success() => return Ok(()),
@@ -110,7 +113,9 @@ fn hand_over(ways: Vec<std::process::Command>) -> std::io::Result<()> {
                         std::io::Error::other(format!("The program to open it with failed ({s})."));
                     break;
                 }
-                None if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+                None if Instant::now() < until => {
+                    std::thread::sleep(std::time::Duration::from_millis(10))
+                }
                 None => {
                     std::thread::spawn(move || child.wait());
                     return Ok(());
@@ -2286,6 +2291,44 @@ fn main() {
 mod tests {
     use super::*;
 
+    /// More than a busy computer needs for what these tests start.
+    #[cfg(target_os = "linux")]
+    const LONG: std::time::Duration = std::time::Duration::from_secs(60);
+
+    /// Runs this test again as a program inside an AppImage, with a list the start of that one added to.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_opens_a_link_has_nothing_of_the_appimage() {
+        const SAID: &str = "WPSHQ_TEST_SAID";
+        if std::env::var_os(SAID).is_some() {
+            let mut c = std::process::Command::new("/bin/sh");
+            c.args([
+                "-c",
+                "echo \"$XDG_CONFIG_DIRS|$APPDIR|\" > \"$WPSHQ_TEST_SAID\"",
+            ]);
+            return hand_over(vec![c], LONG).unwrap();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let said = dir.path().join("said");
+        let exe = std::env::current_exe().unwrap();
+        let mount = exe.parent().unwrap();
+        let ran = std::process::Command::new(&exe)
+            .args([
+                "--exact",
+                "tests::what_opens_a_link_has_nothing_of_the_appimage",
+            ])
+            .env("APPDIR", mount)
+            .env(
+                "XDG_CONFIG_DIRS",
+                format!("{}/etc:/etc/mine", mount.display()),
+            )
+            .env(SAID, &said)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        assert_eq!(std::fs::read_to_string(&said).unwrap(), "/etc/mine||\n");
+    }
+
     /// What opens a link: one that isn't there and one that refuses give way to the next, and that one gets no more of
     /// this app than its surroundings from before.
     #[cfg(target_os = "linux")]
@@ -2304,7 +2347,7 @@ mod tests {
             sh("touch took"),
             sh("touch too_many"),
         ];
-        hand_over(ways).unwrap();
+        hand_over(ways, LONG).unwrap();
         let is = |name: &str| dir.path().join(name).exists();
         assert_eq!(
             (is("refused"), is("took"), is("too_many")),
@@ -2312,11 +2355,11 @@ mod tests {
         );
         // One that stays, as a browser does, isn't waited for.
         let since = std::time::Instant::now();
-        hand_over(vec![sh("exec sleep 20")]).unwrap();
-        assert!(since.elapsed() < std::time::Duration::from_secs(15));
-        let e = hand_over(vec![gone(), sh("exit 3")]).unwrap_err();
+        hand_over(vec![sh("exec sleep 90")], Default::default()).unwrap();
+        assert!(since.elapsed() < LONG);
+        let e = hand_over(vec![gone(), sh("exit 3")], LONG).unwrap_err();
         assert!(e.to_string().contains("exit status: 3"), "{e}");
-        assert!(hand_over(vec![]).is_err());
+        assert!(hand_over(vec![], LONG).is_err());
     }
 
     #[cfg(target_os = "linux")]
