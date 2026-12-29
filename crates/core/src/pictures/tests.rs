@@ -714,6 +714,10 @@ echo out >> "$D/moves"
         let on = w.core.pictures_of(job.id).unwrap();
         assert_eq!(on[0].step, Step::Before);
         assert_eq!(w.core.job(job.id).unwrap().items[0].message, TAKING);
+        assert!(
+            w.core.pictures_delete().is_err(),
+            "not under a browser's hands"
+        );
         // As one that waited for its window.
         w.core
             .db(|c| c.execute("UPDATE job_items SET queued_for = 1", []))
@@ -778,6 +782,9 @@ echo out >> "$D/moves"
         // A link in place of the folder itself.
         std::fs::remove_dir_all(work(&w.core.home)).ok();
         std::os::unix::fs::symlink(&theirs, work(&w.core.home)).unwrap();
+        // And one among the folders of the jobs, where files nobody knows go.
+        std::fs::create_dir_all(folder(&w.core.home)).unwrap();
+        std::os::unix::fs::symlink(&theirs, folder(&w.core.home).join("9")).unwrap();
         w.core.pictures_at_start();
         assert!(theirs.join("photo.png").exists());
     }

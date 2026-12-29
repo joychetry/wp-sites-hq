@@ -162,9 +162,10 @@ test("the kinds that are ticked are the ones asked for, and none is not allowed"
   expect(screen.getByText("Choose at least one kind of alert.")).toBeInTheDocument();
   expect(saving()).toBeDisabled();
   fireEvent.click(box("Down and back up"));
+  fireEvent.click(box("Updates"));
   fireEvent.click(saving());
   await told(/^Saved\. A test/);
-  expect(calls("channel_save")[0]).toMatchObject({ channel: { id: 3, kinds: ["down"] }, secret: null });
+  expect(calls("channel_save")[0]).toMatchObject({ channel: { id: 3, kinds: ["down", "broke", "missed", "looks"] }, secret: null });
 });
 
 test("editing never shows the secret, and another server asks for the password again", async () => {
