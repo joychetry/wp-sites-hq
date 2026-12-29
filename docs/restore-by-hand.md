@@ -22,7 +22,7 @@ Two things can stand in the way:
 
 - **"This backup was made by an older plugin."** It doesn't say where things were on the
   server. Restore it [without the app](#without-the-app).
-- **"Another restore isn't finished on this site."** A restore was begun there before,
+- **"Another restore of this site isn't finished."** A restore was begun there before,
   maybe from another computer. Finish it there. If that computer is gone, see [a restore
   that stopped](#a-restore-that-stopped-without-the-app).
 
@@ -42,7 +42,7 @@ You need:
 
 - the backup folder: the one with `wp-sites-hq-backups.json` in it;
 - the recovery key;
-- a computer with PHP 8 and its extensions `sodium` and `zlib`. `php -m` lists what
+- a computer with 64-bit PHP 8 and its extensions `sodium` and `zlib`. `php -m` lists what
   yours has. It doesn't have to be the server;
 - [`scripts/unpack-backup.php`](../scripts/unpack-backup.php) from this repository;
 - a login to the files and the database of your hosting.
@@ -55,7 +55,8 @@ The same on Linux, macOS and Windows:
 php unpack-backup.php "WP Sites HQ backups" unpacked
 ```
 
-It shows the sites and their backups, asks which one, and asks for the recovery key. The
+It shows the sites and asks which one, asks for the recovery key, then shows that site's backups and asks
+which one. It lists unfinished and incomplete ones too, without saying so. The
 backup folder isn't changed. Every part is checked. If one is damaged, the program names it
 and stops; delete what it wrote and try an older backup.
 
@@ -143,8 +144,9 @@ Open the home page, a post, and `/wp-admin/`. Then, in wp-admin:
 
 For when the computer that was restoring a site is gone in the middle of it. If you have the
 backup folder and the recovery key, first try [the app on another
-computer](#the-app-on-another-computer). It can't take over the restore, but if the site
-wasn't switched yet, you can begin a new one there.
+computer](#the-app-on-another-computer). It can't take over the restore. If the site is down and
+wasn't switched yet, you can begin a new one there. If the site works, end the old restore first, as
+below. If nothing was switched, the site removes it by itself after a day or two.
 
 While a restore is open, updates wait and AI apps can't change the site, so it has to be
 ended one way or the other.
@@ -255,13 +257,14 @@ Other answers:
 
 | Answer | What to do |
 |---|---|
-| nothing, and the page is a 404 | The name, the folder or the secret isn't right, the address is http, or its day is over. Make a new file. After 20 tries with a wrong secret it deletes itself |
+| nothing, and the page is a 404 | The name or the secret isn't right, the address is http, or its day is over. Make a new file. After 20 tries with a wrong secret it deletes itself |
+| `"error":"gone"` | The folder in `WORK` isn't right, or it is gone. Don't ask `keep` or `discard` now: they would say done and delete only this file. Correct the path and make a new file |
 | `"error":"busy"` | It is still at the last request. Wait a moment, ask again |
 | `"wait":` a number | PHP still remembers an old `.user.ini`. Ask again after so many seconds |
 | `"error":"need_login"` | The restore goes into a database whose password was typed in. Send it with every request: `ask '{"do":"undo","typed":{"DB_NAME":"…","DB_USER":"…","DB_PASSWORD":"…","DB_HOST":"localhost"}}'` |
-| `"error":"missing_part"` or `"unknown"` with `switch` | Not everything had been sent. Only `discard` is left |
+| `"error":"missing_part"` with `switch` | Not everything had been sent. Only `discard` is left |
 | `"error":"switched"` with `discard` | `undo` comes first |
-| `"file_left":true` | It couldn't delete itself. Delete it by hand |
+| `"done":false` every time after `keep` or `discard`, and the folder is gone | It couldn't delete itself. Delete it by hand |
 
 ### When even that doesn't work
 

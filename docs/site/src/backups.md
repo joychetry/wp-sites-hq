@@ -12,7 +12,7 @@ Open **Backups** and choose **Back up a site**.
    needs for an answer, for small files, for large ones and for the database, and says
    between which times the first backup may take. Many small files take longer than a
    few large ones of the same size. On a large site this look takes minutes. You can stop
-   it, or go on without waiting: the backup itself checks that there is enough room.
+   it, or continue without waiting: the backup itself checks that there is enough room.
 2. **Where.** All backups go to one folder. The app suggests one of its own; choose
    another, for example on a disk you can take away. If the folder you pick has files
    in it, the app makes a folder called "WP Sites HQ backups" inside.
@@ -22,14 +22,15 @@ While a backup runs, the app says how far it is and, once there is enough to tel
 how much time is left. At the end it reads back what it wrote. That is a part of its own,
 and its percentage starts over.
 
-You can close the window: a backup goes on in the tray. The next backup of the same
-site copies only what changed. Two sites are backed up at a time, and never while a
-job runs on the same site.
+You can close the window: a backup keeps running in the tray. (On a desktop without a tray, closing the
+window quits the app. The backup then stops, and **Continue** takes it up again.) The next backup of the same
+site reads only the files that changed, and the whole database, and stores only what is new. Two sites are
+backed up at a time, and never while a job runs on the same site.
 
 ## On a schedule
 
 Open a site under **Backups** and choose **Every day** or **Every week**, the hour, and
-for a week the day. It is off until you do. Scheduled backups run one after another,
+for a week the day. Then press **Save the schedule**. It is off until you do. Scheduled backups run one after another,
 while WP Sites HQ is open or in the tray.
 
 If this computer was off or asleep at that time, one backup is made when it is back,
@@ -39,8 +40,8 @@ however many were missed. If one fails, it is tried once more an hour later.
 
 For sites with a schedule, the app deletes old backups by itself: right after a new
 complete one, never before. Under **Settings > Backups** you set how many stay. At
-first that is every backup of the last 7 days, then one a week for 4 weeks and one a
-month for 3 months. Backups from before an update stay 7 days. Only days, weeks and
+first that is every backup of the last 7 days, one a week for the last 4 weeks and one a
+month for the last 3 months. Backups from before an update stay 7 days. Only days, weeks and
 months that have a backup are counted, so a computer that was off for a month loses
 nothing.
 
@@ -49,7 +50,8 @@ nothing.
 - A failed or incomplete backup never takes the place of a good one.
 - If the app can't read the whole list of what is there, or the clocks of this computer
   and the site are more than a day apart, it deletes nothing.
-- Backups of a site without a schedule stay until you delete them.
+- On a site without a schedule, the backups you start yourself stay until you delete them. Those from before
+  an update go after 7 days there too.
 
 When you lower the numbers, or give a schedule to a site that has old backups, the app
 first says how many will go, and asks.
@@ -73,8 +75,8 @@ Open a site under **Backups** and choose **Restore** beside a complete backup.
    media files, and how many older posts, pages and media files were changed. With the
    database, that will be gone. Not counted, but lost too, are changes to older orders,
    comments and users, and to settings, menus and design. An older draft that was
-   changed counts as a new post. It also names who can sign in after it, see below.
-2. **The site's name.** Type it to go on, so the wrong site isn't restored by a slip.
+   changed counts as a new post. It also names who can log in to WordPress after it, see below.
+2. **The site's name.** Type it, so the wrong site isn't restored by a slip.
 3. **The restore.** The app compares the site with the backup and sends only what is
    different. All of that waits beside the site, which goes on running. Then the site is
    switched: visitors see a maintenance page while files and tables change places.
@@ -103,9 +105,9 @@ other plugins, stays where it is.
 ### Who can sign in after it
 
 This is about a restore of everything or of the database. Restoring only the files changes
-nothing about sign-ins.
+nothing about it.
 
-- **Everybody has to sign in again**, you too, after the restore and after undoing it.
+- **Everybody has to log in to WordPress again**, you too, after the restore and after undoing it.
 - **Login passwords are those of the backup.** One that was changed since is the old one again.
   If somebody else may know it, change it right after the restore.
 - **Administrators can come back.** Somebody you deleted since, or whose role you took away,
@@ -115,14 +117,15 @@ nothing about sign-ins.
   administrators among them.
 - **Application Passwords** you revoked since stay revoked, also after undoing the restore.
   Those that were made since the backup are gone, and Undo brings them back.
-- **The app and your AI apps** stay connected and get nothing they didn't have before. A
+- **The app and your AI apps** stay connected and get nothing they didn't have before. One whose
+  user isn't in the backup, or had more rights then, has to sign in again. A
   connection you ended since the backup stays ended.
 
 ### A site that is down or empty
 
-**Restore** works here too, also for a site you removed from the app, and from a backup
-folder you opened from a lost computer. When the site can't be asked, the app says why and
-goes on with a file that you put on it. If the site works and only the sign-in is lost, sign
+**Restore** works here too, also for a site you removed from the app, and from the backup
+folder of a lost computer, after **Use this folder here**. When the site can't be asked, the app says why and
+continues with a file that you put on it. If the site works and only the sign-in is lost, sign
 in again first: then it needs no file.
 
 1. **What to restore, and the site's name**, as above.
@@ -142,7 +145,8 @@ in again first: then it needs no file.
 The file is no use to anybody without this app. It deletes itself when the restore is
 finished. If nobody finishes it within a day and nothing was switched, the restore ends.
 
-After a restore of the database this way nobody is signed in: no user, no Application Password, no app.
+After a restore of the database this way nobody is let in as before: no user is logged in, and no
+Application Password and no app's sign-in works any more.
 WP Sites HQ has to sign in again too. You can keep or undo the restore without that.
 
 If you typed in the password of a database, the app keeps it only until it is closed, and asks
@@ -160,12 +164,12 @@ sites the backup has, and counts what is new on all of them.
 ### If it stops
 
 The app reminds you at the top of the window until the restore is finished, also after a
-restart. Until it is kept or undone, updates and backups of that site wait, also the
-automatic updates of WordPress itself, and AI apps can't change it.
+restart. Until it is kept or undone, scheduled updates and backups of that site wait, and ones you start
+yourself don't run. The automatic updates of WordPress itself wait too, and AI apps can't change the site.
 
 - **Before the switch** the site is as it was. **Continue**, or **Discard** what was sent.
 - **In the switch** visitors may see the maintenance page. **Continue** finishes it, **Put
-  everything back** undoes it. Both can be pressed again if they stop too. WordPress stops
+  everything back** undoes it. If that stops too, **Continue** finishes it. WordPress stops
   showing the maintenance page by itself after 10 minutes, so don't leave it like this.
 - If something can't work on that site, for example a full disk or a database that doesn't
   know a table's format, the app says what, removes what it sent, and the site is as it was.
@@ -177,9 +181,9 @@ automatic updates of WordPress itself, and AI apps can't change it.
   restore stays open here. **Continue** asks again.
 
 Files that PHP and the web server read on every request (`.user.ini`, `.htaccess` and what
-they name) change last. PHP remembers a `.user.ini` for some minutes, five on most hosts, so
+they name) change last. PHP remembers a `.user.ini` for five minutes if the host set nothing else, so
 the files the old one names stay in their place until you keep the restore. That is also true for a file
-an attacker had PHP load: it is gone only after **Keep it**. A few moments remain in which a
+an attacker had PHP load: it is gone only after **Keep it**. For a short time a
 visitor can get an error: when such a file itself loads others that have changed place
 already, and when the restore is cut off right at the last of these files. **Continue** and
 **Put everything back** get out of both.
@@ -193,6 +197,8 @@ already, and when the restore is cut off right at the last of these files. **Con
 - An address that begins with https.
 - Free space on the site's disk for a second copy of what changes, and of the database
   twice. The app measures it first.
+- Folders the server may write to, and a database user who may rename tables. The app tries both
+  before anything is sent.
 - For the database: no tables of another program that point into the site's, and no triggers
   on its tables. A restore would break them, so the app names them before anything is sent,
   and restores only the files.
@@ -210,9 +216,9 @@ old folder is still whole, or the new one is, and the app knows which.
 **Open a backup folder** opens the folder of another computer with its recovery key, for
 example when that computer is lost. You see its sites and backups, and nothing in it
 is changed. If it has backups made with different keys, the app says which sites this
-one opens. Choose **Use this folder here** to go on with it on this computer: new
+one opens. Choose **Use this folder here** to continue with it on this computer: new
 backups go there, and old ones are deleted by the rules above. That needs a computer
-that has no backups with another key.
+that has no finished backups with another key.
 
 Two computers can use the same folder, for example on a network disk. Only
 one works on a site's backups at a time. The other says so, and a scheduled backup is
@@ -220,10 +226,11 @@ tried again an hour later. Each deletes only the backups it made or took over.
 
 ## When backups go wrong
 
-Alerts tells you once when a site's backups keep failing or stopped happening, when an
-update didn't run because its backup failed, and when the backup folder isn't there.
-After this computer was off, one notice says that backups are catching up. In
-**Notices** and **Alerts elsewhere** the kind is called **Backups**.
+Alerts tells you once when a site's backups keep failing or stopped happening, and when an
+update didn't run because its backup failed. If the last good backup of a site with a schedule is more than two
+days old, or two weeks for a weekly one, one alert says why: the backup folder isn't there, or
+this computer was off and backups are catching up. In
+**Notices** the switch is called **Backups fail or stop happening**, in **Alerts elsewhere** it is **Backups**.
 
 ## The recovery key
 
@@ -261,9 +268,14 @@ The app names what it left out in every backup, under **What's in it**. Usually:
 - caches, temporary files, error logs, version history (`.git`) and `node_modules`;
 - backups other plugins made;
 - the sign-ins of connected apps, so a backup can't be used to sign in to your site;
-- links to places outside the site, and folders outside WordPress that only a setting
+- links (what they point to isn't copied), and folders outside WordPress that only a setting
   names;
-- database views and triggers.
+- another website in a folder below, and the tables of other programs in the same database;
+- files the server may not read;
+- database views, triggers, procedures and events.
+
+A restore leaves all of that as it is on the site. So a file an attacker hid in a folder that is left out,
+such as a cache, stays there too.
 
 A site that people use while it is copied changes meanwhile. A file that changed is
 read again, up to three times. A table is read in parts: for one without a key, rows
@@ -272,12 +284,12 @@ that came or went can be missing or be in it twice, and the backup says so.
 ## Space
 
 The app stops before the disk is full: it leaves 100 MB free. A backup that doesn't fit
-fails and the ones you have stay good. The same content is kept once, so ten backups of
-a site take little more than one. Without a schedule nothing is deleted by
-itself: delete the ones you don't need.
+fails and the ones you have stay good. The same content is kept once, so a second backup of
+a site that hardly changed takes little more room. Without a schedule, only backups from before an update
+are deleted by themselves, after 7 days: delete the others you don't need.
 
 If the folder is on a disk that isn't connected, the app says so and deletes nothing.
-Connect the disk and go on.
+Connect the disk and choose **Look again**.
 
 When you remove a site from WP Sites HQ, its backups stay on this computer, unless you
 choose **Delete them too**.
