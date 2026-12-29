@@ -67,6 +67,7 @@ cargo test -p monks-core --lib -- --ignored --exact pictures::tests::a_real_brow
 
 It finds the browser as the app does, takes pictures of pages it serves itself on 127.0.0.1, and
 prints the browser, its version and the times. It takes about a minute, and fails when there is no browser.
+Every night CI runs it with the Chrome of GitHub's machines, on the three systems.
 
 The core keeps at least 80% test coverage
 (`cargo llvm-cov -p monks-core --summary-only`).
