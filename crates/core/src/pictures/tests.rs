@@ -883,10 +883,13 @@ echo out >> "$D/moves"
             0o755,
             "#!/bin/sh\n# exec /snap/bin/chromium\necho Chromium 1.2\n",
         );
+        // The start script of a browser that isn't there any more.
+        let left = put("left", 0o755, "#!/bin/sh\nexec /opt/gone/browser \"$@\"\n");
         let none = dir.path().join("none");
         let got = choose(vec![
             ("A", none),
             ("B", plain),
+            ("L", left.clone()),
             ("C", snap.clone()),
             ("D", good.clone()),
         ])
@@ -895,6 +898,7 @@ echo out >> "$D/moves"
             (&*got.name, &*got.version, got.path, got.snap),
             ("D", "159", good, false)
         );
+        assert_eq!(choose(vec![("L", left)]).unwrap().version, "");
         #[cfg(target_os = "linux")]
         {
             assert!(choose(vec![("C", snap)]).unwrap().snap);

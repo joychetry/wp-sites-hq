@@ -243,9 +243,15 @@ pub(super) fn choose(places: Vec<(&'static str, PathBuf)>) -> Option<Browser> {
         })
         .collect();
     found.sort_by_key(|f| f.2);
-    let (name, path, snap) = found.into_iter().next()?;
+    // One that can't say its version may be only the start script of a browser that is gone.
+    let says = found
+        .iter()
+        .enumerate()
+        .find_map(|(n, f)| Some((n, version(&f.1)?)));
+    let (n, version) = says.unwrap_or_default();
+    let (name, path, snap) = found.into_iter().nth(n)?;
     Some(Browser {
-        version: version(&path).unwrap_or_default(),
+        version,
         name: name.into(),
         path,
         snap,
