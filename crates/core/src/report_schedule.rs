@@ -554,7 +554,7 @@ impl Core {
     }
 
     /// At start: nobody knows what became of a report that was going out when the app ended.
-    pub(crate) fn reports_at_start(&self) {
+    pub fn reports_at_start(&self) {
         let now = self.clock.now().timestamp().as_second();
         let n = self.db(|c| {
             c.execute(
@@ -757,7 +757,7 @@ impl Core {
     }
 
     /// Make what is due, and send what may go.
-    pub(crate) async fn report_round(self: &Arc<Self>) {
+    pub async fn report_round(self: &Arc<Self>) {
         // A core without a window makes and sends nothing.
         if self.headless {
             return;

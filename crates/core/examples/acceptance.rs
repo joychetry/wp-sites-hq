@@ -68,6 +68,10 @@
 //!   search <words>     posts and pages on every site
 //!   client <name> <url>...                 make the client (or find it) and give it the sites
 //!   report <month> <out dir> <client name> a client's monthly report as HTML and PDF
+//!   monthly <client name> set-up <port> <to> | auto | make <month> | round | show | send [again]
+//!                       the report made each month, sent to a mail server on this computer's <port>: its schedule on
+//!                       the 1st, sending by itself, making one, what the app does every 15 minutes (MONKS_CLOCK_AHEAD),
+//!                       what waits, and a person's Review and send
 //!   cm-reports <url> | store <url>         Classic Monks' reports; the store and its products
 //!   zip <url> <zip file> <plugin|theme>    stage a zip and install it (off) as a job
 //!   plugins            which plugin runs each site's connector, and the connector's version
@@ -172,8 +176,10 @@ async fn main() -> Res<()> {
     let core = Core::start(
         &home,
         Options {
-            // Only the app itself backs up on a schedule.
-            headless: args.first().is_none_or(|a| a != "run-schedule"),
+            // Only the app itself backs up or makes reports on a schedule.
+            headless: args
+                .first()
+                .is_none_or(|a| a != "run-schedule" && a != "monthly"),
             clock: match std::env::var("MONKS_CLOCK_AHEAD") {
                 Ok(hours) => monks_core::rules::Clock::ahead(hours.parse()?),
                 Err(_) => Default::default(),
@@ -1002,6 +1008,7 @@ async fn main() -> Res<()> {
             );
             Ok(())
         }
+        "monthly" => monthly(&core, &args[1..]).await,
         "cm-reports" => show(&core.cm_reports(site_id(&core, arg(1)?)?, 30).await?),
         "store" => {
             let id = site_id(&core, arg(1)?)?;
@@ -1708,6 +1715,92 @@ fn rebuild(folder: &str, key: &str, out: &Path) -> Res<()> {
     println!(
         "{}",
         json!({ "files": list.files.len(), "folders": list.folders.len(), "tables": list.tables.len(), "rows": list.tables.iter().map(|t| t.rows).sum::<u64>() })
+    );
+    Ok(())
+}
+
+/// Reports made each month, as the window drives them.
+async fn monthly(core: &Arc<Core>, args: &[String]) -> Res<()> {
+    use monks_core::{channels, report_schedule as rs};
+    let arg = |i: usize| args.get(i).map(String::as_str).ok_or("missing argument");
+    let find = || -> Res<rs::Schedule> {
+        let name = arg(0)?;
+        let all = core.schedules()?;
+        let found = all
+            .into_iter()
+            .find(|s| s.client.eq_ignore_ascii_case(name));
+        Ok(found.ok_or("no such client")?)
+    };
+    let s = find()?;
+    let save = |s: rs::Schedule, send: bool| {
+        core.schedule_save(&rs::Edit {
+            client_id: s.client_id,
+            on: true,
+            day: 1,
+            hour: 9,
+            send,
+            channel_id: s.channel_id,
+            mail: s.mail,
+        })
+    };
+    match arg(1)? {
+        "set-up" => {
+            let me = "studio@example.test";
+            let edit = channels::Edit {
+                id: None,
+                kind: "email".into(),
+                name: String::new(),
+                settings: channels::Settings {
+                    host: "127.0.0.1".into(),
+                    port: arg(2)?.parse()?,
+                    from: me.into(),
+                    to: vec![me.into()],
+                    ..Default::default()
+                },
+                kinds: vec!["report".into()],
+            };
+            core.channel_save(edit, None, false).await?;
+            let mail = rs::Mail {
+                to: vec![arg(3)?.into()],
+                ..s.mail.clone()
+            };
+            let channel_id = core.channels_list()?.last().map(|c| c.id);
+            let s = rs::Schedule {
+                channel_id,
+                mail,
+                ..s
+            };
+            save(s, false)?;
+        }
+        "auto" => println!("by itself: {}", save(s, true)?.send),
+        "make" => core.run_make(s.client_id, arg(2)?)?,
+        "round" => {
+            core.reports_at_start();
+            core.report_round().await;
+        }
+        "show" => {}
+        "send" => {
+            let runs = core.report_runs()?;
+            let run = runs
+                .iter()
+                .find(|r| r.client_id == s.client_id)
+                .ok_or("nothing to send")?;
+            let look = core.run_look(run.id)?;
+            println!("looked at {} pages of {}", look.pages.len(), look.sha);
+            let press = rs::Press {
+                mail: look.mail,
+                sha: look.sha,
+                again: args.get(2).is_some(),
+            };
+            show(&core.send_run(run.id, Some(press)).await?)?;
+        }
+        _ => return Err("unknown command".into()),
+    }
+    let s = find()?;
+    let (next, last) = (&s.next, s.last_sent);
+    println!(
+        "{}",
+        json!({ "runs": core.report_runs()?, "next": next, "last_sent": last, "missed": s.missed })
     );
     Ok(())
 }
