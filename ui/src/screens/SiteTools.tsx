@@ -939,7 +939,7 @@ function Snippets(p: Common) {
           </td>
           <td>
             {s.on ? <Status tone="ok">On</Status> : <Status tone="unknown">Draft</Status>}
-            <Sub text={[s.kind.toUpperCase(), RUNS[s.runs] ? lower(RUNS[s.runs]) : s.runs || "where it is placed"].filter(Boolean).join(", ")} />
+            <Sub text={[s.kind.replace("_", " "), RUNS[s.runs] ? lower(RUNS[s.runs]) : s.runs || "where it is placed"].filter(Boolean).join(", ")} />
           </td>
           <SiteCell site={site} />
           <td className="act">

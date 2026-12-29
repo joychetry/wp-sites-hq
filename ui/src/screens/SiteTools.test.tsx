@@ -25,7 +25,7 @@ const OUT = pro(5, "Epsilon", { sign_in_again: true });
 const link = (id: number, over: Partial<LinkRow> = {}): LinkRow => ({ id, url: `https://gone.test/${id}`, page: "https://alpha.test/shop/", code: 404, error: "", warning: false, checked: "2026-12-28 09:00:00", ...over });
 const email = (id: number, over: Partial<EmailRow> = {}): EmailRow => ({ id, to: "anna@example.com", subject: `Order ${id}`, status: "failed", error: "Refused.", at: "2026-12-28 09:00:00", can_send: true, ...over });
 const task = (id: number, over: Partial<TaskRow> = {}): TaskRow => ({ id, hook: `hook_${id}`, args: "", at: 2_000_000_000 + id, schedule: "hourly", interval: 3600, late: false, ...over });
-const code = (file: string, over: Partial<SnippetRow> = {}): SnippetRow => ({ file, name: file, description: "", kind: "php", on: true, runs: "init", ...over });
+const code = (file: string, over: Partial<SnippetRow> = {}): SnippetRow => ({ file, name: file, description: "", kind: "PHP", on: true, runs: "init", ...over });
 const list = <T,>(rows: T[], over: object = {}) => ({ rows, total: rows.length, off: null, sent_rate: null, stuck: false, ...over });
 
 type Args = Record<string, unknown>;
@@ -149,7 +149,7 @@ test("tasks show when, how often, what they work on, and which are overdue", asy
 });
 
 test("the snippets open in the site's own Code Manager", async () => {
-  const calls = core({ snippets_list: () => list([code("a b.php"), code("c.css", { on: false, kind: "css", runs: "some_hook" })]) });
+  const calls = core({ snippets_list: () => list([code("a b.php"), code("c.css", { on: false, kind: "CSS", runs: "some_hook" })]) });
   show([A]);
   tab("Snippets");
   expect(await row("c.css")).toHaveTextContent(/DraftCSS, some_hook/);

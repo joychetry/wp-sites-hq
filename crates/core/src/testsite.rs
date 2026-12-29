@@ -214,6 +214,8 @@ pub struct State {
     pub snippets: Vec<serde_json::Value>,
     /// These tools say their part of Pro is turned off.
     pub module_off: Vec<&'static str>,
+    /// The task tools don't find a task by the arguments they told.
+    pub task_gone: bool,
     /// This tool fails and says this, on the site's own log too.
     pub fail_with: Option<(&'static str, String)>,
     /// The site's clock, when it isn't this computer's.
@@ -397,6 +399,7 @@ impl Default for State {
             ran: vec![],
             snippets: vec![],
             module_off: vec![],
+            task_gone: false,
             fail_with: None,
             site_time: None,
             released: false,
@@ -1303,6 +1306,11 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, sent: String) -> Response {
                 Err("The update could not be installed.".to_string())
             } else if s.module_off.iter().any(|t| *t == name) {
                 let err = json!({ "error": "Turn it on under Core first.", "code": "cm_module_disabled" });
+                return Json(json!({ "jsonrpc": "2.0", "id": req["id"], "result": {
+                    "content": [{ "type": "text", "text": err.to_string() }], "structuredContent": err, "isError": true,
+                } })).into_response();
+            } else if s.task_gone && ["run-cron-event", "delete-cron-event"].contains(&name.as_str()) {
+                let err = json!({ "error": "Use list-cron-events.", "code": "cm_cron_event_not_found" });
                 return Json(json!({ "jsonrpc": "2.0", "id": req["id"], "result": {
                     "content": [{ "type": "text", "text": err.to_string() }], "structuredContent": err, "isError": true,
                 } })).into_response();

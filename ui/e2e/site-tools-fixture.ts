@@ -28,7 +28,7 @@ function made(s: Site, fixture: string): Rows {
       links: [link("javascript:alert(document.cookie)", "/<script>alert(1)</script>/", 0, 30, { error: "<img src=x onerror=alert(1)>" }), { ...link("https://example.com/" + "very-long-".repeat(30), "/shop/", 404, 40), page: "javascript:alert(2)" }],
       emails: [email("<script>alert(3)</script>@example.com", "<b>Bold</b> <script>alert(4)</script>", "failed", 20, { error: "<script>alert(5)</script>" }), email("", "", "weird", 60)],
       tasks: [task("<img src=x onerror=alert(6)>", 30, "hourly", 3600, '["<script>alert(7)</script>"]'), task("a_hook_with_no_end_".repeat(12), 60, "", 0, `["${"é".repeat(190)}…`)],
-      snippets: [code("a.php", "<script>alert(8)</script>", "php", true, "init", "<i>x</i>"), code("b.php", "", "", false, "", "")],
+      snippets: [code("a.php", "<script>alert(8)</script>", "PHP", true, "init", "<i>x</i>"), code("b.php", "", "", false, "", "")],
     };
   const many = fixture === "st-many" || fixture === "fleet300";
   const more = <T>(f: (i: number) => T) => (many ? Array.from({ length: s.id === 1 ? 240 : 40 }, (_, i) => f(i)) : []);
@@ -37,7 +37,7 @@ function made(s: Site, fixture: string): Rows {
       links: [link("https://flourandwater.example/recipes/sourdough", "/blog/our-sourdough/", 410, 300), link("https://maps.example/corner-bakery", "/contact/", 403, 310, { warning: true })],
       emails: [email("orders@corner-bakery.example", "Your order is ready", "failed", 95, { can_send: false }), email("mira@example.com", "Welcome to Corner Bakery", "sent", 200)],
       tasks: [task("woocommerce_cleanup_sessions", 210, "twicedaily", 43200), task("wp_version_check", 400, "twicedaily", 43200)],
-      snippets: [code("opening-hours.css", "Opening hours box", "css", true, "wp_head")],
+      snippets: [code("opening-hours.css", "Opening hours box", "CSS", true, "wp_head")],
     };
   return {
     links: [
@@ -63,10 +63,10 @@ function made(s: Site, fixture: string): Rows {
       ...more((i) => task(`cleanup_job_${i}`, 800 + i, "hourly", 3600)),
     ],
     snippets: [
-      code("free-shipping-notice.php", "Free shipping notice", "php", true, "frontend", "Shows how much is left until shipping is free."),
-      code("header-tag.html", "Newsletter form", "html", true, "wp_body_open"),
-      code("old-banner.js", "Old summer banner", "js", false, "wp_footer"),
-      ...more((i) => code(`rule-${i}.css`, `Rule ${i}`, "css", i % 4 > 0, "wp_head")),
+      code("free-shipping-notice.php", "Free shipping notice", "PHP", true, "frontend", "Shows how much is left until shipping is free."),
+      code("header-tag.html", "Newsletter form", "HTML", true, "wp_body_open"),
+      code("old-banner.js", "Old summer banner", "JavaScript", false, "wp_footer"),
+      ...more((i) => code(`rule-${i}.css`, `Rule ${i}`, "CSS", i % 4 > 0, "wp_head")),
     ],
   };
 }

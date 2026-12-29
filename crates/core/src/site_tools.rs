@@ -373,6 +373,10 @@ fn web_address(input: &str) -> Result<String, SiteError> {
     Ok(input.to_string())
 }
 
+/// The site looks a task up by its exact arguments. One with a decimal like 1.0 is told as 1 and
+/// then not found.
+const TASK_NOT_FOUND: &str = "The site doesn't find this task by what it said about it, so nothing was changed. If it is still in the list, change it on the site itself.";
+
 impl Core {
     /// The site, if it has this tool of Classic Monks Pro.
     fn pro_site(&self, id: i64, tool: &str) -> Result<Site, SiteError> {
@@ -469,7 +473,13 @@ impl Core {
         match self.ability_reply(site, tool, args, Retry::Write).await {
             Err(SiteError::NoAnswer(_)) => Err(SiteError::NoAnswer(no_answer)),
             Ok(reply) if lost(&reply) => Err(SiteError::NoAnswer(no_answer)),
-            reply => tool_output(rpc_result(reply?)?),
+            reply => {
+                let result = rpc_result(reply?)?;
+                if result["structuredContent"]["code"] == "cm_cron_event_not_found" {
+                    return Err(plain(TASK_NOT_FOUND));
+                }
+                tool_output(result)
+            }
         }
     }
 
@@ -1019,6 +1029,23 @@ mod tests {
             ]
         );
         assert_eq!(did[2], "Ran the scheduled task sync");
+    }
+
+    #[tokio::test]
+    async fn a_task_its_own_site_cant_find_says_so_plainly() {
+        let (_h, core, site, s) = pro().await;
+        site.state().tasks = vec![task("mail_queue", 4_000_000_000, "[1.0]")];
+        site.state().task_gone = true;
+        for run in [true, false] {
+            let id = core.tasks_list(s, "").await.unwrap().list.rows[0].id;
+            let e = match run {
+                true => core.task_run(id).await.unwrap_err(),
+                false => core.task_delete(id).await.unwrap_err(),
+            };
+            assert_eq!(e.to_string(), TASK_NOT_FOUND);
+        }
+        assert!(site.state().ran.is_empty());
+        assert_eq!(site.state().tasks.len(), 1);
     }
 
     #[tokio::test]
