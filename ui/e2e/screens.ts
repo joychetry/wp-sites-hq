@@ -503,7 +503,7 @@ export const SCREENS: Screen[] = [
   })),
   {
     // Left while the browser waits, and opened again.
-    name: "agents-back",
+    name: "lost-page-back",
     fixture: "lost-page",
     open: async (page) => {
       const tab = async () => {
