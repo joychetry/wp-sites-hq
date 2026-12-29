@@ -5,7 +5,7 @@ nothing to host.
 
 Updates, plugins, themes, content, people, monitoring, backups, client reports and AI
 agents for 3 to 300 WordPress sites, from one desktop app on macOS, Windows and
-Linux. No account, no cloud, no per-site price: your sites and their keys stay
+Linux. No account, no cloud, no per-site price: your list of sites and their sign-ins stay
 on your computer ([privacy](PRIVACY.md)).
 
 Website: [wpsiteshq.com](https://wpsiteshq.com). Status: 0.7.2 beta.
@@ -21,7 +21,7 @@ Website: [wpsiteshq.com](https://wpsiteshq.com). Status: 0.7.2 beta.
 
 Download the installer for your computer (macOS, Windows, Linux) from the
 [latest release](https://github.com/joychetry/wp-sites-hq/releases/latest).
-For the most tools on a site, also install the
+To update a site, back it up and go back to an earlier version, it also needs the free
 [WP Sites HQ plugin](https://github.com/joychetry/wp-sites-hq-plugin/releases/latest).
 The builds aren't code-signed yet, so macOS and Windows warn you the first time;
 [the install guide](docs/install.md) shows the one-time steps (macOS Open
@@ -51,31 +51,32 @@ This removes the "downloaded from the internet" mark macOS put on the app.
 If it still won't open, run
 `codesign -dv "/Applications/WP Sites HQ.app" 2>&1 | head -5` and include
 what it prints in an [issue](https://github.com/joychetry/wp-sites-hq/issues).
-Signed and notarised macOS builds will remove these steps.
 
-Your sites need WordPress 7.1 or newer. With the
-[Classic Monks](https://classicmonks.com) plugin on a site you get everything;
-any other site connects in Basic mode (an application password) with fewer
-tools.
+Your sites need WordPress 7.1 or newer. With the WP Sites HQ plugin a site can be updated, rolled
+back and backed up. [Classic Monks](https://classicmonks.com) adds its features and settings, and Classic
+Monks Pro adds Site tools and Store. A site without a plugin connects in Basic mode (an application
+password) with fewer tools.
 
 The first start takes you through one site: it finds out how to connect, reads it
 once and shows what needs you. No site to hand? Look around with demo sites, which
 are made up and send nothing. Coming from another tool? Import your list from a CSV
-file or a MainWP export.
+file or a MainWP export. When a site doesn't connect, **Find out why** goes through each step and says what
+to do.
 
-Documentation: [docs/site](docs/site) (build it with `mdbook serve docs/site`).
+Documentation: [docs/site](docs/site/src/introduction.md) (build it with `mdbook serve docs/site`).
 
 ## Build from source
 
 - `crates/core`: store, vault, network, core lock, local socket, sites (OAuth and Basic mode)
 - `crates/cli`: the `wpshq` command (`wpshq doctor`, `wpshq core`, `wpshq status`, `wpshq run`, `wpshq mcp`)
 - `crates/app`: the desktop app (Tauri 2)
+- `crates/report`: the pages of a client report, as a PDF and a web page
 - `ui/`: the app's web UI (React + TypeScript)
 
 ```sh
 scripts/sidecar.sh               # once after cloning: the app needs the wpshq command beside it
 cargo test --workspace
-cd ui && npm ci && npm test
+(cd ui && npm ci && npm test)
 cargo run -p monks-cli -- doctor https://example.com
 ui/node_modules/.bin/tauri dev   # the app, from the repo root
 scripts/bundle.sh                # installers for this computer, in target/release/bundle
@@ -97,13 +98,14 @@ claude mcp add wp-sites-hq -- wpshq mcp
 or in an MCP config file: `{"mcpServers": {"wp-sites-hq": {"command": "wpshq", "args": ["mcp"]}}}`.
 
 Five tools: `sites_list`, `site_describe`, `run_ability`, `plan_changes`,
-`plan_status`. Agents read every site. Tools that other plugins add run
+`plan_status`. Agents read every site that is connected through a plugin. Tools that other plugins add run
 with the agents' own sign-in, also to read. A change on one site needs AI agent
-access for that site (turned on in the app, under AI) and the site's own
-approval. Updates and rollbacks, on one site or many, and changes on many sites become a plan that runs only after you
-confirm it in the app; no tool can confirm it.
+access for that site (turned on in the app, under AI), and the site asks you first when it replaces or deletes
+something. Updates and rollbacks, on one site or many, and changes on many sites become a plan that runs only
+after you confirm it in the app; no tool can confirm it. Agents can't back up or restore a site.
+[More about it](docs/site/src/ai.md).
 
-Linux notes: `docs/dev-linux.md`.
+Building on Linux: [docs/dev-linux.md](docs/dev-linux.md).
 
 ## Safety and monitoring
 
@@ -118,7 +120,7 @@ Linux notes: `docs/dev-linux.md`.
   in [WPVulnerability](https://www.wpvulnerability.net) (free, no key).
   WordPress counts as one problem on each site, with the full list a click away. The same
   answers show plugins WordPress.org closed or nobody released for two years.
-  Classic Monks Pro compares files with WordPress.org's checksums.
+  On sites with a current plugin, files are compared with WordPress.org's checksums.
 - **Monitoring.** Every 5 minutes each home page is loaded (up or down, how fast,
   certificate expiry); domains are looked up over RDAP once a day; Google
   PageSpeed runs on request for public sites (no key, so Google's shared daily
@@ -126,13 +128,17 @@ Linux notes: `docs/dev-linux.md`.
   401, 403 and 429 are up with a note, and nothing counts while this computer is
   offline. Closing the window keeps WP Sites HQ in the tray, still checking. Settings can start it with
   this computer (off by default).
+- **Update rules.** Ignore an update, let new versions wait up to 30 days, or let updates run only between the
+  hours you choose.
 - **Backups.** A site's files and database, copied to this computer and encrypted. The
-  next one copies only what changed. What is new is read back from the disk each time, and
-  each backup says what isn't in it. On a schedule if you like, and before an update. You decide how many are kept. **Restore** puts a site back as it was, with 24 hours to undo it. That works for a site that is down or empty too, and for a network of sites ([the guide](docs/site/src/backups.md)).
-- **Alerts.** The bell lists what needs you: a site that is down, a known
+  next one stores only what is new. That is read back from the disk each time, and
+  each backup says what isn't in it. On a schedule if you like, and before an update. You decide how many are
+  kept. **Restore** puts a site back as it was, with 24 hours to undo it. That works for a site that is down or
+  empty too, and for a network of sites ([the guide](docs/site/src/backups.md)).
+- **Alerts.** The bell lists what needs you until it is fixed: a site that is down, a known
   vulnerability, a certificate or domain close to its end, a site to sign in to
-  again. Each problem gets one desktop notice while the app runs, and stays in the
-  list until it is fixed. Settings turns each kind of notice on or off, and can send
+  again, an update that broke a page, a missed update window, backups that fail, a report that waits for you.
+  Each is told with a desktop notice while the app runs. Settings turns each kind on or off, and can send
   the same alerts by email, Slack, Discord or Telegram.
 
 ## Content and business
@@ -141,8 +147,10 @@ Linux notes: `docs/dev-linux.md`.
   bring entries back from the trash, change many entries at once, and publish one
   post on several sites in one job. Ctrl K searches every site's posts and pages,
   plus your sites, plugins, themes and clients.
-- **Plugins.** Install a plugin or theme from a zip on your computer (Classic Monks
-  2.6 or newer), or a saved bundle of plugins in one go.
+- **Plugins and themes.** Install one from WordPress.org, from a zip on your computer (the site needs a
+  current plugin for that), or a saved bundle of plugins in one go.
+- **Media, users and comments.** Upload, replace and describe files, add and change users, and answer or
+  approve comments.
 - **Clients and costs.** Give sites to clients, track what each site costs you and
   what clients pay, and export or import the whole list (JSON or CSV, never
   passwords).
@@ -151,7 +159,7 @@ Linux notes: `docs/dev-linux.md`.
 - **Site tools.** Broken links, failed emails, scheduled tasks and code snippets from
   every site with Classic Monks Pro, in one place: replace a link and undo it, send
   an email again, run or delete a task.
-- **Reports.** Classic Monks' own reports per site (pages not found, searches,
+- **Reports.** Classic Monks' own reports per site, on the Classic Monks page (pages not found, searches,
   unused media, logins, two-factor), and a monthly report per client: a PDF and
   a web page with uptime, speed, updates, security, posts, shop sales and searches,
   in plain sentences. See the pages before you save, choose what is in them, add
@@ -159,7 +167,7 @@ Linux notes: `docs/dev-linux.md`.
   each month, look at it, and send it from your own email; after the first one it can go
   by itself, but never twice and never with something missing.
 - **Search numbers, off by default.** Google Search Console through your own Google
-  OAuth client (read-only, kept in the keychain), and AgentedSEO on sites that have
+  OAuth client (read-only, stored encrypted), and AgentedSEO on sites that have
   it. Turn either on in Settings.
 
 ## More

@@ -12,11 +12,13 @@ once. Every installer is built in the open from this repository by
 
 | Your computer | File to download |
 |---|---|
-| Any Mac (Apple silicon or Intel) | `WP.Sites.HQ_<version>_universal.dmg` |
+| Any Mac (Apple silicon or Intel) with macOS 11 or newer | `WP.Sites.HQ_<version>_universal.dmg` |
 | Windows 10 or 11 | `WP.Sites.HQ_<version>_x64-setup.exe` (or the `.msi`) |
 | Ubuntu, Debian, Mint, Pop!_OS | `WP.Sites.HQ_<version>_amd64.deb` |
 | Fedora, openSUSE, RHEL | `WP.Sites.HQ-<version>-1.x86_64.rpm` |
 | Any other Linux (Arch too) | `WP.Sites.HQ_<version>_amd64.AppImage` |
+
+The Windows and Linux files are for 64-bit Intel and AMD computers, not for ARM.
 
 If macOS says WP Sites HQ needs Rosetta, or won't work with a future version
 of macOS, you have the old Intel-only build: download the universal `.dmg`, or
@@ -33,7 +35,7 @@ Your sites need WordPress 7.1 or newer.
    You see "WP Sites HQ was blocked to protect your Mac". Click **Open Anyway**.
 4. Confirm with your password or Touch ID, then click **Open Anyway** again.
 
-You do this once per version. On macOS 15 (Sequoia) and newer, Control-click >
+macOS may ask for this again with a version you downloaded yourself. On macOS 15 (Sequoia) and newer, Control-click >
 Open no longer skips the warning; System Settings is the only way.
 
 The macOS build is ad-hoc signed, which is what lets macOS offer **Open
@@ -83,8 +85,8 @@ Start > "Edit environment variables for your account" > Path > Edit > New.
 WP Sites HQ keeps its master key in the Secret Service, so GNOME Keyring or
 KWallet must be installed and unlocked (most desktops start one at login; on a
 bare window manager install `gnome-keyring` and start it with your session).
-Without one, WP Sites HQ says it couldn't use the system keychain and
-doesn't start.
+Without one, WP Sites HQ opens but can't save a site: it says it couldn't use the
+system keychain.
 
 **Debian, Ubuntu and friends:**
 
@@ -134,11 +136,11 @@ repository's release workflow built. Anything else: don't open it.
 
 ## Updates
 
-WP Sites HQ checks GitHub for a new version when it starts and tells you
+WP Sites HQ checks GitHub for a new version when it starts and every 6 hours, and tells you
 when one is ready. Install it in **Settings > Updates for WP Sites HQ**. Every
 update is signed; WP Sites HQ checks the signature before it installs
 anything, and refuses an update that doesn't match. Nothing installs without
-your click.
+your click, unless you turn on **Install updates automatically** there.
 
 - macOS and the AppImage replace themselves and restart.
 - Windows runs the new installer and restarts.
@@ -148,7 +150,7 @@ Your sites, settings and history stay through every update.
 
 ### The copy from before an update, and going back
 
-Most new versions change how the database (`monks.db`) is laid out. The first
+A new version can change how the database (`monks.db`) is laid out. The first
 start after such an update keeps a copy of it as it was,
 `monks-before-update.db`, in the same [data folder](#uninstall). There is one:
 the next update that changes the database replaces it. It is as large as the
@@ -188,8 +190,9 @@ AppImage). Your data stays in the data folder until you delete it:
 | Windows | `%APPDATA%\com.goodmonks.wpsiteshq` |
 | Linux | `~/.local/share/com.goodmonks.wpsiteshq` |
 
-Remove each site in the app first (Sites > Remove) if you want the sites to
-forget WP Sites HQ too: that revokes its connection on each site. The master
+Remove each site in the app first (Sites > **Remove from WP Sites HQ**) if you want the sites to
+forget WP Sites HQ too: that ends its connection on each site with a plugin. The application password of a
+site in Basic mode stays until you revoke it there, in your WordPress profile. The master
 key stays in your keychain under `com.goodmonks.wpsiteshq`; delete it
 there. Turn off "Start WP Sites HQ when this computer starts" in Settings before you
 remove the app, so your system has no entry left for it.

@@ -11,7 +11,7 @@ site later, choose **Add a site** (or press `a` on Sites).
    that is the one way in that fits: sign in through the plugin, install the plugin
    first, use Basic mode, or fix what stops it. Nothing on the site is changed.
 2. **First check.** The home page, the updates and the known vulnerabilities are
-   read once. You can go on before it is over.
+   read once. You can continue before it is over.
 3. **What we found.** The most important thing first, with a button to where you
    deal with it.
 4. **Keep watch.** Whether the app starts with your computer, and whether it tells
@@ -41,35 +41,40 @@ never kept or shown. Then sign in to each site from Sites.
 
 ## Add a site
 
-Write the site's address, like `https://example.com`.
+Write the site's address, like `https://example.com`, and choose how to connect.
 
-## With Classic Monks
+## With a plugin
 
-1. Pick **Classic Monks** and press **Open the sign-in page**.
-2. Your browser opens the site's sign-in page. Sign in as an administrator.
+This is for a site with the WP Sites HQ plugin, Classic Monks or Classic Monks Pro. If it has none, get the
+[WP Sites HQ plugin](https://github.com/joychetry/wp-sites-hq-plugin/releases/latest) and turn it on there
+first. The first steps and the connection check can download it for you.
+
+1. Pick **WP Sites HQ plugin** and press **Open the sign-in page**.
+2. Your browser opens the site's sign-in page. Log in as an administrator.
 3. Tick the tool groups WP Sites HQ may use. With none ticked it can't do
    anything.
 4. Tick **This is my WP Sites HQ app (operator)** (Classic Monks Pro and older
    plugins may name the app differently), then press **Connect**.
-   This lets the app window make changes without asking the site each time;
+   This gives the app every tool group and lets its window make changes without asking the site each time.
    AI agents never get this.
 5. Come back to WP Sites HQ. The site appears on its own.
 
 Some plugins send everybody to the home page or their account after the login. If that
-happens, you are signed in now: choose **Open the page again** in WP Sites HQ, and the
+happens, you are logged in now: choose **Open the page again** in WP Sites HQ, and the
 browser goes to the page with **Connect**.
 
-## Basic mode (no Classic Monks)
+## Basic mode (no plugin)
 
 1. On the site, go to **Users > Profile > Application Passwords**, give it a
    name like "WP Sites HQ" and press **Add New Application Password**. Copy
    the password.
-2. In WP Sites HQ pick **Basic mode**, write your WordPress username and paste
+2. In WP Sites HQ pick **Basic mode** and press **Next**. Write your WordPress username and paste
    the application password, then press **Add the site**.
 
 The password is encrypted on your computer and never shown again. If the site
 refuses it although it is right, the host may strip the `Authorization`
-header; ask the host to pass it through, or use Classic Monks.
+header; ask the host to pass it through, or connect through the plugin. You can
+[change to the plugin](everyday.md#from-basic-mode-to-the-plugin) at any time.
 
 ## If something goes wrong
 
@@ -102,7 +107,7 @@ fails. Nothing on the site is changed.
 | A firewall or the host blocks the REST API | A security plugin or your host turns the app away. Allow WP Sites HQ there, or send your host the message it gives you. |
 | No WP Sites HQ plugin found | Install the plugin, or use Basic mode. |
 | The plugin is there, but its connection is off | Switch the connection on in the plugin's settings on the site. |
-| The site sends visitors to another address | Add the site with that address. |
+| The site sends visitors to (another address) | Add the site with that address. |
 
 You can also start it from a connected site that needs a look (**Check the
 connection**), from **Settings > Help** (**Check this computer**), or with
