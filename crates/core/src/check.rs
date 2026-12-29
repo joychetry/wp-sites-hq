@@ -384,7 +384,7 @@ fn said(c: &Check) -> String {
     match c.state {
         State::Running => {
             let at = c.now.map_or(1, |i| i + 1);
-            return format!("Checking\u{2026} step {at} of {}", c.steps.len());
+            return format!("Checking, step {at} of {}", c.steps.len());
         }
         State::Stopped => return "Stopped by you.".into(),
         State::Done => {}
@@ -2653,7 +2653,7 @@ mod tests {
         for (typed, words) in [
             ("not an address", "isn't a site address"),
             ("http://example.com", "Use https://"),
-            ("https://sam:pw@example.com", "Leave the user name"),
+            ("https://sam:pw@example.com", "Leave the username"),
         ] {
             let c = run(&core, at(typed)).await;
             stops_at(&c, "address", words);

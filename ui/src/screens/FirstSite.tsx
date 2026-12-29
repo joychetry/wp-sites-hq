@@ -322,7 +322,7 @@ export function FirstSite({ site: earlier, onConnected }: Props) {
   }, []);
 
   const connectBasic = async () => {
-    if (!user.name.trim() || !user.password.trim()) return setNote(<Alert>Enter the WordPress user name and an application password.</Alert>);
+    if (!user.name.trim() || !user.password.trim()) return setNote(<Alert>Enter the WordPress username and an application password.</Alert>);
     setSaving(true);
     setNote(null);
     try {
@@ -429,7 +429,7 @@ export function FirstSite({ site: earlier, onConnected }: Props) {
             <div>
               <h3>What needs the plugin</h3>
               <ul>
-                {["Seeing and running updates", "Putting an old plugin or theme version back", "Opening the dashboard in one click"].map((t) => (
+                {["Seeing and running updates", "Rolling back a plugin or theme", "Opening the dashboard in one click"].map((t) => (
                   <li key={t}>
                     <Status tone="unknown">{t}</Status>
                   </li>
@@ -440,7 +440,7 @@ export function FirstSite({ site: earlier, onConnected }: Props) {
           {note}
           <div className="fields-in">
             <label className="field">
-              <span>WordPress user name</span>
+              <span>WordPress username</span>
               <input className="input" value={user.name} onChange={(e) => setUser({ ...user, name: e.target.value })} autoComplete="off" spellCheck={false} />
             </label>
             <label className="field">
@@ -456,7 +456,7 @@ export function FirstSite({ site: earlier, onConnected }: Props) {
           </Lock>
           <div className="go-row">
             <Button type="submit" kind="primary" arrow disabled={saving}>
-              {saving ? "Checking the password…" : "Connect in Basic mode"}
+              {saving ? "Checking the password" : "Connect in Basic mode"}
             </Button>
             <button type="button" className="link" onClick={() => (setNote(null), setBasic(false))}>
               Use the plugin instead

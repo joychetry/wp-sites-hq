@@ -254,7 +254,7 @@ function Plans({ plans: all, sites, onWatch, focusPlan, onConnect }: PlansProps)
                     Decline
                   </Button>
                   <Button kind="primary" arrow disabled={busy === p.id} aria-label={`Confirm and make ${plural(p.items.length, "change")}: ${p.title}`} onClick={() => decide(p, true)}>
-                    {busy === p.id ? "Starting…" : `Confirm and make ${plural(p.items.length, "change")}`}
+                    {busy === p.id ? "Starting" : `Confirm and make ${plural(p.items.length, "change")}`}
                   </Button>
                 </>
               )}
@@ -315,7 +315,7 @@ function Access({ sites, full }: { sites: Site[]; full?: boolean }) {
       )}
       {full && (
         <p className="note" id="access-legend">
-          AI agents read every Classic Monks site. Where you turn on access, they may also change it, and the site asks you to approve each change first. Tools that other plugins add need this access too, even to read. Changes on many sites always wait for you under Plans to confirm.
+          AI agents read every site you signed in to. Where you turn on access, they may also change it, and the site asks you to approve each change first. Tools that other plugins add need this access too, even to read. Changes on many sites always wait for you under Plans to confirm.
         </p>
       )}
       {sites.length === 0 ? (
@@ -334,7 +334,7 @@ function Access({ sites, full }: { sites: Site[]; full?: boolean }) {
                 </label>
                 {waiting ? (
                   <>
-                    <span className="dim">Waiting for the browser…</span>
+                    <span className="dim">Waiting for the browser</span>
                     <Button small onClick={() => reopen(key(s), api.cancelSignIn, () => flip(s))}>
                       Open the page again
                       <Glyph name="external" />
@@ -378,7 +378,7 @@ function How() {
         <ul>
           <li>
             <Glyph name="check" />
-            An agent reads every Classic Monks site, and changes only sites you switch on. The site asks you first.
+            An agent reads every site you signed in to, and changes only sites you switch on. The site asks you first.
           </li>
           <li>
             <Glyph name="check" />
@@ -436,7 +436,7 @@ function Log() {
           <p>{error}</p>
         </Empty>
       ) : !rows ? (
-        <Skeleton label="Reading the activity log…" />
+        <Skeleton label="Reading the activity log" />
       ) : rows.length === 0 ? (
         <p className="quiet">Nothing in the log yet. Changes you make here, and anything an AI app asks WP Sites HQ to do, show here with who started them.</p>
       ) : (

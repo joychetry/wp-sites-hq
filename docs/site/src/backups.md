@@ -250,7 +250,7 @@ on this computer. Whoever has it can read your backups. You find it again under
   or parts of it can't be read back from the disk. Don't count on this one.
 - **Failed**: it didn't get to the end. The reason is beside it, with the last backup that
   is still good.
-- **Stopped**: what it has stays, and **Go on** continues from there. If the
+- **Stopped**: what it has stays, and **Continue** goes on from there. If the
   database was begun more than 15 minutes before, it is read from the start again, so
   its tables belong together. The same happens after a crash or a power cut.
 

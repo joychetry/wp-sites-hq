@@ -52,8 +52,43 @@ const ABOUT: Record<Section, string> = {
   Store: "WooCommerce sales and stock, site by site.",
   Reports: "A monthly report for each client, with your branding.",
   AI: "Confirm what AI agents plan to change, and decide which sites they can reach. Nothing runs without your OK.",
-  Settings: "How the app looks, where report numbers come from, and your data.",
+  Settings: "How the app looks and runs, its rules for updates and backups, and where alerts go.",
 };
+/** What a person may type for a page that is called something else. */
+const PAGE_WORDS: Partial<Record<Section, string>> = {
+  Overview: "home dashboard start to do",
+  Sites: "websites list notes tags",
+  Updates: "upgrade version new",
+  Plugins: "extensions turn off activate deactivate delete roll back older version",
+  Themes: "design template",
+  Content: "posts pages articles write edit blog",
+  Media: "images photos files pictures upload",
+  Users: "people accounts password roles administrator",
+  Comments: "spam approve reply",
+  "Site tools": "broken links emails sent scheduled tasks cron snippets code",
+  Monitoring: "uptime down speed certificate ssl domain expiry",
+  Security: "vulnerabilities hacked scan safe",
+  Backups: "restore copy save schedule undo",
+  Clients: "customers costs charges hosting price renew invoice",
+  Store: "woocommerce shop orders sales stock products",
+  Reports: "pdf monthly client send email",
+  AI: "agents claude cursor mcp chatgpt plans activity log",
+  Settings: "options preferences",
+};
+/** The cards of Settings, by their id there. */
+const CARDS: [string, string, string][] = [
+  ["set-look", "Look: theme, density and text size", "dark light mode font bigger smaller appearance colours"],
+  ["set-computer", "This computer: start with it", "autostart login tray background open"],
+  ["set-backups", "Backup folder, recovery key and how many are kept", "disk move restore encryption password delete old"],
+  ["set-data", "Your data", "export import file folder"],
+  ["set-app", "Updates for WP Sites HQ", "new version upgrade app about"],
+  ["set-rules", "Update rules", "ignore wait hours window schedule night automatic hold"],
+  ["set-pictures", "Pictures of updates", "screenshots before after compare"],
+  ["set-sources", "Data sources", "google search console seo agentedseo clicks reports"],
+  ["set-notices", "Notices on your desktop", "notifications popup sound mute alerts"],
+  ["set-channels", "Alerts by email, Slack, Discord or Telegram", "notifications elsewhere mail smtp webhook bot"],
+  ["set-help", "Check this computer", "help problem broken support report bug"],
+];
 // Plugins and Themes read differently when grouped; the grid keeps ABOUT's line.
 const GROUPED_ABOUT = (noun: string, view: Exclude<View, "grid">) =>
   view === "item"
@@ -96,6 +131,8 @@ export default function App({ open: opened }: { open?: Open }) {
   useEffect(() => dismissAll(), [section]);
   const [status, setStatus] = useState<CoreStatus | null>(null);
   const [coreError, setCoreError] = useState<string | null>(null);
+  // The card Settings opens at.
+  const toCard = useRef<string | null>(null);
   const { sites, error, reload } = useSites();
   const { inventory } = useInventory();
   const { plans } = usePlans();
@@ -150,8 +187,8 @@ export default function App({ open: opened }: { open?: Open }) {
       action: {
         label: "See what's new",
         run: () => {
+          toCard.current = "set-app";
           setSection("Settings");
-          setTimeout(() => document.getElementById("set-app")?.scrollIntoView({ block: "start" }), 50);
         },
       },
     });
@@ -229,7 +266,7 @@ export default function App({ open: opened }: { open?: Open }) {
   const nextCheck = lastCheck
     ? time(Math.max(lastCheck + CHECK_EVERY, Date.now() / 1000 + 60))
     : null;
-  const nextAt = `${nextCheck ? `Next check at ${nextCheck}.` : "Checks every 15 minutes."} Automatic checks run only while the app or its tray agent is open.`;
+  const nextAt = `${nextCheck ? `Next check at ${nextCheck}.` : "Checks every 15 minutes."} Checks run only while WP Sites HQ is open or in the tray.`;
   const checkedTip = `${lastCheck ? `Last checked: ${dayTime(lastCheck)}. ` : ""}${offline ? "Checks start again when this computer is online." : nextAt}`;
   const needs = scoped.filter((s) => attention(s)).length;
   const { lead, rest } = summary(scoped, offline);
@@ -255,14 +292,14 @@ export default function App({ open: opened }: { open?: Open }) {
     (
       [
         ["Overview", toFix(needs, ending, vulnerable, livePlans, waiting.length, toReview.length), "to do", true],
-        ["Sites", scoped.length, scoped.length === 1 ? "site" : "sites"],
+        ["Sites", needs, needs === 1 ? "site needs attention" : "sites need attention", true],
         ["Updates", waiting.length, "waiting"],
         ["Plugins", ofKind("Plugin"), "with an update waiting"],
         ["Themes", ofKind("Theme"), "with an update waiting"],
         ["Classic Monks", approvals, "waiting for approval"],
         ["Monitoring", down, "down", true],
         ["Security", advisories, advisories === 1 ? "security problem" : "security problems", true],
-        ["AI", livePlans, "plans to confirm"],
+        ["AI", livePlans, livePlans === 1 ? "plan to confirm" : "plans to confirm"],
         ["Reports", toReview.length, toReview.length === 1 ? "report waits for you" : "reports wait for you"],
       ] as const
     )
@@ -309,15 +346,16 @@ export default function App({ open: opened }: { open?: Open }) {
   };
   const login = (s: Site) => api.login(s.id).catch((e) => setJobError(`Log in to ${s.name}: ${e}`));
   // An alert may be about a site outside the group shown: the page it opens must have it.
-  const toChannels = useRef(false);
-  const openChannels = () => {
-    toChannels.current = true;
+  const openCard = (id: string) => {
+    const there = document.getElementById(id);
+    if (there) return there.scrollIntoView?.({ block: "start" });
+    toCard.current = id;
     setSection("Settings");
   };
   const actOn = (a: Alert) => {
     setAlerting(false);
     if (a.kind === "sign_in") return signInAgain(a.site_id!);
-    if (a.kind === "channel") return openChannels();
+    if (a.kind === "channel") return openCard("set-channels");
     if (a.kind === "report") return setSection("Reports");
     if (a.kind === "looks" && a.job != null)
       return void api.job(a.job).then((j) => setSheet({ title: j.title, jobId: j.id }), (e) => setJobError(`${a.title}: ${e}`));
@@ -347,12 +385,12 @@ export default function App({ open: opened }: { open?: Open }) {
   });
 
   const commands: Command[] = [
-    { id: "add", group: "Actions", label: "Add a site", keys: "A", icon: "plus", run: () => setAdding({}) },
-    { id: "check", group: "Actions", label: "Check all sites", icon: "refresh", run: checkAll },
+    { id: "add", group: "Actions", label: "Add a site", words: "connect new website", keys: "A", icon: "plus", run: () => setAdding({}) },
+    { id: "check", group: "Actions", label: "Check all sites", words: "refresh uptime", icon: "refresh", run: checkAll },
     ...(demo
       ? []
       : [
-          { id: "import-sites", group: "Actions", label: "Import a list of sites", icon: "upload" as const, run: () => setImporting(true) },
+          { id: "import-sites", group: "Actions", label: "Import a list of sites", words: "csv mainwp file", icon: "upload" as const, run: () => setImporting(true) },
           {
             id: "setup-list",
             group: "Actions",
@@ -365,7 +403,7 @@ export default function App({ open: opened }: { open?: Open }) {
           },
           { id: "first-steps", group: "Actions", label: "Go through the first steps again", hint: "Setup", icon: "history" as const, run: () => guarded(() => save({ step: "welcome", url: "", site_id: null, hidden: false })) },
         ]),
-    { id: "check-connection", group: "Actions", label: "Check a connection", icon: "plug", run: () => setConnecting("ask") },
+    { id: "check-connection", group: "Actions", label: "Check a connection", words: "test problem error can't connect why", icon: "plug", run: () => setConnecting("ask") },
     {
       id: "update-all",
       group: "Actions",
@@ -373,11 +411,11 @@ export default function App({ open: opened }: { open?: Open }) {
       icon: "download",
       run: () => (waiting.length ? plan(planTitle(waiting), [...waiting, ...scoped.flatMap((s) => heldOf(s, inv.get(s.id)))]) : setSection("Updates")),
     },
-    { id: "install", group: "Actions", label: "Install a plugin", icon: "plug", run: () => setInstalling(true) },
+    { id: "install", group: "Actions", label: "Install a plugin", words: "add zip", icon: "plug", run: () => setInstalling(true) },
     {
       id: "scan",
       group: "Actions",
-      label: "Scan all sites for security problems",
+      label: "Scan all sites for security problems", words: "vulnerability check safe",
       icon: "shield",
       run: () =>
         api.scanSecurity().then(
@@ -430,7 +468,8 @@ export default function App({ open: opened }: { open?: Open }) {
     ...all
       .filter((s) => s.sign_in_again)
       .map((s) => ({ id: `again-${s.id}`, group: "Sites", label: `Sign in to ${s.name}${neverSignedIn(s) ? "" : " again"}`, icon: "login" as const, run: () => signInAgain(s.id) })),
-    ...SECTIONS.map((s) => ({ id: `go-${s}`, group: "Pages", label: `Go to ${s}`, icon: NAV_ICONS[s] ?? undefined, run: () => setSection(s) })),
+    ...SECTIONS.map((s) => ({ id: `go-${s}`, group: "Pages", label: `Go to ${s}`, words: PAGE_WORDS[s], icon: NAV_ICONS[s] ?? undefined, run: () => setSection(s) })),
+    ...CARDS.map(([id, label, words]) => ({ id, group: "Settings", label, words, icon: "gear" as const, run: () => openCard(id) })),
   ];
 
   // Counts, status pills and the generated summary only once the sites have loaded and the core is up.
@@ -472,7 +511,7 @@ export default function App({ open: opened }: { open?: Open }) {
     );
   } else if (!sites) {
     body = (
-      <Skeleton label="Loading your sites…" />
+      <Skeleton label="Loading your sites" />
     );
   } else if (whatsNew) {
     body = <S.News onOpen={setSection} />;
@@ -500,10 +539,10 @@ export default function App({ open: opened }: { open?: Open }) {
         <section className="card">
           <Empty
             picture="sites"
-            title="This page fills in once you add a site"
+            title="No sites yet"
             action={<AddSiteButton onClick={() => setAdding({})} />}
           >
-            <p>{ANY_PLUGIN} Or use Basic mode on any WordPress 7.1 site.</p>
+            <p>This page fills in once you add one. {ANY_PLUGIN} Or use Basic mode on any WordPress 7.1 site.</p>
           </Empty>
         </section>
       </Page>
@@ -577,16 +616,16 @@ export default function App({ open: opened }: { open?: Open }) {
   } else if (section === "Backups") {
     body = <S.Backups key={pick.backups} sites={scoped} everySite={scoped.length === all.length} open={pick.backups} onAdd={() => setAdding({})} />;
   } else if (section === "Clients") {
-    body = <S.Clients key={pick.client} sites={all} focus={pick.client} onSettings={openChannels} />;
+    body = <S.Clients key={pick.client} sites={all} focus={pick.client} onSettings={() => openCard("set-channels")} />;
   } else if (section === "Store") {
     body = <S.Store sites={scoped} onPlan={plan} />;
   } else if (section === "Reports") {
     // Every site, whatever the bar shows: a client's report with a site left out would mislead.
-    body = <S.Reports sites={all} onHead={setReport} onAdd={() => setAdding({})} onClients={() => setSection("Clients")} onSecurity={() => setSection("Security")} onSettings={openChannels} />;
+    body = <S.Reports sites={all} onHead={setReport} onAdd={() => setAdding({})} onClients={() => setSection("Clients")} onSecurity={() => setSection("Security")} onSettings={() => openCard("set-channels")} />;
   } else if (section === "AI") {
     body = <S.Ai tab={aiTab} sites={all} plans={plans ?? []} focusPlan={focusPlan} onWatch={(job) => setSheet({ title: job.title, jobId: job.id })} onApprovals={() => setSection("Classic Monks")} />;
   } else {
-    body = <S.Settings toChannels={toChannels} theme={choice} setTheme={setChoice} density={density} setDensity={setDensity} onReports={() => setSection("Reports")} onCheck={() => setConnecting({})} sites={all} inventory={inv} onPlan={(t, r) => plan(t, r, "confirm")} />;
+    body = <S.Settings toCard={toCard} theme={choice} setTheme={setChoice} density={density} setDensity={setDensity} onReports={() => setSection("Reports")} onCheck={() => setConnecting({})} sites={all} inventory={inv} onPlan={(t, r) => plan(t, r, "confirm")} />;
   }
 
   return (
@@ -614,7 +653,7 @@ export default function App({ open: opened }: { open?: Open }) {
               {checking ? (
                 <span className="pill">
                   <span className="pulse on" aria-hidden="true" />
-                  Checking…
+                  Checking
                 </span>
               ) : offline ? (
                 <span className="pill" tabIndex={0} data-tip={checkedTip}>
@@ -668,7 +707,7 @@ export default function App({ open: opened }: { open?: Open }) {
             {live && sites.length > 0 && (
               // The page head holds each page's main action, so this is the same plain button on every page.
               <Button disabled={checking} data-tip={checking ? undefined : "Check all sites"} onClick={checkAll}>
-                <span>{checking ? "Checking…" : "Check all sites"}</span>
+                <span>{checking ? "Checking" : "Check all sites"}</span>
                 <Glyph name="refresh" />
               </Button>
             )}
@@ -720,7 +759,7 @@ export default function App({ open: opened }: { open?: Open }) {
             <Suspense
               fallback={
                 <div className="page-loading">
-                  <Skeleton label={`Loading ${section}…`} />
+                  <Skeleton label={`Loading ${section}`} />
                 </div>
               }
             >

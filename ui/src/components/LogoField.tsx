@@ -37,7 +37,7 @@ export function LogoField({ client, logo, onChange }: { client: number | null; l
           </Button>
         </div>
       ) : (
-        <FilePicker label="Choose a logo" accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml" hint="or drop it here" disabled={busy} busy={busy ? "Checking…" : undefined} onFile={(f) => f && choose(f)} />
+        <FilePicker label="Choose a logo" accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml" hint="or drop it here" disabled={busy} busy={busy ? "Checking" : undefined} onFile={(f) => f && choose(f)} />
       )}
       {error && (
         <span className="err" role="alert">

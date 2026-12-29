@@ -223,7 +223,7 @@ export function RichText({ label, html, onChange, site, idBase }: { label: strin
         )}
         {!ready && !failed && (
           <p className="rte-wait" role="status">
-            Opening the editor…
+            Opening the editor
           </p>
         )}
         {failed && (

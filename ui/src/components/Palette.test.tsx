@@ -85,7 +85,7 @@ test("posts and pages are asked once typing pauses, from two letters", async () 
   expect(mockInvoke).not.toHaveBeenCalledWith("content_search", expect.anything());
   fireEvent.change(box, { target: { value: "be" } });
   fireEvent.change(box, { target: { value: "beta launch" } });
-  expect(screen.getByText("Looking for posts and pages on every site…")).toBeInTheDocument();
+  expect(screen.getByText("Looking for posts and pages on every site")).toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(250));
   expect(mockInvoke.mock.calls.filter(([c]) => c === "content_search")).toEqual([["content_search", { query: "beta launch" }]]);
   const posts = screen.getByRole("group", { name: "Posts and pages" });

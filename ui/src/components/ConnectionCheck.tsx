@@ -40,7 +40,7 @@ function ConnectPlugin({ siteId, label }: { siteId: number; label: string }) {
 }
 
 function Line({ step: s, running, open, siteId, onToggle, onAct }: { step: CheckStep; running: boolean; open: boolean; siteId: number | null; onToggle: () => void; onAct: (a: CheckAct) => void }) {
-  const status = s.level ? <Status tone={TONE[s.level]}>{WORD[s.level]}</Status> : <Status tone="unknown">{running ? "Checking…" : "Waiting"}</Status>;
+  const status = s.level ? <Status tone={TONE[s.level]}>{WORD[s.level]}</Status> : <Status tone="unknown">{running ? "Checking" : "Waiting"}</Status>;
   const detail = s.detail === "Not checked." ? "" : s.detail;
   const words = (
     <>
@@ -234,7 +234,7 @@ export function ConnectionCheck({ start, adding, onUse, onClose }: Props) {
         )}
         {/* Always there, so it is announced and the lines under it keep their place. */}
         <p className={`ck-said ${tone}`} role="status">
-          {error ? null : c ? <Status tone={tone}>{c.said}</Status> : ask ? <Status tone="unknown">Checking…</Status> : null}
+          {error ? null : c ? <Status tone={tone}>{c.said}</Status> : ask ? <Status tone="unknown">Checking</Status> : null}
         </p>
         {error && (
           <p className="alert danger" role="alert">

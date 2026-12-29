@@ -21,7 +21,7 @@
 .sites .selbar label { gap: var(--sp-2); font-size: var(--fs-sm); }
 .sites .selbar .btn.ghost { border-color: transparent; }
 /* Beside the panel on a 1280 window the connection column gives way (the panel names it); the row's buttons stay. */
-@media (min-width: 1101px) and (max-width: 1300px) {
+@media (min-width: 901px) and (max-width: 1300px) {
   .sites .t col:nth-child(5), .sites .t .conn-col { display: none; }
 }
 

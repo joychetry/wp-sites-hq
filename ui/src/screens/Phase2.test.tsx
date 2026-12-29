@@ -64,7 +64,9 @@ test("Updates lists every waiting update, says which sites are left out, and pla
 test("Updates: nothing waiting, and reading every site again", async () => {
   mockInvoke.mockResolvedValue(null);
   render(<HeadSlot.Provider value={document.body}><Updates sites={[BASIC]} inventory={INV} onPlan={vi.fn()} /></HeadSlot.Provider>);
-  expect(screen.getByText("No updates waiting")).toBeInTheDocument();
+  // Basic mode can't see updates, so nothing is called up to date.
+  expect(screen.getByText("Updates can't be read now")).toBeInTheDocument();
+  expect(screen.queryByText("No updates waiting")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
   expect(mockInvoke).toHaveBeenCalledWith("inventory_refresh", { id: undefined });
   await waitFor(() => expect(screen.getByRole("button", { name: "Check for updates" })).toBeEnabled());
@@ -399,15 +401,15 @@ test("a theme with a kept version can be put back, and one without can't", () =>
     render(<HeadSlot.Provider value={document.body}><Matrix kind="themes" sites={[s]} inventory={new Map([[1, inv(1, { themes: [theme(kept)] })]])} onPlan={onPlan} onRun={vi.fn()} onInstall={vi.fn()} /></HeadSlot.Provider>);
   show("2.3");
   fireEvent.click(screen.getByRole("button", { name: /^Storefront on Alpha/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Put 2.3 back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Roll back to 2.3" }));
   const [title, rows, start, danger, , , intro] = onPlan.mock.lastCall!;
   expect([title, start, danger]).toEqual(["Roll back Storefront on Alpha", "confirm", true]);
   expect(rows[0].change).toEqual({ site_id: 1, action: { do: "rollback_theme", theme: "storefront", version: "2.3" } });
-  expect(intro).toBe("Put Storefront 2.3 back on Alpha? Settings saved since the update stay as they are.");
+  expect(intro).toBe("Roll back Storefront to 2.3 on Alpha? Settings saved since the update stay as they are.");
   cleanup();
   show(null);
   fireEvent.click(screen.getByRole("button", { name: /^Storefront on Alpha/ }));
-  expect(screen.queryByRole("button", { name: /^Put / })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Roll back / })).toBeNull();
 });
 
 test("the job sheet goes plan, confirm, progress and only sends what stayed ticked", async () => {

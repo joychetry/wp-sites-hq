@@ -269,7 +269,7 @@ function List<R extends { id?: number }, L extends SiteList<R>>(p: TableProps<R,
       </>
     );
   } else if (first) {
-    table = <Skeleton label={`Reading ${LISTS[tab].label.toLowerCase()} on ${shown.length === 1 ? shown[0].name : `${shown.length} sites`}…`} />;
+    table = <Skeleton label={`Reading ${LISTS[tab].label.toLowerCase()} on ${shown.length === 1 ? shown[0].name : `${shown.length} sites`}`} />;
   } else if (!lists.length) {
     table = (
       <Empty alert title={shown.length === 1 ? `${shown[0].name} didn't answer` : "No site answered"} action={<Button onClick={() => shown.forEach((s) => read(s.id))}>Try again</Button>}>
@@ -525,8 +525,8 @@ function Links(p: Common) {
               <SiteCell site={x.site} />
               <td className="act">
                 <div className="rowacts">
-                  <Button small disabled={act.busy} aria-label={`${act.busy ? "Working…" : "Replace"}: ${l.url} on ${page}`} onClick={() => setAsking({ x, act })}>
-                    {act.busy ? "Working…" : "Replace"}
+                  <Button small disabled={act.busy} aria-label={`${act.busy ? "Working" : "Replace"}: ${l.url} on ${page}`} onClick={() => setAsking({ x, act })}>
+                    {act.busy ? "Working" : "Replace"}
                   </Button>
                   <Tool icon="external" label={`Open the page ${page} on ${x.site.name}`} tip="Open the page" disabled={!web(l.page)} onClick={() => open(l.page, x.site.id)} />
                   <Tool
@@ -714,8 +714,8 @@ function Emails(p: Common) {
                   {e.status === "failed" && <Tool icon="info" label={`See the error for “${e.subject}”`} tip="See the error" onClick={() => setError(x)} />}
                   {e.status === "failed" && !e.can_send && <span className="sub">The site tries again</span>}
                   {e.can_send && hasTool(x.site, "resend-email") && (
-                    <Button small disabled={act.busy} aria-label={`${act.busy ? "Sending…" : "Send again"}: “${e.subject}” to ${e.to}`} onClick={() => setAsking({ x, act })}>
-                      {act.busy ? "Sending…" : "Send again"}
+                    <Button small disabled={act.busy} aria-label={`${act.busy ? "Sending" : "Send again"}: “${e.subject}” to ${e.to}`} onClick={() => setAsking({ x, act })}>
+                      {act.busy ? "Sending" : "Send again"}
                     </Button>
                   )}
                 </div>
@@ -829,8 +829,8 @@ function Tasks(p: Common) {
               <SiteCell site={x.site} />
               <td className="act">
                 <div className="rowacts">
-                  <Button small disabled={act.busy || !hasTool(x.site, "run-cron-event")} aria-label={`${act.busy ? "Working…" : "Run now"}: ${t.hook} on ${x.site.name}`} onClick={() => setAsking({ x, act, what: "run" })}>
-                    {act.busy ? "Working…" : "Run now"}
+                  <Button small disabled={act.busy || !hasTool(x.site, "run-cron-event")} aria-label={`${act.busy ? "Working" : "Run now"}: ${t.hook} on ${x.site.name}`} onClick={() => setAsking({ x, act, what: "run" })}>
+                    {act.busy ? "Working" : "Run now"}
                   </Button>
                   <Tool icon="trash" label={`Delete ${t.hook} from ${x.site.name}`} tip="Delete" disabled={act.busy || !hasTool(x.site, "delete-cron-event")} onClick={() => setAsking({ x, act, what: "delete" })} />
                 </div>

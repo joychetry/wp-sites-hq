@@ -330,14 +330,14 @@ if (fixture === "closed")
     items: (
       [
         ["Update Yoast SEO", "26.1", "26.2", "done", "Updated. The home page and 1 more page work."],
-        ["Update WooCommerce", "10.2.0", "10.3.0", "failed", `WP Sites HQ closed during this change. 10.3.0 is installed now. /shop/ now answers 500: ${WOO_FATAL}. Put 10.2.0 back under Plugins.`],
+        ["Update WooCommerce", "10.2.0", "10.3.0", "failed", `WP Sites HQ closed during this change. 10.3.0 is installed now. /shop/ now answers 500: ${WOO_FATAL}. Roll back to 10.2.0 under Plugins.`],
         ["Update Akismet Anti-spam: Spam Protection", "5.3", "5.5", "skipped", "Not run: WP Sites HQ closed before it changed anything."],
       ] as const
     ).map(([label, from_version, to_version, state, message], i) => ({ id: i + 1, site_id: 1, site_name: "MC A", action: { do: "update_plugin", plugin: i === 1 ? WOO : "x/x.php" }, label, from_version, to_version, state, message, landed: state === "failed" })),
   });
 // Pictures before and after. ?fixture=shots: a finished job with one of each, and its alert; shots-gone: they were
 // deleted since; shots-running: they are being taken; shots-none: no browser on this computer.
-const shots = fixture.startsWith("shots");
+const shots = fixture.startsWith("shots") || fixture === "rep-busy";
 if (shots)
   jobs.push({
     id: 1, title: "Update WooCommerce on 5 sites", created_at: now - 900, finished_at: fixture === "shots-running" ? null : now - 60, proposed_by: "human", agent_app: null, confirmed_at: now - 900, declined_at: null, expired: false,
@@ -965,11 +965,36 @@ let MONITORS: Monitor[] =
       ];
 
 // ?fixture=fleet300: the fleet repeated to 300 sites, to check every list stays quick at that size.
-if (fixture === "fleet300") {
+// fleet12: the same with 12, more than one screen of a small window and no more.
+if (fixture === "fleet300" || fixture === "fleet12") {
   const n = FLEET.length;
-  sites = Array.from({ length: 300 }, (_, i) => ({ ...FLEET[i % n], id: i + 1, name: `${FLEET[i % n].name} ${i + 1}`, url: `https://site-${i + 1}.local`, group: `Group ${i % 12}` }));
+  sites = Array.from({ length: fixture === "fleet12" ? 12 : 300 }, (_, i) => ({ ...FLEET[i % n], id: i + 1, name: `${FLEET[i % n].name} ${i + 1}`, url: `https://site-${i + 1}.local`, group: `Group ${i % 12}` }));
   inventory = sites.map((s, i) => ({ ...inventory[i % inventory.length], site_id: s.id }));
   MONITORS = sites.map((s, i) => ({ ...MONITORS[i % MONITORS.length], site_id: s.id }));
+}
+
+// ?fixture=signed-out: every site needs a new sign-in. ?fixture=basic: every site is in Basic mode.
+if (fixture === "signed-out") sites = sites.map((s) => ({ ...s, sign_in_again: true, capabilities: { abilities: [], hq_status: false, degraded: true } }));
+if (fixture === "basic") sites = sites.map((s) => ({ ...s, mode: "basic", username: "admin", cm_version: null, capabilities: {}, agent_access: false }));
+
+// ?fixture=long: the longest a person or a site may give: names, addresses, tags, errors and numbers.
+const LONG = {
+  site: "Bäckerei und Konditorei Süßkind-Oberhauser am Marktplatz in Garmisch-Partenkirchen",
+  host: "baeckerei-und-konditorei-suesskind-oberhauser-am-marktplatz.garmisch-partenkirchen.example",
+  client: "Van der Berg & Zonen Installatietechniek en Onderhoud Noord-Holland B.V.",
+  plugin: "Advanced Shipping, Returns and Warehouse Labels for WooCommerce (Business Edition, formerly Shipping Suite)",
+  error: "The site answered 503 (Service Unavailable) with the page \u201cScheduled maintenance of the hosting platform, back on Sunday\u201d after 3 tries in 60 seconds, at https://baeckerei-und-konditorei-suesskind-oberhauser-am-marktplatz.garmisch-partenkirchen.example/shop/.",
+};
+const long = fixture === "long";
+if (long) {
+  sites = sites.map((s) => ({ ...s, name: s.id === 3 ? "wpwebsitewithoutanyspaceinitsnamebecausesomebodytypeditthatway" : `${LONG.site} ${s.id}`, url: `https://${s.id === 1 ? "" : `site-${s.id}.`}${LONG.host}`, group: "Clients with a yearly maintenance contract", tags: ["woocommerce-with-subscriptions", "to be moved to the new server before spring", "bakery"], client: s.client_id ? LONG.client : null, health_detail: s.health === "down" ? LONG.error : s.health_detail }));
+  CLIENTS = CLIENTS.map((c) => ({ ...c, name: `${LONG.client} ${c.id}`, email: `administration.and.accounts.payable@${LONG.host}` }));
+  COSTS = COSTS.map((c) => ({ ...c, label: `${c.label} for the shop, the blog and the booking system, paid in advance`, cents: c.cents * 1_234 }));
+  inventory = inventory.map((x) => ({ ...x, inventory: { ...x.inventory, plugins: x.inventory.plugins.map((p, i) => (i === 1 ? { ...p, name: LONG.plugin, version: "2026.10.31.1845-beta.2", update: "2026.12.24.0915-beta.14" } : p)) } }));
+  MONITORS = MONITORS.map((m) => ({ ...m, ms: m.up ? (m.site_id === 1 ? 7 : 28_640) : m.ms, error: m.up === false ? LONG.error : m.error, uptime_month: m.uptime_month && (m.site_id === 1 ? 100 : 0.04), domain: m.domain && LONG.host }));
+  SECURITY = SECURITY.map((x) => ({ ...x, vulnerabilities: x.vulnerabilities.map((v) => ({ ...v, name: LONG.plugin, installed: "2026.10.31.1845-beta.2", fixed_in: v.fixed_in && "2026.12.24.0915-beta.14" })) }));
+  PRODUCTS.forEach((p, i) => Object.assign(p, { name: `${p.name}, baked in the wood-fired oven, sliced and packed for restaurants, hotels and markets`, sku: "SOURDOUGH-WOODFIRED-SLICED-0000000001", regular_price: i ? "1234567.89" : "0.05", sale_price: "", price: i ? "1234567.89" : "0.05", stock_quantity: p.stock_quantity && 1_234_567 }));
+  for (const list of Object.values(USERS)) list.forEach((u) => Object.assign(u, { name: `Maximiliane-Friederike ${u.name} von Hohenstein-Oberhauser`, email: `${u.username}.von.hohenstein-oberhauser@${LONG.host}` }));
 }
 
 // The monitoring states a healthy week never shows, each on the usual sites.
@@ -1017,7 +1042,7 @@ if (fixture === "missed") queueMicrotask(() => {
     { id: 802, kind: "missed", site_id: null, site: null, severity: "warning", title: "Updates missed their window", body: "Update WooCommerce on 2 sites: this computer was off, asleep or offline, or WP Sites HQ wasn't running. It waits for the next window.", opened_at: now - 3 * 3600, ...at },
   ];
 });
-if (fixture === "shots") queueMicrotask(() => {
+if (fixture === "shots" || fixture === "rep-busy") queueMicrotask(() => {
   ALERTS = [{ id: 803, kind: "looks", site_id: null, site: null, job: 1, severity: "warning", title: "MC A looks different after its updates", body: "They ran by themselves. Look at the pictures and decide.", opened_at: now - 60, resolved_at: null, hidden: false, seen: false }, ...ALERTS];
 });
 const BK_ALERTS = (): Alert[] =>
@@ -1146,7 +1171,7 @@ const backupsNow = (): Backups => ({
 // A restore (crates/core/src/backup/restore.rs), its words as the core says them. ?fixture=rs-<state>: one of Corner Bakery that is
 // there already, but rs-refused (the site can't), rs-ties (only its files), rs-blind (it couldn't count), rs-nothing (nothing new) and rs-failed (one that is begun).
 // rs-hand-<state>: a site that can't be asked. The first ones are what its dialog begins with, the others one that waits for a person.
-const RS = fixture.startsWith("rs-") ? fixture.slice(3) : "";
+const RS = fixture === "rep-busy" ? "ready" : fixture.startsWith("rs-") ? fixture.slice(3) : "";
 if (RS === "hand-removed") BACKUPS = BACKUPS.map((b) => (b.site_id == null ? { ...b, damaged: false } : b));
 const restoreOf = (over: Partial<Restore>): Restore => ({
   id: 3, backup_id: 5, backup_at: now - 86400 * 3, site_id: 2, site_name: "Corner Bakery", site_url: "https://corner-bakery-and-cafe-downtown.local", what: "everything",
@@ -1357,7 +1382,7 @@ function startCheck(args: { url?: string; siteId?: number; folder?: { username: 
       });
       return tellCheck();
     }
-    Object.assign(mine, { now: n, said: `Checking… step ${n + 1} of ${rows.length}` });
+    Object.assign(mine, { now: n, said: `Checking, step ${n + 1} of ${rows.length}` });
     tellCheck();
     if ((fixture === "check-running" && n === 8) || (fixture === "ob-looking" && n === 14)) return;
     setTimeout(() => {
@@ -1429,7 +1454,7 @@ let PAST_REPORTS: PastReport[] = none || ["noclients", "nopast"].includes(fixtur
 const rep = fixture.startsWith("rep");
 if (rep && fixture !== "rep-no-mail") CHANNELS = [place(1, "email", { settings: { ...place(1, "email").settings, host: "smtp.studio-north.test", port: 465, user: "maya", from: "maya@studio-north.test", to: ["maya@studio-north.test"] } })];
 const REP_CLIENTS = ["Corner Bakery", "Studio North", "Lindqvist Joinery", "Harbour Dental", "Maple Street Yoga", "Old Mill Brewery", "Van der Berg & Zonen Installatietechniek Noord-Holland"];
-if (fixture === "rep") CLIENTS = REP_CLIENTS.map((name, i) => ({ id: i + 1, name, email: `anna@${name.toLowerCase().replace(/[^a-z]+/g, "")}.test`, notes: "" }));
+if (fixture === "rep" || fixture === "rep-busy") CLIENTS = REP_CLIENTS.map((name, i) => ({ id: i + 1, name, email: `anna@${name.toLowerCase().replace(/[^a-z]+/g, "")}.test`, notes: "" }));
 if (fixture === "rep-40") CLIENTS = Array.from({ length: 40 }, (_, i) => ({ id: i + 1, name: `${REP_CLIENTS[i % 7]} ${i + 1}`, email: `client${i + 1}@example.test`, notes: "" }));
 const firstOfNext = () => {
   const d = new Date();
@@ -1454,7 +1479,7 @@ const runOf = (id: number, state: ReportRun["state"], over: Partial<ReportRun> =
   id, client_id: id, client: CLIENTS.find((c) => c.id === id)?.name ?? "", month: monthsAgo(1), state, goes: false, report_id: state === "making" ? null : id, holes: [], message: "", next_at: null, made_at: now - 3600, sent_at: null, sent_to: "", maybe_at: null, ...over,
 });
 let RUNS: ReportRun[] =
-  fixture === "rep"
+  fixture === "rep" || fixture === "rep-busy" // everything that can wait for a person at once
     ? [
         runOf(1, "ready"),
         runOf(2, "ready", { holes: ["Studio North needs you to sign in again.", "Studio North wasn't checked for 3 days in November."] }),
@@ -1493,6 +1518,7 @@ if (fixture === "fleet300") {
       items: sites.map((s, i) => ({ id: id * 1000 + i, site_id: s.id, site_name: s.name, action: { do: "update_plugin", plugin: "x/x.php" }, label: "Update Yoast SEO", from_version: "26.1", to_version: "26.2", state: i % 9 ? "done" : "failed", message: i % 9 ? "Updated. The home page works." : "The update could not be installed." })),
     });
 }
+if (long) BACKUPS = BACKUPS.map((b) => ({ ...b, site_name: b.site_id ? sites.find((s) => s.id === b.site_id)!.name : `${LONG.site} (old shop)`, site_url: `https://${LONG.host}`, message: b.message && LONG.error, bytes: b.bytes * 4_321 }));
 const mailOf = (r: ReportRun): ReportMail => {
   const s = scheduleOf(CLIENTS.find((c) => c.id === r.client_id)!);
   const [y, m] = r.month.split("-").map(Number);
@@ -1810,7 +1836,7 @@ async function answer<T>(cmd: string, args: Record<string, unknown>): Promise<T>
     case "channel_save": {
       const c = args.channel as ChannelEdit;
       await new Promise((ok) => setTimeout(ok, 200));
-      if (args.test && /wrong/.test(String(args.secret))) throw c.kind === "email" ? "The server refused this user name and password. Gmail and some others need an app password." : "Slack doesn't know this address. Make a new one.";
+      if (args.test && /wrong/.test(String(args.secret))) throw c.kind === "email" ? "The server refused this username and password. Gmail and some others need an app password." : "Slack doesn't know this address. Make a new one.";
       const saved = place(c.id ?? CHANNELS.length + 1, c.kind, { ...c, id: c.id ?? CHANNELS.length + 1, name: c.name || c.kind, last_ok: args.test ? Math.floor(Date.now() / 1000) : null });
       CHANNELS = c.id ? CHANNELS.map((x) => (x.id === c.id ? saved : x)) : [...CHANNELS, saved];
       return r(null);
@@ -2252,7 +2278,7 @@ async function answer<T>(cmd: string, args: Record<string, unknown>): Promise<T>
       return r(null);
     case "site_add_basic":
       await new Promise((ok) => setTimeout(ok, 150));
-      if (args.password === "wrong") throw "WordPress didn't accept this user name and application password. Check them. If they are right, the host may be removing the Authorization header, which Basic mode needs: ask the host to pass it through, or install Classic Monks.";
+      if (args.password === "wrong") throw "WordPress didn't accept this username and application password. Check them. If they are right, the host may be removing the Authorization header, which Basic mode needs: ask the host to pass it through, or install Classic Monks.";
       return fixture.startsWith("ob-") ? r(addFirst(true)) : new Promise<T>(() => {});
     case "site_add_oauth":
       if (fixture.startsWith("ob-") && fixture !== "ob-browser") return r(addFirst());

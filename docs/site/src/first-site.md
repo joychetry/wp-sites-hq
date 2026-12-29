@@ -64,7 +64,7 @@ browser goes to the page with **Connect**.
 1. On the site, go to **Users > Profile > Application Passwords**, give it a
    name like "WP Sites HQ" and press **Add New Application Password**. Copy
    the password.
-2. In WP Sites HQ pick **Basic mode**, write your WordPress user name and paste
+2. In WP Sites HQ pick **Basic mode**, write your WordPress username and paste
    the application password, then press **Add the site**.
 
 The password is encrypted on your computer and never shown again. If the site

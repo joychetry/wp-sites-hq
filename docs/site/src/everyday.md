@@ -17,7 +17,7 @@
   loaded again and works. **Not run** means an earlier change broke a site, so
   this one was never sent.
 - **To go back later**, open the plugin in Plugins and choose an older version, or
-  the theme in Themes and put its earlier version back.
+  the theme in Themes and choose **Roll back**.
 - **What's new**, in the menu on each update, shows what changed between your
   version and the offered one, in the maker's own words.
 - **Pictures before and after.** With Chrome, Edge, Chromium or Brave on this computer, each
@@ -26,7 +26,7 @@
   - **Compare** opens the pictures: side by side, one over the other with a line you drag
     or move with the arrow keys, or with the changed parts outlined.
   - A difference is often what the update is for, so nothing is ever put back because
-    of a picture. You decide: **Open the page**, or put the earlier version back if the
+    of a picture. You decide: **Open the page**, or **Roll back** if the
     site kept one.
   - When a picture didn't work, the job says why, and says nothing about how the page looks.
   - It adds about a minute per site. Turn it off for one job in the review, or for all

@@ -189,7 +189,7 @@ function Confirm(p: Press) {
           </div>
         )}
         {!look ? (
-          !error && <Skeleton label="Looking at what is on the site…" rows={4} />
+          !error && <Skeleton label="Looking at what is on the site" rows={4} />
         ) : (
           <>
             <p>
@@ -229,7 +229,7 @@ function Confirm(p: Press) {
               )}
             </section>
             {d && !form && !asking && <Found look={look} d={d} r={r} />}
-            {asking && <p role="status">Asking the database…</p>}
+            {asking && <p role="status">Asking the database</p>}
           </>
         )}
       </div>
@@ -341,7 +341,7 @@ function LoginForm({ look, busy, onSend, onBack }: { look: HandLook; busy: boole
           </Button>
         )}
         <Button small kind="primary" type="submit" disabled={!ready}>
-          {busy ? "Asking the database…" : "Try this login"}
+          {busy ? "Asking the database" : "Try this login"}
         </Button>
       </div>
     </form>
@@ -370,7 +370,7 @@ function Password(p: Press) {
             <Discard {...p} />
           )}
           <Button kind="primary" disabled={!password || sent} onClick={go}>
-            Go on
+            Continue
           </Button>
         </>
       }

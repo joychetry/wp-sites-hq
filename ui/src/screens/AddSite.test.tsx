@@ -21,7 +21,7 @@ test("Basic mode sends the address, user and application password", async () => 
   fireEvent.click(screen.getByRole("radio", { name: /^Basic mode/ }));
   fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
   expect(screen.getByRole("list", { name: "Steps" })).toHaveTextContent(/Address, done.*Sign in/);
-  fireEvent.change(screen.getByRole("textbox", { name: "WordPress user name" }), { target: { value: "admin" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "WordPress username" }), { target: { value: "admin" } });
   fireEvent.change(screen.getByLabelText(/^Application password/), { target: { value: "abcd efgh" } });
   fireEvent.click(screen.getByRole("button", { name: /Add the site/ }));
   await waitFor(() => expect(onDone).toHaveBeenCalled());
@@ -124,7 +124,7 @@ test("Basic mode takes the folder password on the address step", async () => {
   fireEvent.change(screen.getByRole("textbox", { name: "Folder username" }), { target: { value: "staging" } });
   fireEvent.change(screen.getByLabelText("Folder password"), { target: { value: "let me in" } });
   fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
-  fireEvent.change(screen.getByRole("textbox", { name: "WordPress user name" }), { target: { value: "admin" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "WordPress username" }), { target: { value: "admin" } });
   fireEvent.change(screen.getByLabelText(/^Application password/), { target: { value: "abcd efgh" } });
   fireEvent.click(screen.getByRole("button", { name: /Add the site/ }));
   await waitFor(() =>
@@ -144,7 +144,7 @@ test("a site behind a folder password says so and shows the boxes", async () => 
   fireEvent.change(screen.getByRole("textbox", { name: "Site address" }), { target: { value: "staging.example.com" } });
   fireEvent.click(screen.getByRole("radio", { name: /^Basic mode/ }));
   fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
-  fireEvent.change(screen.getByRole("textbox", { name: "WordPress user name" }), { target: { value: "admin" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "WordPress username" }), { target: { value: "admin" } });
   fireEvent.change(screen.getByLabelText(/^Application password/), { target: { value: "abcd efgh" } });
   fireEvent.click(screen.getByRole("button", { name: /Add the site/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent(said);

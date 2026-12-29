@@ -117,11 +117,11 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
             <Button back onClick={() => setAsking(false)}>Back</Button>
             {byHand ? (
               <Button kind="primary" arrow disabled={!right || busy} onClick={go}>
-                {busy ? "Asking the site once more…" : "Next"}
+                {busy ? "Asking the site once more" : "Next"}
               </Button>
             ) : (
               <Button kind="danger" disabled={!right || busy} onClick={go}>
-                {busy ? "Starting…" : `Restore ${title}`}
+                {busy ? "Starting" : `Restore ${title}`}
               </Button>
             )}
           </>
@@ -151,7 +151,7 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
           </Button>
         </div>
       ) : !look ? (
-        <Skeleton label="Asking the site what is new since the backup… If the site is broken, this ends after 2 minutes at the most." rows={4} />
+        <Skeleton label="Asking the site what is new since the backup. If the site is broken, this ends after 2 minutes at the most." rows={4} />
       ) : asking ? (
         <form
           className="rs"
@@ -458,7 +458,7 @@ export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClos
       <span className="sum">You can close this. It goes on while WP Sites HQ is open.</span>
       {untouched(r) && (
         <Button disabled={sent || r.busy?.stopping} onClick={() => press(api.restoreStop)}>
-          {r.busy?.stopping ? "Stopping…" : "Stop"}
+          {r.busy?.stopping ? "Stopping" : "Stop"}
         </Button>
       )}
       {checking && (

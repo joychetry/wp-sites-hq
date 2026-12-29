@@ -237,7 +237,7 @@ export function Store({ sites, onPlan }: Props) {
                 </div>
               </div>
             ) : (
-              !error && <Skeleton label="Reading the store…" />
+              !error && <Skeleton label="Reading the store" />
             )}
             {overview && <p className="card-foot dim">Revenue counts paid orders, less refunds.</p>}
           </section>

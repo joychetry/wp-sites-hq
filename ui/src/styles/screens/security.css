@@ -2,9 +2,10 @@
 /* Security (board 12): three stat cards, then a card per vulnerability beside the clear sites. */
 .sec-split { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
 .sec .stat-n { margin-top: 2px; }
-.vulns { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-4); }
+.vulns { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
 .vuln.danger { border-color: var(--danger-bg); }
-.vuln .card-body { gap: 18px; }
+.vuln .card-body { gap: 18px; grid-template-columns: minmax(0, 1fr); }
+.vuln .btn { height: auto; min-height: var(--control); max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .vhead { display: flex; align-items: flex-start; gap: var(--sp-3); }
 .vhead > div { flex: 1; min-width: 0; display: grid; gap: var(--sp-1); }
 .vhead .meta { font: 400 var(--fs-xs)/var(--lh-tight) var(--sans); color: var(--text-3); }
@@ -14,8 +15,8 @@
 .dl.well { padding: var(--sp-1) var(--sp-4); border-radius: var(--radius); background: var(--panel); }
 .dl.well > div { align-items: center; }
 .dl.well dd.m { font: 500 var(--fs-sm) var(--mono); }
-.dl.well dd { display: grid; justify-items: end; gap: var(--sp-1); }
-.dl.well .conn { color: var(--text-2); }
+.dl.well dd { display: grid; grid-template-columns: minmax(0, auto); min-width: 0; overflow-wrap: anywhere; justify-items: end; gap: var(--sp-1); }
+.dl.well .conn { min-width: 0; color: var(--text-2); white-space: normal; overflow-wrap: anywhere; }
 .dl.well .conn .fav { width: 22px; height: 22px; font-size: var(--fs-xs); }
 .dl.well .conn .fav img { width: 14px; height: 14px; }
 .vuln .acts { flex-wrap: wrap; }

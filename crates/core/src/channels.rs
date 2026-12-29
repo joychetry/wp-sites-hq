@@ -710,12 +710,10 @@ fn checked(mut e: Edit) -> Result<Edit, String> {
     }
     s.user = s.user.trim().into();
     if s.user.chars().any(char::is_control) || s.user.len() > 320 {
-        return Err("That user name can't be right.".into());
+        return Err("That username can't be right.".into());
     }
     if s.user.is_empty() && !is_local(&s.host) {
-        return Err(
-            "Type the user name for the mail server. It is often the email address.".into(),
-        );
+        return Err("Type the username for the mail server. It is often the email address.".into());
     }
     Ok(e)
 }
@@ -837,7 +835,7 @@ impl Core {
             }
             (None, Some(_)) => {
                 return Err(plain(
-                    "Type the password again: the server or the user name is another one now.",
+                    "Type the password again: the server or the username is another one now.",
                 ));
             }
             (None, None) if mail && e.settings.user.is_empty() => Zeroizing::default(),
@@ -1310,7 +1308,7 @@ impl Core {
             if conn.server_info().get_auth_mechanism(&ways).is_none() {
                 conn.abort().await;
                 return Err(bad(format!(
-                    "{host} doesn't take a user name and password{}.",
+                    "{host} doesn't take a username and password{}.",
                     if is_local(host) {
                         ". Leave them empty"
                     } else {
@@ -1331,7 +1329,7 @@ impl Core {
                     ),
                     e if is_final(&e) => failed(
                         How::Final,
-                        "The server refused this user name and password. Gmail and some others need an app password.",
+                        "The server refused this username and password. Gmail and some others need an app password.",
                     ),
                     Some(e) if e.status().is_some() => {
                         bad(format!("{host} can't check the password now."))
@@ -2367,7 +2365,7 @@ pub(crate) mod tests {
         for (answers, why) in [
             (
                 ("AUTH", "535 5.7.8 wrong p4ss-Zebra-word\r\n"),
-                "The server refused this user name and password. Gmail and some others need an app password.",
+                "The server refused this username and password. Gmail and some others need an app password.",
             ),
             (
                 (
@@ -3167,7 +3165,7 @@ pub(crate) mod tests {
     async fn a_saved_password_goes_only_where_it_was_typed_for() {
         let w = World::new().await;
         let id = w.add("email").await;
-        let again = "Type the password again: the server or the user name is another one now.";
+        let again = "Type the password again: the server or the username is another one now.";
         for (host, user) in [
             ("mail.evil.example", "joe@example.com"),
             ("smtp.example.com", "eve@example.com"),
@@ -3230,7 +3228,7 @@ pub(crate) mod tests {
         .await;
         refuse(
             |e| e.settings.user.clear(),
-            "Type the user name for the mail server. It is often the email address.",
+            "Type the username for the mail server. It is often the email address.",
         )
         .await;
         refuse(|e| e.id = Some(99), "That channel is gone.").await;

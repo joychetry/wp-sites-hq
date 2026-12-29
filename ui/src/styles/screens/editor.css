@@ -232,3 +232,6 @@ html .tox .tox-tooltip__body { background: var(--text); color: var(--bg); font-f
 html .tox .tox-tooltip__arrow { border-top-color: var(--text); border-bottom-color: var(--text); }
 html .tox .tox-icon svg, html .tox .tox-collection__item-icon svg { fill: currentColor; }
 .ed-card-body .ed-none { margin: 0; }
+/* A new custom field: the two boxes keep room for what they ask, and the button goes under them when it is narrow. */
+.newfield { flex-wrap: wrap; }
+.newfield > .input { flex: 1 1 180px; width: auto; }

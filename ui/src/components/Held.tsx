@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import "../styles/screens/rules.css";
 import { api, type Action, type Changes, type Rule, type Site, type SiteInventory, type Vulnerability } from "../api";
 import type { Row } from "../fleet";
-import { vulnTitle } from "../format";
+import { day, vulnTitle } from "../format";
 import type { PlanRow } from "./JobSheet";
 import { Menu } from "./controls";
 import { Skeleton, toast } from "./feedback";
@@ -167,7 +167,7 @@ export function WhatsNew({ item: { name, from, to, change }, onClose }: { item: 
             {said.releases.map((r) => (
               <section key={r.version} aria-label={`Version ${r.version}`}>
                 <h3>
-                  {r.version} {r.date && <small>{r.date}</small>}
+                  {r.version} {r.date && <small>{day(r.date) || r.date}</small>}
                 </h3>
                 <Lines text={r.text} />
               </section>

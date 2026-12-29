@@ -1057,7 +1057,7 @@ impl Core {
         let (username, password) = (username.trim(), password.trim());
         if username.is_empty() || password.is_empty() {
             return Err(plain(
-                "Enter the WordPress user name and an application password.",
+                "Enter the WordPress username and an application password.",
             ));
         }
         let (url, existing) = self.start_add(input, existing).await?;
@@ -1085,7 +1085,7 @@ impl Core {
         }
         if me.status == 401 || me.status == 403 {
             return Err(plain(
-                "WordPress didn't accept this user name and application password. Check them. If they are right, the host may be removing the Authorization header, which Basic mode needs: ask the host to pass it through, or install Classic Monks.",
+                "WordPress didn't accept this username and application password. Check them. If they are right, the host may be removing the Authorization header, which Basic mode needs: ask the host to pass it through, or install Classic Monks.",
             ));
         }
         let me: Value = rest_json(&me)?;

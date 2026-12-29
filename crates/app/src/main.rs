@@ -1584,7 +1584,7 @@ fn show_window(app: &AppHandle) {
 /// sites from here; Quit stops it. Linux trays show only the menu, so the
 /// menu opens the window too.
 fn tray(app: &AppHandle, core: Arc<Core>) -> tauri::Result<()> {
-    let status = MenuItem::with_id(app, "status", "Checking your sites…", false, None::<&str>)?;
+    let status = MenuItem::with_id(app, "status", "Checking your sites", false, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open WP Sites HQ", true, None::<&str>)?;
     let check = MenuItem::with_id(app, "check", "Load every home page now", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit WP Sites HQ", true, None::<&str>)?;

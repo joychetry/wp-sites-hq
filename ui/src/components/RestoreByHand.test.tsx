@@ -158,7 +158,7 @@ test("nothing is chosen between two databases before a person does it", async ()
   // Another one is asked about: until its answer is there, neither can be agreed to.
   answers.restore_hand_look = () => new Promise(() => {});
   fireEvent.click(within(d).getByRole("radio", { name: /^tmp_x on/ }));
-  expect(await within(d).findByText("Asking the database…")).toBeInTheDocument();
+  expect(await within(d).findByText("Asking the database")).toBeInTheDocument();
   expect(within(d).getByRole("button", { name: "Restore Shop" })).toBeDisabled();
 });
 
@@ -210,9 +210,9 @@ test("the password is asked again after a restart, and a discard goes without it
   const database = { ...FOUND.database!, which: "typed", agreed: true } as const;
   const d = await strip(waits("login", { step: "load", hand: { ...HAND, database } }));
   expect(within(d).getByRole("alert")).toHaveTextContent("Type it again to go on.");
-  expect(within(d).getByRole("button", { name: "Go on" })).toBeDisabled();
+  expect(within(d).getByRole("button", { name: "Continue" })).toBeDisabled();
   fireEvent.change(within(d).getByLabelText("Password of the database"), { target: { value: "s3cret" } });
-  press(d, "Go on");
+  press(d, "Continue");
   expect(calls("restore_password")).toEqual([{ id: 3, password: "s3cret" }]);
   await now([waits("login", { step: "discard", hand: { ...HAND, database } })]);
   expect(d).toHaveTextContent("tables that begin with wpshqn_");

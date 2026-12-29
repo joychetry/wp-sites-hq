@@ -53,7 +53,7 @@ export function ImportSites({ onClose, onAdded }: { onClose: () => void; onAdded
         <div className="import">
           {problem}
           {!error && <p>Use a CSV file with one site on each line, or the file MainWP makes under Export Sites. Only addresses, names, tags and clients are read.</p>}
-          <FilePicker label={error ? "Choose another file" : "Choose a file"} accept=".csv,.txt,.tsv,.json,text/csv,text/plain" hint="or drop it here" disabled={busy} busy={busy ? "Reading…" : undefined} onFile={read} />
+          <FilePicker label={error ? "Choose another file" : "Choose a file"} accept=".csv,.txt,.tsv,.json,text/csv,text/plain" hint="or drop it here" disabled={busy} busy={busy ? "Reading" : undefined} onFile={read} />
         </div>
       </Sheet>
     );

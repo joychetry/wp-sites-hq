@@ -87,6 +87,8 @@ describe("Security", () => {
     expect(fixOf(v, A, inv("10.2.5"))).toBeNull();
     expect(fixOf(v, A, inv(null))).toBeNull();
     expect(fixOf(report.vulnerabilities[1], A, inv("10.3.0"))).toBeNull();
+    // Nothing can run on a site before its sign-in.
+    expect(fixOf(v, { ...A, sign_in_again: true }, inv("10.3.0"))).toBeNull();
   });
 
   const core = (site_id: number, installed: string, version: string, left: number): SecurityReport => ({

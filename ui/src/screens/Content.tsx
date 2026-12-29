@@ -244,7 +244,7 @@ export function Content({ sites, onPlan, start }: Props) {
     );
   } else if (!types || !list || !type) {
     body = (
-      <Skeleton label={`Reading ${site?.name}…`} />
+      <Skeleton label={`Reading ${site?.name}`} />
     );
   } else if (list.posts.length === 0) {
     const noun = type.label.toLowerCase();

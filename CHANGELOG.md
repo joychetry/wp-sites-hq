@@ -77,6 +77,10 @@ All notable changes to WP Sites HQ. The format follows
 ### Changes
 - With hundreds of sites the app no longer stands still while sites are checked. The monitoring list of 300 sites took 3.5 seconds to read and now takes a fraction of a second, a site's panel reads only its own backups, and Clients opens faster.
 - When WP Sites HQ can't start, the window says first what is wrong and what helps.
+- The number beside Sites in the sidebar is how many need you, not how many there are. Every number there now means the same.
+- The search box finds pages, actions and the cards of Settings by the words you would type, such as "restore", "dark mode" or "recovery key".
+- One word for one thing: a plugin or theme goes back with **Roll back**, "username" is one word, and what stopped goes on with **Continue**.
+- In a window narrower than 1200 pixels the details of what you pick are under the list, and come into view when you pick something.
 - Searching the settings of Classic Monks says "1 setting matches".
 - A site from a list that was never signed in says "Sign in", not "Sign in again".
 - The first window fits a 1280 by 720 screen.
@@ -97,6 +101,11 @@ All notable changes to WP Sites HQ. The format follows
 - "Check again" and "Check all sites" stay busy until the answer is settled.
 
 ### Fixes
+- When no site could be read, Updates said that everything was up to date and Comments that none are waiting. They now say they can't be read, and why.
+- Security offered an update for a site you aren't signed in to. It now asks you to sign in first.
+- In windows between 900 and 1300 pixels wide, tables squeezed the name to a few letters. The columns a person needs least give way now.
+- Long names, addresses, versions and amounts ran out of their cards on Security, Updates, Clients, Backups and Reports.
+- The activity list on AI was laid out wrongly after the first steps had been open.
 - `wpshq doctor` no longer changes the database of an older version that may be running.
 - A report on a shop is made when the month before can't be compared. It failed with "The report couldn't be laid out".
 - When a site shows another page after you signed in, the app says so after half a minute, and **Open the page again** goes back to the one that connects it.

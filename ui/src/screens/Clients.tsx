@@ -85,6 +85,9 @@ function Amounts({ costs, what }: { costs: Cost[]; what: "cost" | "charge" | "le
 type Editing = { client: Client } | { cost: Cost } | null;
 
 /** `focus` opens that client's sheet once the list is in (a client picked in the palette). */
+/** A card's amount: smaller once it is long, so it stays on one line. */
+const Big = ({ text, tone }: { text: string; tone?: string }) => <strong className={[tone, text.length > 8 && "long"].filter(Boolean).join(" ") || undefined}>{text}</strong>;
+
 export function Clients({ sites, focus, onSettings }: { sites: Site[]; focus?: number; onSettings: () => void }) {
   const schedules = useSchedules().data ?? [];
   const reportOf = (id: number) => schedules.find((s) => s.client_id === id && s.on);
@@ -122,7 +125,7 @@ export function Clients({ sites, focus, onSettings }: { sites: Site[]; focus?: n
   }
   if (!clients) {
     return (
-      <Skeleton label="Loading clients…" />
+      <Skeleton label="Loading clients" />
     );
   }
 
@@ -204,21 +207,21 @@ export function Clients({ sites, focus, onSettings }: { sites: Site[]; focus?: n
             <div className="stat">
               <h2 className="label">Charged each month</h2>
               <p className="stat-n">
-                <strong>{money(t.charge, main, true)}</strong> <span className="cut">{paying === 1 ? "from 1 client" : `from ${paying} clients`}</span>
+                <Big text={money(t.charge, main, true)} /> <span>{paying === 1 ? "from 1 client" : `from ${paying} clients`}</span>
               </p>
               {also("charge")}
             </div>
             <div className="stat">
               <h2 className="label">Costs each month</h2>
               <p className="stat-n">
-                <strong>{money(t.cost, main, true)}</strong> <span className="cut" data-tip={costWords || undefined}>{costWords}</span>
+                <Big text={money(t.cost, main, true)} /> <span className="what" data-tip={costWords || undefined}>{costWords}</span>
               </p>
               {also("cost")}
             </div>
             <div className="stat">
               <h2 className="label">Left over</h2>
               <p className="stat-n">
-                <strong className={left < 0 ? "danger" : undefined}>{money(left, main, true)}</strong> <span className="cut">a month</span>
+                <Big text={money(left, main, true)} tone={left < 0 ? "danger" : undefined} /> <span>a month</span>
               </p>
               {t.charge > 0 && (
                 <div className="mix" role="img" aria-label={`Costs are ${Math.round((t.cost / t.charge) * 100)}% of charges`}>
@@ -281,10 +284,10 @@ export function Clients({ sites, focus, onSettings }: { sites: Site[]; focus?: n
                           <td>
                             {own.length ? (
                               // One chip and "+2" keep the row one line tall; every name is in the tip and the client's sheet.
-                              <span className="pchips" data-tip={own.length > 1 ? own.map((s) => s.name).join(", ") : undefined}>
+                              <span className="pchips" data-tip={own.map((s) => s.name).join(", ")}>
                                 <span className="pchip">
                                   <SiteTile site={own[0]} size="sm" />
-                                  {own[0].name}
+                                  <span className="cut">{own[0].name}</span>
                                 </span>
                                 {own.length > 1 && <span className="dim">+{own.length - 1}</span>}
                               </span>
@@ -317,9 +320,9 @@ export function Clients({ sites, focus, onSettings }: { sites: Site[]; focus?: n
                               </td>
                               <td>
                                 {on && (
-                                  <span className="pchip">
+                                  <span className="pchip" data-tip={on.name}>
                                     <SiteTile site={on} size="sm" />
-                                    {on.name}
+                                    <span className="cut">{on.name}</span>
                                   </span>
                                 )}
                               </td>
@@ -440,7 +443,7 @@ function ClientSheet({ client, sites, schedules, onSettings, onClose, onDone }: 
         Close without saving
       </Button>
       <Button kind="primary" disc={isNew ? "plus" : "arrow-right"} disabled={busy || !c.name.trim()} onClick={save}>
-        {busy ? "Saving…" : isNew ? "Add the client" : "Save changes"}
+        {busy ? "Saving" : isNew ? "Add the client" : "Save changes"}
       </Button>
     </>
   );
@@ -550,7 +553,7 @@ function CostSheet({ cost, sites, clients, currencies, onClose, onDone }: { cost
         Close without saving
       </Button>
       <Button kind="primary" disc={isNew ? "plus" : "arrow-right"} disabled={busy || !k.label.trim() || cents == null || !on} onClick={save}>
-        {busy ? "Saving…" : isNew ? `Add the ${noun}` : "Save changes"}
+        {busy ? "Saving" : isNew ? `Add the ${noun}` : "Save changes"}
       </Button>
     </>
   );

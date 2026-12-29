@@ -460,6 +460,51 @@ test.describe("200% zoom tables", () => {
   }
 });
 
+test.describe("between a small window and a wide one", () => {
+  for (const width of [960, 1101, 1280]) {
+    test(`at ${width} every table keeps room for a name and stays in its card`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 700 });
+      for (const name of ["sites", "updates", "users", "monitoring", "store", "backups", "clients", "reports"]) {
+        await show(page, SCREENS.find((s) => s.name === name)!, "light");
+        const [fill, over] = await page.locator("table.t").first().evaluate((t) => {
+          const i = [...t.querySelectorAll("col")].findIndex((c) => c.classList.contains("c-fill"));
+          const card = t.closest(".card, .page")!;
+          return [t.querySelectorAll("thead th")[i].getBoundingClientRect().width, t.getBoundingClientRect().right - card.getBoundingClientRect().right];
+        });
+        expect.soft(fill, name).toBeGreaterThanOrEqual(130);
+        expect.soft(over, name).toBeLessThanOrEqual(1);
+      }
+    });
+  }
+
+  // The longest names, addresses, errors and amounts: words may be shortened, and never run out of their card, cell or button.
+  for (const s of SCREENS.filter((s) => s.name.startsWith("long-") || ["reports-reading", "ai-activity"].includes(s.name))) {
+    test(`${s.name} keeps its words in their boxes at 960`, async ({ page }) => {
+      await page.setViewportSize({ width: 960, height: 700 });
+      await show(page, s, "light");
+      const out = await page.locator("#content").evaluate((root) => {
+        const bad: string[] = [];
+        for (const e of root.querySelectorAll<HTMLElement>("*")) {
+          const words = [...e.childNodes].filter((n) => n.nodeType === 3 && n.textContent!.trim());
+          if (!words.length || e.closest("svg, .sr-only, iframe") || !e.checkVisibility()) continue;
+          const box = e.closest("button, td, th, .stat, .callout, .card, .rp-read li, .rp-scroll");
+          // A shortened line hides its own end.
+          let cut = getComputedStyle(e).overflowX !== "visible";
+          for (let a: Element | null = e; a && a !== box; a = a.parentElement) cut ||= getComputedStyle(a).overflowX !== "visible";
+          if (!box || cut) continue;
+          const r = document.createRange();
+          r.setStart(words[0], 0);
+          r.setEndAfter(words[words.length - 1]);
+          if (e.querySelector(".sr-only")) r.selectNodeContents(words[0]);
+          if (r.getBoundingClientRect().right > box.getBoundingClientRect().right + 1) bad.push(`${box.tagName}.${box.className}: ${e.textContent!.trim().slice(0, 60)}`);
+        }
+        return bad;
+      });
+      expect(out).toEqual([]);
+    });
+  }
+});
+
 test("the Sites table fits beside the site panel without scrolling sideways", async ({ page }) => {
   for (const [width, density] of [[1440, "comfortable"], [1301, "comfortable"], [1200, "comfortable"], [1200, "compact"]] as const) {
     await page.setViewportSize({ width, height: 900 });

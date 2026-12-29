@@ -379,7 +379,7 @@ export function JobSheet({ state, inventory, sites = [], onShowOld, onClose, onB
               disabled={busy || chosen.length === 0}
               onClick={() => start(chosen.map((r) => r.change), title, first ?? undefined, shots ?? undefined)}
             >
-              {busy ? "Starting…" : nothing ? "Nothing to run" : confirmLabel}
+              {busy ? "Starting" : nothing ? "Nothing to run" : confirmLabel}
             </Button>
           )}
         </>
@@ -509,7 +509,7 @@ function Progress({ jobId, title, pick, sites, inventory, onClose, onRetry }: Pr
   // Their backup failed, so they never ran. A person may do without one.
   const bare = over ? items.filter((i) => i.no_backup && i.site_id != null) : [];
   const summary = !job
-    ? "Starting…"
+    ? "Starting"
     : over
       ? notDone
         ? `Finished. ${outcome(items.length - failed.length - back - skipped, failed.length, back, skipped)}.`

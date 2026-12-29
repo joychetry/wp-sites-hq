@@ -131,6 +131,23 @@ test("Ctrl K opens the palette and runs a command", async () => {
   expect(screen.getByRole("complementary", { name: "WP Sites HQ Test details" })).toBeInTheDocument();
 });
 
+test.each([
+  ["restore", "Go to Backups"],
+  ["people", "Go to Users"],
+  ["ssl certificate", "Go to Monitoring"],
+  ["dark mode", "Look: theme, density and text size"],
+  ["recovery key", "Backup folder, recovery key and how many are kept"],
+  ["slack", "Alerts by email, Slack, Discord or Telegram"],
+  ["autostart", "This computer: start with it"],
+])("the palette finds %s by a word a person would type", async (typed, label) => {
+  serve();
+  render(<App />);
+  await screen.findByText("Both sites are healthy.");
+  fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+  fireEvent.change(screen.getByRole("combobox", { name: "Search or run a command" }), { target: { value: typed } });
+  expect(screen.getByRole("option", { name: new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) })).toBeInTheDocument();
+});
+
 test("the theme is the system's until light or dark is picked", async () => {
   serve();
   render(<App />);

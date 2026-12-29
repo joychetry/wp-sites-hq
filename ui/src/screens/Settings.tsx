@@ -262,7 +262,7 @@ function DataSources({ s, setS, gsc, setGsc, busy, google, connectGoogle, run, s
               <Glyph name="chart" />
             </span>
           }
-          intro="Add your own OAuth client so reports can read clicks and searches."
+          intro="Connect your own Google Cloud project, so reports can read clicks and searches."
           onClose={() => setSetup(false)}
           footer={
             <>
@@ -390,7 +390,7 @@ function Ignored({ sites, inventory, onPlan }: Rulers) {
           The list didn&rsquo;t load. {error}
         </p>
       ) : list.length === 0 ? (
-        <p className="hint">{data ? "You aren't ignoring anything." : "Reading the list…"}</p>
+        <p className="hint">{data ? "You aren't ignoring anything." : "Reading the list"}</p>
       ) : (
         <ul>
           {list.map((r) => (
@@ -474,7 +474,7 @@ function AppUpdate({ s, save, saving }: { s: AppSettings | null; save: ReportSet
       </p>
       <dl className="upd-facts">
         <dt>This version</dt>
-        <dd>{st?.current ?? "…"}</dd>
+        <dd>{st?.current ?? "Not known yet"}</dd>
         <dt>Last checked</dt>
         <dd>{st?.checked_at ? dayTime(st.checked_at) : "Not yet"}</dd>
         <dt>New version</dt>
@@ -518,11 +518,11 @@ function AppUpdate({ s, save, saving }: { s: AppSettings | null; save: ReportSet
       )}
       <div className="row acts-row">
         <Button small disabled={!!busy} onClick={check}>
-          {busy === "check" ? "Checking…" : "Check for a new version"}
+          {busy === "check" ? "Checking" : "Check for a new version"}
         </Button>
         {found && (
           <Button arrow small kind="primary" disabled={!!busy || !!progress} onClick={install}>
-            {busy === "install" ? "Installing…" : `Install ${found.version} now`}
+            {busy === "install" ? "Installing" : `Install ${found.version} now`}
           </Button>
         )}
       </div>
@@ -539,7 +539,8 @@ type Props = {
   onReports: () => void;
   onCheck: () => void;
   /** Set by an alert about them: open with where alerts go in view. */
-  toChannels?: RefObject<boolean>;
+  /** The card to open at, by its id. */
+  toCard?: RefObject<string | null>;
 } & Partial<Rulers>;
 
 /** Where backups go, and the key that opens them without this computer. */
@@ -553,7 +554,7 @@ function BackupSettings() {
       <p className="hint">Every backup goes to one folder on this computer or a disk of yours, encrypted. Nothing goes to us.</p>
       <div className="field">
         <span>Backup folder</span>
-        <p className="bk-path mono">{data?.folder ?? error ?? "Reading…"}</p>
+        <p className="bk-path mono">{data?.folder ?? error ?? "Reading"}</p>
         <small>
           {data &&
             (!data.ready
@@ -586,16 +587,17 @@ function BackupSettings() {
   );
 }
 
-export function Settings({ theme, setTheme, density, setDensity, onReports, onCheck, toChannels, sites = [], inventory = new Map(), onPlan = () => {} }: Props) {
+export function Settings({ theme, setTheme, density, setDensity, onReports, onCheck, toCard, sites = [], inventory = new Map(), onPlan = () => {} }: Props) {
   const [pct, setPct] = useState(textSize);
   const rs = useReportSettings();
   // Once the cards above it are there.
   const ready = !!rs.s;
   useEffect(() => {
-    if (!ready || !toChannels?.current) return;
-    toChannels.current = false;
-    document.getElementById("set-channels")?.scrollIntoView?.({ block: "start" });
-  }, [ready, toChannels]);
+    if (!ready || !toCard?.current) return;
+    const id = toCard.current;
+    toCard.current = null;
+    document.getElementById(id)?.scrollIntoView?.({ block: "start" });
+  }, [ready, toCard]);
   return (
     <Page className="setpage">
       <div className="g2">

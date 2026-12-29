@@ -116,7 +116,7 @@ export function TelegramSteps({ of, value, onChange }: { of: number | null; valu
         </p>
         <div className="row acts-row">
           <Button small disabled={busy} onClick={() => start(null)}>
-            {busy ? "Asking Telegram…" : "Choose another chat"}
+            {busy ? "Asking Telegram" : "Choose another chat"}
           </Button>
           <Button small disabled={busy} onClick={otherBot}>
             Use another bot
@@ -167,7 +167,7 @@ export function TelegramSteps({ of, value, onChange }: { of: number | null; valu
                     onKeyDown={(e) => e.key === "Enter" && token.trim() && !busy && start(token)}
                   />
                   <Button disabled={busy || !token.trim()} onClick={() => start(token)}>
-                    {busy ? "Checking…" : "Check the token"}
+                    {busy ? "Checking" : "Check the token"}
                   </Button>
                 </div>
                 <small className="lockline" id={`${id}-k`}>

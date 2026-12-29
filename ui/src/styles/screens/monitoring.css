@@ -22,6 +22,19 @@
 .mon .tag + .why { margin-top: var(--sp-1); }
 .mon .card-foot { display: grid; gap: var(--sp-1); margin: 0; font-size: var(--fs-sm); color: var(--text-2); }
 .mon .card-foot [role="status"] { color: var(--text); font-weight: 600; }
+/* A small window has no room for every column, and the site's name comes first. Overview has each site's uptime too. */
+@media (min-width: 901px) and (max-width: 1360px) {
+  .mon .t :is(col, th, td):nth-child(3) { display: none; }
+  .mon .t col.c-act { width: 4rem; }
+}
+@media (min-width: 901px) and (max-width: 1100px) {
+  .mon .t col.c-wide { width: 12rem; }
+  .mon .t col:nth-child(2) { width: 10rem; }
+  .mon .t col.c-text { width: 9.25rem; }
+  .mon .t col.c-act { width: 3.5rem; }
+  .mon .t .site .fav { display: none; }
+  .mon .t td > .row.nowrap { flex-wrap: wrap; row-gap: 2px; }
+}
 @media (max-width: 1100px) {
   .mon .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

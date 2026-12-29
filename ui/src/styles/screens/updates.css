@@ -4,6 +4,10 @@
 .updates .t td { height: 56px; }
 .updates .t .grp td { height: 44px; background: var(--panel); white-space: normal; }
 .updates .grp .item { flex-wrap: wrap; row-gap: 4px; }
+.updates .grp .item b { max-width: calc(100% - 48px); overflow-wrap: anywhere; }
+.updates .t .vto { flex-wrap: wrap; min-width: 0; white-space: normal; }
+.updates .t .vto > * { min-width: 0; overflow-wrap: anywhere; }
+.updates .t td:has(> .vto) { white-space: normal; }
 .updates .item { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
 .updates .item > span { min-width: 0; }
 .updates .item b { display: block; font-weight: 600; }

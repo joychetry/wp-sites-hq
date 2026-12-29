@@ -96,7 +96,7 @@ export function Users({ sites }: { sites: Site[] }) {
     body = <Blocked site={lone} reason={peopleBlocked(lone, "get-users")!} title={`${lone.name}'s users aren't available here`} />;
   } else if (!loaded) {
     body = (
-      <Skeleton label={`Reading users on ${usable.length} ${usable.length === 1 ? "site" : "sites"}…`} />
+      <Skeleton label={`Reading users on ${usable.length} ${usable.length === 1 ? "site" : "sites"}`} />
     );
   } else if (rows.length === 0) {
     body = (
@@ -321,7 +321,7 @@ function AddUser({ sites, onClose, onDone }: { sites: Site[] } & SheetProps) {
             Close without saving
           </Button>
           <Button kind="primary" disc="plus" disabled={busy || !info} onClick={save}>
-            {busy ? "Adding…" : admin ? "Add the administrator" : "Add the user"}
+            {busy ? "Adding" : admin ? "Add the administrator" : "Add the user"}
           </Button>
         </>
       }
@@ -404,7 +404,7 @@ function ChangeRole({ site, user, roles, onClose, onDone }: { site: Site; user: 
             Close without saving
           </Button>
           <Button kind="primary" arrow disabled={busy || role === user.role} onClick={save}>
-            {busy ? "Changing…" : `Make them ${aRole(roles, role)}`}
+            {busy ? "Changing" : `Make them ${aRole(roles, role)}`}
           </Button>
         </>
       }
@@ -466,17 +466,17 @@ function DeleteUser({ site, user, onClose, onDone }: { site: Site; user: User } 
       footer={
         <>
           <Button className="ghost" onClick={onClose}>
-            Keep it
+            Cancel
           </Button>
           <Button kind="danger" className="solid" disabled={busy || !to} onClick={save}>
-            {busy ? "Deleting…" : `Delete ${who}`}
+            {busy ? "Deleting" : `Delete ${who}`}
             <Glyph name="trash" />
           </Button>
         </>
       }
     >
       {!others ? (
-        !error && <p role="status">Reading {site.name}'s users…</p>
+        !error && <p role="status">Reading {site.name}'s users</p>
       ) : others.length === 0 ? (
         <p className="help-text">There is nobody else on this site to receive their posts and pages, so they can't be deleted here.</p>
       ) : (

@@ -240,7 +240,7 @@ const basicMode = (password?: string) =>
   firstSite(undefined, async (page) => {
     await press("Use Basic mode instead")(page);
     if (!password) return;
-    await page.getByRole("textbox", { name: "WordPress user name" }).fill("rosa");
+    await page.getByRole("textbox", { name: "WordPress username" }).fill("rosa");
     await page.getByLabel("Application password", { exact: true }).fill(password);
     await press("Connect in Basic mode")(page);
     if (password === "wrong") await page.locator(".way .callout.danger").waitFor();
@@ -1251,13 +1251,13 @@ export const SCREENS: Screen[] = [
   },
   { name: "shots-review", open: (page) => review(page).then(() => page.getByRole("switch", { name: "Take pictures before and after" }).scrollIntoViewIfNeeded()) },
   { name: "shots-review-none", fixture: "shots-none", open: (page) => review(page).then(() => page.getByRole("switch", { name: "Take pictures before and after" }).scrollIntoViewIfNeeded()) },
-  { name: "shots-running", fixture: "shots-running", open: (page) => page.getByRole("button", { name: "See what happened" }).click().then(() => page.getByText("Taking pictures…").first().scrollIntoViewIfNeeded()) },
+  { name: "shots-running", fixture: "shots-running", open: (page) => page.getByRole("button", { name: "See what happened" }).click().then(() => page.getByText("Taking pictures").first().scrollIntoViewIfNeeded()) },
   { name: "shots-job", fixture: "shots", open: (page) => shotsJob(page).then(() => page.getByRole("button", { name: "Compare: Portfolio" }).scrollIntoViewIfNeeded()) },
   { name: "shots-side", fixture: "shots", open: compare("MC A") },
   { name: "shots-slide", fixture: "shots", open: compare("MC A", "Slide") },
   { name: "shots-changes", fixture: "shots", open: compare("Corner Bakery", "Changes") },
   { name: "shots-one", fixture: "shots", open: compare("MC A", undefined, "/checkout/") },
-  { name: "shots-put-back", fixture: "shots", open: (page) => compare("MC A")(page).then(() => page.getByRole("button", { name: "Put 10.2.0 back" }).click()) },
+  { name: "shots-roll-back", fixture: "shots", open: (page) => compare("MC A")(page).then(() => page.getByRole("button", { name: "Roll back to 10.2.0" }).click()) },
   {
     name: "shots-gone",
     fixture: "shots-gone",
@@ -1298,11 +1298,11 @@ export const SCREENS: Screen[] = [
     },
   },
   {
-    name: "themes-put-back",
+    name: "themes-roll-back",
     open: async (page) => {
       await nav("Themes")(page);
       await page.getByRole("button", { name: /^Twenty Twenty-Five on MC A/ }).click();
-      await page.getByRole("button", { name: "Put 1.1 back" }).click();
+      await page.getByRole("button", { name: "Roll back to 1.1" }).click();
     },
   },
   {
@@ -1573,6 +1573,12 @@ export const SCREENS: Screen[] = [
   { name: "rules-alerts", fixture: "missed", open: alerts },
   { name: "loading", fixture: "loading" },
   { name: "error", fixture: "error" },
+  // Everything that can wait for a person, on one Overview.
+  { name: "overview-busy", fixture: "rep-busy" },
+  // The pages with other sites than the usual six: more, one on its first day, none that can be read, and names with no end.
+  ...["fleet12", "fleet300", "first", "signed-out", "basic", "long"].flatMap((fixture) =>
+    ["Overview", "Sites", "Updates", "Plugins", "Themes", "Content", "Users", "Comments", "Monitoring", "Security", "Backups", "Clients", "Store", "Reports", "AI"].map((page) => ({ name: `${fixture}-${page.toLowerCase()}`, fixture, open: nav(page) })),
+  ),
   ...FIRST,
 ];
 

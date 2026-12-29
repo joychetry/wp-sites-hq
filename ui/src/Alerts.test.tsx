@@ -245,7 +245,7 @@ test("loading, a failed read, nothing open, and offline each say so", async () =
   let answer: () => unknown = () => new Promise(() => {});
   serve(null, { alerts_list: () => answer() });
   const first = render(<App />);
-  expect(await within(await open("Alerts")).findByText("Loading the alerts…")).toBeInTheDocument();
+  expect(await within(await open("Alerts")).findByText("Loading the alerts")).toBeInTheDocument();
   first.unmount();
   answer = () => Promise.reject("The database is busy.");
   const second = render(<App />);

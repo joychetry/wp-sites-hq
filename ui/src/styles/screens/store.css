@@ -48,3 +48,11 @@
 @media (max-width: 900px) {
   .store .sales { grid-template-columns: minmax(0, 1fr); }
 }
+/* A small window: the other columns take only what they need, so the names keep their room. */
+@media (min-width: 901px) and (max-width: 1280px) {
+  .store .t col.c-text { width: 8.5rem; }
+  .store .t col.c-wide { width: 10.5rem; }
+  .store .t col.c-status { width: 6.5rem; }
+  .store .t col.c-act-lg { width: 9rem; }
+  .store .t .pthumb { display: none; }
+}

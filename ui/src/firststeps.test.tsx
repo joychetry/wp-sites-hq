@@ -105,10 +105,10 @@ test("Basic mode where the plugin is missing: a wrong password says why, a right
   await heading("Put the free plugin on the site");
   await press("Use Basic mode instead");
   await heading("Connect in Basic mode");
-  fireEvent.change(screen.getByLabelText("WordPress user name"), { target: { value: "rosa" } });
+  fireEvent.change(screen.getByLabelText("WordPress username"), { target: { value: "rosa" } });
   fireEvent.change(screen.getByLabelText("Application password"), { target: { value: "wrong" } });
   await press("Connect in Basic mode");
-  expect((await screen.findByText(/didn.t accept this user name and application password/)).closest("[role=alert]")).not.toBeNull();
+  expect((await screen.findByText(/didn.t accept this username and application password/)).closest("[role=alert]")).not.toBeNull();
   fireEvent.change(screen.getByLabelText("Application password"), { target: { value: "abcd efgh" } });
   await press("Connect in Basic mode");
   await heading("Corner Bakery is read");

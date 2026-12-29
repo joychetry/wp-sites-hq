@@ -63,7 +63,8 @@ sidebar is white (`--bg`) with a hairline edge, beside the `--ground` content ar
 is `#141414` beside the `#0b0b0b` ground. The sidebar uses the content tokens in both themes, so the
 `--rail-*` tokens and the rail mapping are gone. The current page is never shown by colour alone:
 a `--sel` background, bolder words (green in light), a green icon and `aria-current="page"`. Counts sit in small
-badges; the Overview badge for sites that need you is red with the number written out.
+badges; the Overview badge for sites that need you is red with the number written out. Every badge counts what
+needs you on that page, never how much there is: Sites shows the sites that need attention, not all of them.
 
 ## 5. Clarity
 
@@ -78,6 +79,15 @@ badges; the Overview badge for sites that need you is red with the number writte
 - No jargon in the UI: say **connection** (not grant), **permission** or **access** (not scope),
   **tool** (not ability), never "DCR" or "operator" except where we quote the site's own consent
   page. Plain copy, no em dashes, every button says what it does.
+- One word for one thing, on buttons, headings and in the docs:
+  - **Sign in** for the connection between a site and WP Sites HQ; **Log in** only for WordPress's own
+    dashboard. **Username**, one word.
+  - **Roll back** for a plugin or theme version; **Restore** for a backup; **Undo** for a restore or the last
+    change; **Put back** or **Bring back** for content.
+  - **Alert** for a line in the list under the bell; **notice** for the message your desktop shows.
+  - **Continue** for going on with something that stopped or a next step.
+- No ellipses: a button at work says "Saving", a wait says "Reading the backups".
+- A list that couldn't be read is never called empty or up to date ("Updates can't be read now").
 - A Classic Monks connection with no tools says so plainly on Sites and Overview: "Connected, but
   this connection can't do anything yet. Sign in again and tick the tool groups." with a Sign in
   again button.

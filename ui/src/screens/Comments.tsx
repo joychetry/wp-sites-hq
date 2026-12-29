@@ -169,13 +169,13 @@ export function Comments({ sites }: { sites: Site[] }) {
     );
   } else if (!loaded) {
     body = (
-      <Skeleton label={`Reading comments on ${usable.length} ${usable.length === 1 ? "site" : "sites"}…`} />
+      <Skeleton label={`Reading comments on ${usable.length} ${usable.length === 1 ? "site" : "sites"}`} />
     );
   } else if (rows.length === 0) {
     body = (
       <section className="card">
-        <Empty picture="inbox" title={EMPTY[show]}>
-          <p>{siteF != null ? "None on this site. Pick another site, or any site." : show === "pending" ? "New comments that need approval show here, from every site." : "Pick another list above."}</p>
+        <Empty picture={usable.length ? "inbox" : "sites"} title={usable.length ? EMPTY[show] : "Comments can't be read now"}>
+          <p>{!usable.length ? "The sites below can't list their comments here." : siteF != null ? "None on this site. Pick another site, or any site." : show === "pending" ? "New comments that need approval show here, from every site." : "Pick another list above."}</p>
         </Empty>
       </section>
     );
@@ -262,7 +262,7 @@ export function Comments({ sites }: { sites: Site[] }) {
                           Close without sending
                         </Button>
                         <Button small kind="primary" arrow type="submit" disabled={busy === k || !reply.trim()}>
-                          {busy === k ? "Sending…" : r.c.status === "pending" ? "Approve and reply" : "Send the reply"}
+                          {busy === k ? "Sending" : r.c.status === "pending" ? "Approve and reply" : "Send the reply"}
                         </Button>
                       </div>
                     </form>

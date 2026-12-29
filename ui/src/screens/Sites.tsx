@@ -10,7 +10,7 @@ import { finished, onDisk, said, when } from "../backups";
 import { fileSize } from "../components/MediaPicker";
 import { AddSiteButton, Button, Glyph, HeadActions, Kbd, Logo, Status } from "../components/ui";
 import { SiteStatus, SiteTile } from "../components/SiteTile";
-import { Page, SidePanel, Toolbar } from "../components/page";
+import { Page, SidePanel, Toolbar, showPanel } from "../components/page";
 import { updatesOf } from "./Updates";
 import { draftOf, draftProblem, RuleFields, rulesWords, type RuleDraft } from "../components/RuleFields";
 import { ANY_PLUGIN, FolderFields } from "./AddSite";
@@ -127,7 +127,7 @@ export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain
     setChecking((c) => new Set([...c, ...ids]));
     // A toast, not a line above the table, so the rows stay where they are. It stays until every site is
     // settled: a site that doesn't answer is tried again for about a minute.
-    const t = toast(`Checking ${ids.length === 1 ? "the site" : `${ids.length} sites`}…`, { tone: "info", stay: true });
+    const t = toast(`Checking ${ids.length === 1 ? "the site" : `${ids.length} sites`}`, { tone: "info", stay: true });
     const failed = (await Promise.all(ids.map((id) => api.check(id).then(() => 0, () => 1)))).reduce<number>((a, b) => a + b, 0);
     dismiss(t);
     setChecking((c) => new Set([...c].filter((id) => !ids.includes(id))));
@@ -313,7 +313,11 @@ export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain
                       data-id={s.id}
                       className={[on && "sel", s.id === focus?.id && "focus", again && "warn"].filter(Boolean).join(" ")}
                       aria-selected={on}
-                      onClick={() => setFocusId(s.id)}
+                      onClick={(e) => {
+                        setFocusId(s.id);
+                        // A button in the row does its own thing: the page stays where it is.
+                        if (!(e.target as Element).closest("button")) showPanel();
+                      }}
                     >
                       <td className="tick">
                         <button
@@ -367,7 +371,7 @@ export function Sites({ sites, groups, focusId, setFocusId, onAdd, onSignInAgain
                               <Glyph name="login" />
                             </button>
                           ) : s.health === "down" ? (
-                            <button type="button" className="icon-btn" tabIndex={-1} aria-label={checking.has(s.id) ? `Checking ${s.name}…` : `Check ${s.name} again`} data-tip={checking.has(s.id) ? "Checking…" : "Check again"} onClick={() => check([s.id])}>
+                            <button type="button" className="icon-btn" tabIndex={-1} aria-label={checking.has(s.id) ? `Checking ${s.name}` : `Check ${s.name} again`} data-tip={checking.has(s.id) ? "Checking" : "Check again"} onClick={() => check([s.id])}>
                               <Glyph name={checking.has(s.id) ? "loader" : "refresh"} />
                             </button>
                           ) : (
@@ -526,7 +530,7 @@ function GetPlugin({ site: s, has }: { site: Site; has: boolean }) {
           </Button>
         ) : (
           <Button small disabled={busy} onClick={download}>
-            {busy ? "Downloading…" : "Download the WP Sites HQ plugin"}
+            {busy ? "Downloading" : "Download the WP Sites HQ plugin"}
             <Glyph name="download" />
           </Button>
         )}
@@ -603,7 +607,7 @@ function Inspector({ site: s, woo, groups, allTags, updates, connector, onCheck,
           </Button>
           {/* R is in the table's key legend; a key chip here would not fit the half-width button at 1280. */}
           <Button small onClick={onCheck} aria-keyshortcuts="R">
-            {checking ? "Checking…" : "Check again"}
+            {checking ? "Checking" : "Check again"}
             <Glyph name="refresh" />
           </Button>
           {onFindOut && (attention(s) || again) && (
@@ -893,7 +897,7 @@ function CheckPages({ site: s, woo, onError }: { site: Site; woo: boolean; onErr
     if (!busy) pages.current = s.check_pages;
   }, [s.check_pages, busy]);
   const change = (add: string[], remove: string[] = []) => {
-    if (add.length) setSaid({ text: `Loading ${add.join(", ")}…` });
+    if (add.length) setSaid({ text: `Loading ${add.join(", ")}` });
     else setSaid(null);
     setBusy((n) => n + 1);
     queue.current = queue.current.then(async () => {

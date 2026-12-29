@@ -158,7 +158,7 @@ export function AddSite({ again, first, use, onClose, onDone }: Props) {
 
   const waiting = busy ? (
     <span className={busy === "browser" ? "sum waiting whole" : "sum waiting"} role="status">
-      {busy === "browser" ? "Waiting for you in the browser" : "Checking the password…"}
+      {busy === "browser" ? "Waiting for you in the browser" : "Checking the password"}
     </span>
   ) : (
     <span className="sum" />
@@ -204,7 +204,7 @@ export function AddSite({ again, first, use, onClose, onDone }: Props) {
   const credentials = (
     <>
         <label className="field">
-          <span>WordPress user name</span>
+          <span>WordPress username</span>
           <input className="input" autoFocus={step === 2} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" spellCheck={false} />
         </label>
         <label className="field">

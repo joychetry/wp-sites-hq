@@ -2,16 +2,16 @@
 // Security: known vulnerabilities, abandoned plugins and changed files on every site.
 import "../styles/screens/security.css";
 import { useId, useState } from "react";
-import { ago, api, type Advisory, type SecurityReport, type Site, type SiteInventory, type Tone, type Vulnerability } from "../api";
+import { ago, api, signInWord, type Advisory, type SecurityReport, type Site, type SiteInventory, type Tone, type Vulnerability } from "../api";
 import { SiteTile } from "../components/SiteTile";
 import { PkgTile, slugOf } from "../components/PkgTile";
 import { Button, Details, Glyph, HeadActions, Icon, Status } from "../components/ui";
-import { Empty, Skeleton, toast } from "../components/feedback";
+import { askSignIn, Empty, Skeleton, toast } from "../components/feedback";
 import { Page } from "../components/page";
 import type { PlanRow } from "../components/JobSheet";
 import { byName, month, vulnSummary, vulnTitle } from "../format";
 import { heldBy } from "../fleet";
-import { HeldPill, LetThrough } from "../components/Held";
+import { HeldPill, LetThrough, onSites } from "../components/Held";
 
 const SEVERITY_TONE: Record<string, "danger" | "warning"> = { critical: "danger", high: "danger" };
 const KIND: Record<string, string> = { plugin: "plugin", theme: "theme" };
@@ -24,6 +24,8 @@ const rated = (s: string | null) => (s ? s[0].toUpperCase() + s.slice(1) : "Not 
 
 /** The update that fixes a vulnerable plugin, when the site already offers one that new, or the one WordPress is offered. */
 export function fixOf(v: Vulnerability, site: Site, inv: SiteInventory | undefined): PlanRow | null {
+  // Nothing can run there before the sign-in; the card says so.
+  if (site.sign_in_again) return null;
   if (v.kind === "wordpress") {
     const i = inv?.inventory;
     if (!i?.wordpress_update) return null;
@@ -40,6 +42,22 @@ export function fixOf(v: Vulnerability, site: Site, inv: SiteInventory | undefin
     to: p.update,
     change: { site_id: site.id, action: { do: "update_plugin", plugin: p.id } },
   };
+}
+
+/** The affected sites that can't be updated until somebody signs in. */
+function SignInFirst({ sites }: { sites: Site[] }) {
+  if (sites.length === 0) return null;
+  return (
+    <p className="callout warning with-act">
+      <Glyph name="login" />
+      <span>
+        <b>Sign in to {onSites(sites.map((s) => s.name))} first.</b> WP Sites HQ can't update {sites.length === 1 ? "it" : "them"} before that.
+      </span>
+      <Button small arrow aria-label={`${signInWord(sites[0])}: ${sites[0].name}`} onClick={() => askSignIn(sites[0].id)}>
+        {signInWord(sites[0])}
+      </Button>
+    </p>
+  );
 }
 
 /** A fix a rule holds: who decided it, on which site, and the way back. */
@@ -190,6 +208,7 @@ function WordPress({ hits, fixes: offered, inventory, onPlan }: { hits: { site: 
           </p>
         )}
         <Advisories version={x.installed} n={n} />
+        <SignInFirst sites={hits.map((h) => h.site).filter((s) => s.sign_in_again)} />
         <OnHold rows={offered.filter((f) => heldBy(f.change, inventory))} inventory={inventory} />
         {fixes.length > 0 && (
           <div className="row acts">
@@ -281,7 +300,7 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
     <Page className="sec">
       <HeadActions>
         <Button disabled={scanning} onClick={scan}>
-          {scanning ? "Scanning…" : "Scan all sites"}
+          {scanning ? "Scanning" : "Scan all sites"}
           <Glyph name="shield" />
         </Button>
         {uniqueFixes.length > 0 && (
@@ -291,7 +310,7 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
         )}
       </HeadActions>
       <span className="sr-only" role="status">
-        {scanning ? "Scanning every site…" : Number.isFinite(oldest) ? `Scanned ${ago(oldest)}` : "Not scanned yet"}
+        {scanning ? "Scanning every site" : Number.isFinite(oldest) ? `Scanned ${ago(oldest)}` : "Not scanned yet"}
       </span>
       <section className="g3" aria-label="Security at a glance">
         <div className={`stat ${vulns.length ? "alert" : ""}`}>
@@ -339,7 +358,7 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
                 )}
               </span>
               <Button small disabled={scanning} onClick={scan}>
-                {scanning ? "Scanning…" : scanned.length === 0 ? "Scan now" : "Scan again"}
+                {scanning ? "Scanning" : scanned.length === 0 ? "Scan now" : "Scan again"}
               </Button>
             </div>
           ) : cards.length === 0 ? (
@@ -363,6 +382,7 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
                   return p ? [`${s.name}, on ${p.version}`] : [];
                 });
                 const away = hits.filter(({ site }) => site.health === "down");
+                const out = hits.map((h) => h.site).filter((s) => s.sign_in_again);
                 const fixes = hits.map(({ site }) => fixFor(x, site)).filter(Boolean);
                 const held = hits.flatMap(({ site }) => fixOf(x, site, inventory.get(site.id)) ?? []).filter((f) => heldBy(f.change, inventory));
                 return (
@@ -420,10 +440,11 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
                           </span>
                         </p>
                       )}
+                      <SignInFirst sites={out} />
                       <OnHold rows={held} inventory={inventory} />
                       <div className="row acts">
                         {fixes}
-                        {fixes.length + held.length === 0 && x.fixed_in && <span className="dim">Update to {x.fixed_in} once the site offers it</span>}
+                        {fixes.length + held.length + out.length === 0 && x.fixed_in && <span className="dim">Update to {x.fixed_in} once the site offers it</span>}
                         {x.link && (
                           <Button className="ghost" aria-label={`Read more about ${x.title}`} onClick={() => api.openLink(x.link!).catch((e) => setError(String(e)))}>
                             Read more
@@ -541,7 +562,7 @@ export function Security({ sites, reports, inventory, onPlan }: Props) {
               <h2 id="sec-clear">Sites with no known problems</h2>
             </div>
             {clear.length === 0 ? (
-              <Empty small title={scanned.length ? "Every scanned site has something to look at" : "No site scanned yet"} />
+              <Empty small title={scanned.length ? partly === scanned.length ? "No site could be checked in full yet" : "None of the scanned sites is clear" : "No site scanned yet"} />
             ) : (
               <ul className="fixes">
                 {clear.map((s) => {

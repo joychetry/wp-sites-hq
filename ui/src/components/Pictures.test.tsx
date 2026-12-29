@@ -93,7 +93,7 @@ test("a line per site: the pictures being taken, the word, and why there is none
     { job_get: job({ finished_at: null }) },
   );
   const rows = within(await screen.findByRole("region", { name: "Before and after" })).getAllByRole("listitem");
-  expect(rows[0]).toHaveTextContent("AlphaTaking pictures…");
+  expect(rows[0]).toHaveTextContent("AlphaTaking pictures");
   expect(rows[1]).toHaveTextContent("The after pictures follow when its updates are done.");
   expect(rows[2]).toHaveTextContent("GammaNo pictures: this site is behind a folder password.");
   expect(rows[2]).not.toHaveTextContent(/Looks/);
@@ -187,10 +187,10 @@ test("a picture that can't be read any more says so", async () => {
 test("the old version is put back only from a kept copy, and only after asking", async () => {
   const calls = open([pics({ looks: "different" })], { job_start: job({ id: 10 }) }, "2.3");
   fireEvent.click(await screen.findByRole("button", { name: "Compare: Alpha" }));
-  fireEvent.click(screen.getByRole("button", { name: "Put 2.3 back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Roll back to 2.3" }));
   expect(calls("job_start")).toEqual([]);
-  const ask = screen.getByRole("dialog", { name: "Put WooCommerce 2.3 back?" });
-  fireEvent.click(within(ask).getByRole("button", { name: "Put 2.3 back" }));
+  const ask = screen.getByRole("dialog", { name: "Roll back WooCommerce to 2.3?" });
+  fireEvent.click(within(ask).getByRole("button", { name: "Roll back to 2.3" }));
   await waitFor(() => expect(calls("job_start")).toMatchObject([{ title: "Roll back WooCommerce on Alpha", changes: [{ site_id: 1, action: { do: "rollback_plugin", plugin: WOO, version: "2.3" } }] }]));
   cleanup();
   // A copy from another update, or none, isn't this job's to put back.

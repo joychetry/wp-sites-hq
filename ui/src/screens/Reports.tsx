@@ -87,7 +87,7 @@ export function Reports({ sites, onHead, onAdd, onClients, onSecurity, onSetting
         </section>
       </Page>
     );
-  if (!clients) return <Skeleton label="Loading your clients…" />;
+  if (!clients) return <Skeleton label="Loading your clients" />;
 
   const picker = picking && (
     <PickSites

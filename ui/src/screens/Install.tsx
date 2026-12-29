@@ -334,7 +334,7 @@ export function Install({ sites, inventory, start, onClose, onPlan }: Props) {
               onChange={(e) => setQuery(e.target.value)}
             />
             <Button type="submit" disabled={searching || query.trim().length < 2}>
-              {searching ? "Searching…" : "Search"}
+              {searching ? "Searching" : "Search"}
             </Button>
           </form>
           <div role="status" className="dim found-count">
@@ -395,7 +395,7 @@ export function Install({ sites, inventory, start, onClose, onPlan }: Props) {
             <legend>{theme ? "A zip from this computer" : "Or a zip from this computer"}</legend>
             {!theme && <ZipKind kind={zipKind} onKind={setZipKind} />}
             <Replace on={overwrite} onChange={setOverwrite} />
-            <FilePicker label="Choose a zip file" busy={reading ? "Reading the zip…" : undefined} accept=".zip,application/zip" disabled={reading} onFile={useZip} />
+            <FilePicker label="Choose a zip file" busy={reading ? "Reading the zip" : undefined} accept=".zip,application/zip" disabled={reading} onFile={useZip} />
             <small>Needs the WP Sites HQ plugin, Classic Monks or Classic Monks Pro on the site. Only use zips you trust: they run as code on the site.</small>
           </fieldset>
           {!theme && (

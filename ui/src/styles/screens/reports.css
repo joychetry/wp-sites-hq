@@ -11,7 +11,7 @@
 .card .rp-list td { height: 64px; }
 [data-density="compact"] .card .rp-list td { height: 52px; }
 .rp-past .name { max-width: 100%; }
-.rp-list col.c-act-lg { width: 15.5rem; }
+.rp-list col.c-act-lg { width: 16.5rem; }
 .rp-list:not(.rp-past) col.c-text { width: 12.5rem; }
 .rp-list col.c-wide { width: 12rem; }
 .rp-sent { display: block; color: var(--text-3); font-size: var(--fs-xs); }
@@ -52,6 +52,7 @@
 .rp-tools .segmented button { height: 26px; padding: 0 11px; font-size: var(--fs-sm); }
 .rp-scroll { overflow: auto; padding: var(--sp-5); display: grid; justify-content: safe center; align-content: start; gap: var(--sp-4); overscroll-behavior: contain; }
 .rp-scroll:focus-visible { outline-offset: -3px; }
+.rp-scroll:has(> .rp-read) { grid-template-columns: minmax(0, 420px); }
 .rp-scroll.fit { grid-template-columns: minmax(0, calc(var(--w) * 1.1)); }
 /* Paper is white in both themes, as it prints. */
 .rp-paper { display: block; width: var(--w); aspect-ratio: var(--r); background: #ffffff; box-shadow: var(--shadow-float); }
@@ -91,14 +92,15 @@
 .rp-next .row { gap: var(--sp-1); flex-wrap: nowrap; }
 
 /* Reading the sites */
-.rp-read { width: 420px; max-width: 100%; margin: 12vh auto 0; display: grid; gap: var(--sp-4); }
+.rp-read { width: 420px; max-width: 100%; margin: 12vh auto 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
 .rp-read h2 { margin: 0; font: 600 var(--fs-lg)/1.3 var(--display); letter-spacing: -0.02em; }
 .rp-read p { margin: 0; }
 .rp-read ul { list-style: none; margin: 0; padding: 0; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); }
 .rp-read li { display: flex; align-items: center; gap: var(--sp-3); min-height: 52px; padding: 0 var(--sp-4); border-top: 1px solid var(--line); }
 .rp-read li:first-child { border: 0; }
 .rp-read li b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.rp-read li .st, .rp-read li .busy { margin-left: auto; flex: none; font-size: var(--fs-sm); color: var(--text-2); }
+.rp-read li b { flex: 0 1 auto; }
+.rp-read li .st, .rp-read li .busy { margin-left: auto; flex: 0 1 auto; min-width: 0; text-align: right; font-size: var(--fs-sm); color: var(--text-2); }
 .busy { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .busy .glyph { width: 14px; height: 14px; color: var(--accent); animation: spin 1s linear infinite; }
 
@@ -112,10 +114,12 @@
 .rp-first .paper { position: absolute; top: 56px; left: var(--sp-7); width: 492px; box-shadow: var(--shadow-float); }
 .rp-first .tag { position: absolute; left: var(--sp-7); top: 20px; background: var(--bg); border: 1px solid var(--line); }
 
-@media (max-width: 1100px) {
+@media (max-width: 1200px) {
   /* The kit stacks the panel under the page here. The report keeps both in view. */
   .page.with-side.rp-edit { grid-template-columns: minmax(0, 1fr) 272px; grid-template-rows: minmax(0, 1fr); align-content: stretch; overflow: hidden; }
   .page.with-side.rp-edit > .insp { overflow: hidden; width: 272px; max-height: 100%; }
+}
+@media (max-width: 1100px) {
   .rp-past col:nth-child(2) { width: 8.25rem; }
   .rp-past col:nth-child(3) { width: 4.5rem; }
   .rp-past col.c-wide { width: 11.5rem; }
