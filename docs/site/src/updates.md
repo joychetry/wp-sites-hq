@@ -64,7 +64,7 @@ site under **Sites**.
   updates will start. They are listed under **Waiting for the update window**: **Open** one, then **Run now**
   or **Cancel**. Going back to an older version, translations and replacing a plugin from a zip wait too.
 
-When a rule holds something, Updates says so. **Show** lists it under **On hold**, with the reason. It isn't
+When rules hold something, Updates says how many updates are on hold, and **Show** lists them with the reason. What is on hold isn't
 counted as waiting and is left out when you update everything. Security still shows the problem.
 
 After a night of updates, look at the bell. It lists a site whose page broke and couldn't be put back,

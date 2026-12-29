@@ -65,7 +65,7 @@ window quits it.
 ## Security
 
 It compares each site's WordPress, plugins and themes with the known vulnerabilities once a day.
-WordPress is one problem on each site, because one update deals with all of them. Open the row for the
+WordPress is one problem on each site, because one update deals with all of them. **Show all**, with their number, opens the
 full list; those that need no account come first. It says which version your site is offered and how many
 known vulnerabilities that one still has.
 

@@ -48,8 +48,8 @@ xattr -cr "/Applications/WP Sites HQ.app"
 ```
 
 The first time WP Sites HQ saves a site, macOS asks whether it may use your
-keychain. Click **Always Allow**. Because the app isn't signed, macOS asks
-again once after each update.
+keychain. Click **Always Allow**. Because the app isn't signed, macOS may ask
+again after an update.
 
 **Command line (`wpshq`, for AI apps):**
 
@@ -94,7 +94,7 @@ system keychain.
 sudo apt install ./WP.Sites.HQ_<version>_amd64.deb
 ```
 
-**Fedora, openSUSE:**
+**Fedora** (on openSUSE the same with `zypper`):
 
 ```sh
 sudo dnf install ./WP.Sites.HQ-<version>-1.x86_64.rpm
