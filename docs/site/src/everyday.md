@@ -102,7 +102,8 @@
     a failed one and asks first, because it goes to the same people.
   - **Scheduled tasks**: what WordPress will run and when. Run one now, or delete it. A task more than
     10 minutes late is marked, and the app says when a site's tasks don't run at all.
-  - **Snippets**: the code in each site's Code Manager, on or draft. One button opens it there.
+  - **Snippets**: the code in each site's Code Manager, on or draft. One button opens it there, also on a
+    site where white label moved it.
 - **Security** compares each site's WordPress, plugins and themes with the known
   vulnerabilities once a day. WordPress is one problem on each site, because one
   update deals with all of them. Open the row for the full list; those that need

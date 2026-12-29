@@ -2227,6 +2227,7 @@ fn main() {
             site_tools::task_delete,
             site_tools::task_undo,
             site_tools::snippets_list,
+            site_tools::snippet_open,
             site_tools::site_tools_left,
             file_open,
             gsc_status,

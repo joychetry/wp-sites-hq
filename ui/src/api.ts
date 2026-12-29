@@ -1045,6 +1045,7 @@ export const api = {
   deleteTask: (id: number) => invoke<ToolChange>("task_delete", { id }),
   undoTask: (undo: number) => invoke<void>("task_undo", { undo }),
   snippetsList: (site: number, search: string) => invoke<SiteList<SnippetRow>>("snippets_list", { site, search }),
+  openSnippet: (site: number, file: string) => invoke<void>("snippet_open", { site, file }),
   siteToolsLeft: () => invoke<void>("site_tools_left"),
   approvals: (id: number) => invoke<Approval[]>("cm_approvals", { id }),
   openApproval: (id: number, op: number) => invoke<void>("cm_approval_open", { id, op }),

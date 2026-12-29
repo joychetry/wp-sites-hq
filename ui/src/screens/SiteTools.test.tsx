@@ -154,7 +154,7 @@ test("the snippets open in the site's own Code Manager", async () => {
   tab("Snippets");
   expect(await row("c.css")).toHaveTextContent(/DraftCSS, some_hook/);
   press(/^Open in Code Manager: a b\.php/, await row("a b.php"));
-  await waitFor(() => expect(calls).toContainEqual(["link_open", { url: "https://alpha.test/wp-admin/admin.php?page=classic-monks-code&action=edit&file=a%20b.php", site: 1 }]));
+  await waitFor(() => expect(calls).toContainEqual(["snippet_open", { site: 1, file: "a b.php" }]));
   // Nothing here changes one.
   expect(within(await row("a b.php")).getAllByRole("button")).toHaveLength(1);
 });

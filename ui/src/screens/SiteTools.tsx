@@ -945,7 +945,7 @@ function Snippets(p: Common) {
             <Button
               small
               aria-label={`Open in Code Manager: ${s.name || s.file} on ${site.name}`}
-              onClick={() => open(`${site.url.replace(/\/$/, "")}/wp-admin/admin.php?page=classic-monks-code&action=edit&file=${encodeURIComponent(s.file)}`, site.id)}
+              onClick={() => api.openSnippet(site.id, s.file).catch((e) => toast(String(e), { tone: "danger" }))}
             >
               Open in Code Manager
               <Glyph name="external" />

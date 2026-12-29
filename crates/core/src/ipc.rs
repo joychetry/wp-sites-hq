@@ -610,6 +610,7 @@ mod tests {
             "task_delete",
             "task_undo",
             "snippets_list",
+            "snippet_open",
             "site_tools_left",
             "pictures_of",
             "picture",

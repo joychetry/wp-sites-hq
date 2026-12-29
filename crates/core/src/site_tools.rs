@@ -889,6 +889,45 @@ impl Core {
         let (rows, total) = show.unwrap_or_default();
         Ok(List { rows, total, off })
     }
+
+    /// Where a snippet opens in the site's Code Manager. White label moves that page to another address, and only the site
+    /// knows which. A site that doesn't say has it at the usual one, as nearly all do.
+    pub async fn code_manager(&self, id: i64, file: &str) -> Result<String, SiteError> {
+        let _work = self.working().await;
+        let site = self.pro_site(id, "list-snippets")?;
+        let names = json!({ "names": ["cm_enable_white_label", "cm_white_label_menu_slug"] });
+        let said = match has_tool(&site, "get-settings") {
+            true => self.call_ability_inner(id, "get-settings", names).await,
+            false => Ok(Value::Null),
+        };
+        let admin = format!("{}/wp-admin/", site.url.trim_end_matches('/'));
+        let Some(menu) = menu_of(&said.unwrap_or_default()["settings"]) else {
+            return on_site(&site, &admin);
+        };
+        let query = [
+            ("page", &*format!("{menu}-code")),
+            ("action", "edit"),
+            ("file", file),
+        ];
+        let url = reqwest::Url::parse_with_params(&format!("{admin}admin.php"), query)
+            .map_err(|_| plain("The site has no address."))?;
+        on_site(&site, url.as_str())
+    }
+}
+
+/// The menu Classic Monks has on a site. `None`: it has a name of its own there, and not one a page can have.
+fn menu_of(settings: &Value) -> Option<String> {
+    let on = match &settings["cm_enable_white_label"] {
+        Value::Bool(on) => *on,
+        Value::Number(n) => n.as_i64() != Some(0),
+        v => !matches!(&*text(v), "" | "0"),
+    };
+    let name = match &settings["cm_white_label_menu_slug"] {
+        v if on && !v.is_null() => text(v),
+        _ => return Some("classic-monks".into()),
+    };
+    let fits = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    (!name.is_empty() && name.chars().all(fits)).then_some(name)
 }
 
 /// What the run and delete tools take. `args` is the site's own JSON.
@@ -1594,6 +1633,41 @@ mod tests {
         // A site that is taken away takes its rows along.
         core.remove_site(s).await.unwrap();
         assert!(core.listed.lock().unwrap().rows.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_snippet_opens_where_the_site_has_its_code_manager() {
+        let (_h, core, site, s) = pro().await;
+        let at = site.url.trim_end_matches('/').to_string();
+        let page = |menu: &str| {
+            format!("{at}/wp-admin/admin.php?page={menu}-code&action=edit&file=a%26b.php")
+        };
+        let opens = async || core.code_manager(s, "a&b.php").await.unwrap();
+        assert_eq!(opens().await, page("classic-monks"));
+        let label = |on: Value, menu: Value| {
+            let mut st = site.state();
+            st.settings.insert("cm_enable_white_label".into(), on);
+            st.settings.insert("cm_white_label_menu_slug".into(), menu);
+        };
+        for on in [json!(true), json!("1"), json!(1)] {
+            label(on, json!("our-agency"));
+            assert_eq!(opens().await, page("our-agency"));
+        }
+        // On, but never given a name of its own.
+        label(json!(true), Value::Null);
+        assert_eq!(opens().await, page("classic-monks"));
+        for off in [json!(false), json!("0"), json!(""), json!(0)] {
+            label(off, json!("our-agency"));
+            assert_eq!(opens().await, page("classic-monks"));
+        }
+        // The dashboard, rather than a page that isn't there.
+        for bad in ["", "a&page=x", "../x"] {
+            label(json!(true), json!(bad));
+            assert_eq!(opens().await, format!("{at}/wp-admin/"));
+        }
+        // One that doesn't say has it at the usual address.
+        site.state().fail_with = Some(("get-settings", "Something broke.".into()));
+        assert_eq!(opens().await, page("classic-monks"));
     }
 
     #[tokio::test]

@@ -2214,6 +2214,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       if (fixture.startsWith("ob-") && first.security) (SECURITY = [first.security]), changed();
       return r(null);
     case "link_open":
+    case "snippet_open":
       return r(null);
     case "site_add_basic":
       await new Promise((ok) => setTimeout(ok, 150));
