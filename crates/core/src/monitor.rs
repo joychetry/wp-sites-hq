@@ -132,7 +132,7 @@ fn shares(c: &Connection, site: i64) -> rusqlite::Result<Shares> {
             *slot = Some(Hour { ms, up: up == n });
         }
     }
-    let share = (checks > 0).then(|| found_up as f64 * 100.0 / checks as f64);
+    let share = (checks > 0).then_some(found_up as f64 * 100.0 / checks as f64);
     Ok((share, month, day))
 }
 
