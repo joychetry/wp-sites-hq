@@ -34,6 +34,8 @@ use monks_core::security::{Advisory, Report};
 use monks_core::seo::GscStatus;
 use monks_core::shop::{Overview, ProductQuery, Products};
 use monks_core::sites::{Mode, Site};
+#[cfg(target_os = "linux")]
+use monks_core::surroundings;
 use monks_core::wporg::Kind;
 use monks_core::{Core, Options, paths, vault};
 use serde_json::Value;
@@ -74,7 +76,52 @@ fn browser(url: &str) -> std::io::Result<()> {
 }
 
 /// Hand a link, file or folder to the system's default app, without waiting for it.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn open_detached(target: &std::ffi::OsStr) -> std::io::Result<()> {
+    hand_over(open::commands(target))
+}
+
+/// The first of these programs that starts and doesn't fail right away has it. Not the `open` crate's own
+/// way: that hands on what this app's AppImage set for itself.
+#[cfg(target_os = "linux")]
+fn hand_over(ways: Vec<std::process::Command>) -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let mut last = std::io::Error::other("There is no program to open it with.");
+    for mut c in ways {
+        surroundings::as_before(&mut c);
+        // A group of its own: it stays when this app ends.
+        c.process_group(0).stdin(Stdio::null());
+        let started = c.stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        let mut child = match started {
+            Ok(child) => child,
+            Err(e) => {
+                last = e;
+                continue;
+            }
+        };
+        let until = Instant::now() + Duration::from_millis(250);
+        loop {
+            match child.try_wait()? {
+                Some(s) if s.success() => return Ok(()),
+                Some(s) => {
+                    last =
+                        std::io::Error::other(format!("The program to open it with failed ({s})."));
+                    break;
+                }
+                None if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+                None => {
+                    std::thread::spawn(move || child.wait());
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Err(last)
+}
+
+#[cfg(target_os = "macos")]
 fn open_detached(target: &std::ffi::OsStr) -> std::io::Result<()> {
     open::that_detached(target)
 }
@@ -1485,12 +1532,11 @@ fn tray_shown() -> bool {
         ),
     ];
     asks.iter().any(|(cmd, args)| {
-        std::process::Command::new(cmd)
-            .args(*args)
-            .output()
-            .is_ok_and(|o| {
-                o.status.success() && String::from_utf8_lossy(&o.stdout).contains("true")
-            })
+        let mut c = std::process::Command::new(cmd);
+        surroundings::as_before(&mut c);
+        c.args(*args).output().is_ok_and(|o| {
+            o.status.success() && String::from_utf8_lossy(&o.stdout).contains("true")
+        })
     })
 }
 
@@ -1673,7 +1719,11 @@ fn notices_shown() -> Option<bool> {
         ),
     ];
     asks.iter()
-        .filter_map(|(cmd, args)| std::process::Command::new(cmd).args(*args).output().ok())
+        .filter_map(|(cmd, args)| {
+            let mut c = std::process::Command::new(cmd);
+            surroundings::as_before(&mut c);
+            c.args(*args).output().ok()
+        })
         .map(|o| o.status.success())
         .reduce(|a, b| a || b)
 }
@@ -1715,6 +1765,7 @@ fn notice_settings() -> Option<std::process::Command> {
     let paths = std::env::var_os("PATH")?;
     let found = std::env::split_paths(&paths).any(|d| d.join(cmd).is_file());
     let mut c = std::process::Command::new(cmd);
+    surroundings::as_before(&mut c);
     c.arg(page);
     found.then_some(c)
 }
@@ -2233,6 +2284,39 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What opens a link: one that isn't there and one that refuses give way to the next, and that one gets no more of
+    /// this app than its surroundings from before.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_goes_to_the_first_program_that_takes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let sh = |script: &str| {
+            let mut c = std::process::Command::new("/bin/sh");
+            c.args(["-c", script]).current_dir(dir.path());
+            c
+        };
+        let gone = || std::process::Command::new("/nowhere/opener");
+        let ways = vec![
+            gone(),
+            sh("touch refused; exit 3"),
+            sh("touch took"),
+            sh("touch too_many"),
+        ];
+        hand_over(ways).unwrap();
+        let is = |name: &str| dir.path().join(name).exists();
+        assert_eq!(
+            (is("refused"), is("took"), is("too_many")),
+            (true, true, false)
+        );
+        // One that stays, as a browser does, isn't waited for.
+        let since = std::time::Instant::now();
+        hand_over(vec![sh("exec sleep 20")]).unwrap();
+        assert!(since.elapsed() < std::time::Duration::from_secs(15));
+        let e = hand_over(vec![gone(), sh("exit 3")]).unwrap_err();
+        assert!(e.to_string().contains("exit status: 3"), "{e}");
+        assert!(hand_over(vec![]).is_err());
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

@@ -37,6 +37,7 @@ pub mod shop;
 pub mod site_tools;
 pub mod sites;
 pub mod store;
+pub mod surroundings;
 #[cfg(test)]
 mod testsite;
 pub mod vault;

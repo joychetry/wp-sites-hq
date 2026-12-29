@@ -48,44 +48,6 @@ const OPTIONS: &[&str] = &[
 /// The new profile's only content. 3 blocks every download.
 const PROFILE: &str = r#"{"download_restrictions":3,"policy":{"url_blocklist":["*"],"url_allowlist":["http://*","https://*"]}}"#;
 
-/// All a browser gets of this app's surroundings. An AppImage sets library paths that break other
-/// programs, and nothing that is only for this app is passed on.
-const PASSED_ON: &[&str] = &[
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TZ",
-    "TMPDIR",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    // Windows.
-    "SystemRoot",
-    "SystemDrive",
-    "windir",
-    "ComSpec",
-    "TEMP",
-    "TMP",
-    "USERNAME",
-    "USERPROFILE",
-    "HOMEDRIVE",
-    "HOMEPATH",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "ALLUSERSPROFILE",
-    "ProgramData",
-    "ProgramFiles",
-    "ProgramFiles(x86)",
-    "ProgramW6432",
-    "PROCESSOR_ARCHITECTURE",
-    "NUMBER_OF_PROCESSORS",
-];
-
 /// An installed browser that can take pictures.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Browser {
@@ -289,15 +251,7 @@ fn version(file: &Path) -> Option<String> {
 
 /// Only what a browser needs, and the options a person set for their own browser left out.
 fn surroundings(c: &mut Command, own: &Path) {
-    c.env_clear();
-    for name in PASSED_ON {
-        // A proxy's address can have a password in it.
-        if let Some(v) = std::env::var_os(name)
-            && !(name.to_ascii_lowercase().ends_with("_proxy") && v.to_string_lossy().contains('@'))
-        {
-            c.env(name, v);
-        }
-    }
+    crate::surroundings::bare(c);
     if cfg!(unix) {
         c.env("PATH", "/usr/local/bin:/usr/bin:/bin")
             .env("XDG_CONFIG_HOME", own)
@@ -533,6 +487,7 @@ pub fn stop_left(own: &Path) {
     #[cfg(unix)]
     {
         let mut c = Command::new("ps");
+        crate::surroundings::bare(&mut c);
         c.args(["-axww", "-o", "pid=,args="])
             .env("PATH", "/usr/bin:/bin");
         let Ok(out) = c.stdin(Stdio::null()).stderr(Stdio::null()).output() else {
