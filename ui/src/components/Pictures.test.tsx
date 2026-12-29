@@ -202,6 +202,20 @@ test("the old version is put back only from a kept copy, and only after asking",
   }
 });
 
+test("two versions to put back are one button with one arrow, and a line each", async () => {
+  const two = job();
+  two.items.push({ ...two.items[0], id: 7, action: { do: "update_plugin", plugin: "a/a.php" } });
+  const both = inv("2.3");
+  both.get(1)!.inventory.plugins.push({ ...both.get(1)!.inventory.plugins[0], id: "a/a.php", name: "Akismet" });
+  core({ job_get: two, pictures_of: [pics({ looks: "different" })], picture: data });
+  render(<JobSheet state={{ title: "Updates", jobId: 9 }} sites={[A, B]} inventory={both} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Compare: Alpha" }));
+  const back = screen.getByRole("button", { name: "Roll back" });
+  expect(back.querySelectorAll("svg")).toHaveLength(1);
+  fireEvent.click(back);
+  expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Roll back WooCommerce to 2.3", "Roll back Akismet to 2.3"]);
+});
+
 test("when the pictures were taken, with the day when it wasn't today", () => {
   expect(takenLine(NOW, NOW + 360)).toBe("Taken 14:10 and 14:16.");
   expect(takenLine(NOW, null)).toBe("Taken 14:10.");

@@ -259,7 +259,6 @@ function Compare({ jobId, site, back, onRun, onClose }: CompareProps) {
           {back.length > 1 && (
             <Menu label="Roll back" items={back.map((b) => ({ label: `Roll back ${b.name} to ${b.version}`, run: () => setPutting(b) }))}>
               Roll back
-              <Glyph name="chevron-down" />
             </Menu>
           )}
           <Button kind="primary" onClick={onClose}>
