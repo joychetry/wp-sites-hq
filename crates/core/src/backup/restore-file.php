@@ -3584,6 +3584,17 @@ function wpshq_restore_clears( $c, $begun ) {
 	foreach ( array( 'enable_maintenance_mode', 'enable_loading_advanced_cache_dropin' ) as $name ) {
 		$GLOBALS['wp_filter'][ $name ][0]['wpshq_restore'] = $no; // phpcs:ignore WordPress.WP.GlobalVariablesOverride -- WordPress takes over what is there before it
 	}
+	// W3 Total Cache finds its own files only once its page cache is loaded. Without them its object cache keeps nothing.
+	$GLOBALS['wp_filter']['enable_loading_object_cache_dropin'][0]['wpshq_restore'] = array( // phpcs:ignore WordPress.WP.GlobalVariablesOverride -- as above
+		'accepted_args' => 0,
+		'function'      => function () {
+			$w3tc = ( defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : WP_CONTENT_DIR . '/plugins' ) . '/w3-total-cache/w3-total-cache-api.php';
+			if ( is_file( $w3tc ) && str_contains( (string) @file_get_contents( WP_CONTENT_DIR . '/object-cache.php' ), 'W3TC_DIR' ) ) {
+				require_once $w3tc;
+			}
+			return true;
+		},
+	);
 	define( 'SHORTINIT', true ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals -- WordPress' own
 	// A network looks up its site by the address.
 	$url  = parse_url( $c['site']['url'] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- no WordPress
@@ -3645,14 +3656,24 @@ function wpshq_restore_cleared( $c, $begun ) {
  * @return string cleared, nothing or failed.
  */
 function wpshq_restore_flush() {
-	global $wpdb;
+	global $wpdb, $wp_object_cache;
 	if ( ! function_exists( 'wp_using_ext_object_cache' ) || ! wp_using_ext_object_cache() ) {
 		return 'nothing'; // The drop-in is there but switched off.
 	}
 	try {
+		if ( is_object( $wp_object_cache ) && 'class-wp-object-cache.php' === basename( (string) ( new ReflectionClass( $wp_object_cache ) )->getFileName() ) ) {
+			return 'failed'; // WordPress' own, which keeps nothing: the drop-in gave up in this request. What it kept before is still there.
+		}
 		$key = 'wpshq_restore_' . bin2hex( random_bytes( 8 ) );
 		wp_cache_set( $key, 1, 'options', 60 );
-		if ( false === wp_cache_flush() || false !== wp_cache_get( $key, 'options', true ) ) { // true: not from this request's memory.
+		if ( false === wp_cache_flush() ) {
+			return 'failed';
+		}
+		$again = 'W3TC\ObjectCache_WpObjectCache_Regular';
+		if ( is_a( $wp_object_cache, 'W3TC\ObjectCache_WpObjectCache' ) && class_exists( $again ) ) {
+			$wp_object_cache = new $again(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride -- the one that cleared it still reads by the old count
+		}
+		if ( false !== wp_cache_get( $key, 'options', true ) ) { // true: not from this request's memory.
 			return 'failed';
 		}
 		$all = wp_cache_get( 'alloptions', 'options', true );

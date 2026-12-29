@@ -98,9 +98,11 @@ Honest limits of a desktop app, and of this first beta:
 - **A database with triggers can't be restored**, and neither can one that tables of another
   program point into. Its files can.
 - **A restore can't clear every cache.** It clears the object cache of the site and the pages
-  that known caching plugins keep on it. Pages kept by your host, by a CDN such as Cloudflare, or
-  by a plugin it doesn't know can show the site as it was for a while: clear them there. It was tried with
-  Redis and with WP Super Cache; other object caches are cleared the way WordPress does it, and the app says so if that didn't work.
+  that known caching plugins keep on it. Pages kept by your host, by a CDN such as Cloudflare,
+  or by a plugin it doesn't know can show the site as it was for a while: clear them there. It
+  was tried with Redis Object Cache, Docket Cache, SQLite Object Cache, the object cache of
+  LiteSpeed Cache, WP Super Cache, and W3 Total Cache on disk. Others are cleared the way
+  WordPress does it. If that didn't work, the app says so.
 - **A long request can bring an old list back.** Before the switch a restore waits up to ten
   seconds for requests that are still running, such as an import. One that takes longer can write old settings
   or users into the object cache afterwards. The WP Sites HQ plugin clears it once more
