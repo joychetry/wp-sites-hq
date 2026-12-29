@@ -10,6 +10,8 @@ for (const s of SCREENS) {
     for (const density of ["comfortable", "compact"]) {
       test(`axe: ${s.name}, ${theme}, ${density}`, async ({ page }) => {
         await show(page, s, theme, density);
+        // A button that was just enabled fades in: its colours on the way are nobody's to read.
+        await page.evaluate(() => document.getAnimations().forEach((a) => a instanceof CSSTransition && a.finish()));
         const { violations } = await new AxeBuilder({ page })
           .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
           .analyze();
@@ -520,6 +522,7 @@ test("a long reason in the activity log wraps, so Result stays in view", async (
 
 test("text grows with the browser's text size", async ({ page }) => {
   await show(page, SCREENS[0], "light");
+  await page.locator(".stat .label").first().waitFor();
   const at = (px: number) =>
     page.evaluate((px) => {
       document.documentElement.style.fontSize = `${px}px`;
@@ -647,7 +650,7 @@ test.describe("first steps", () => {
   test.describe("at 200% zoom", () => {
     test.use({ viewport: { width: 640, height: 400 }, deviceScaleFactor: 2 });
     test("nothing is lost sideways, and every step's buttons can be reached", async ({ page }) => {
-      test.setTimeout(180_000);
+      test.setTimeout(process.env.SLOW_REACT ? 600_000 : 180_000);
       for (const s of FIRST) {
         await show(page, s, "light");
         expect(await page.evaluate(() => document.documentElement.scrollWidth), s.name).toBeLessThanOrEqual(640);

@@ -11,7 +11,24 @@ export async function choose(select: Locator, by: { name: string } | { value: st
   await ("name" in by ? page.getByRole("option", { name: by.name, exact: true }) : page.locator(`[role="option"][data-value="${by.value}"]`)).click();
 }
 
-// Each page is a lazy chunk: wait until it is drawn, so its own keys are listening before the next step.
+/**
+ * Until what is drawn also listens. React runs a page's effects (its keys, where the focus goes) a moment after it
+ * draws it, and nothing on the screen tells. It does that from a message to itself, and messages keep their order: once
+ * ours come back, sent after the page was seen, its own are through. More than one, as a long queue goes on in another.
+ */
+export const settled = (page: Page) =>
+  page.evaluate(async () => {
+    const { port1, port2 } = new MessageChannel();
+    for (let i = 0; i < 3; i++) {
+      await new Promise((back) => {
+        port1.onmessage = back;
+        port2.postMessage(null);
+      });
+    }
+    port1.close();
+  });
+
+// Each page is a lazy chunk: wait until it is drawn and its own keys are listening before the next step.
 const nav = (name: string) => async (page: Page) => {
   // Under 900px wide (200% zoom) the nav is behind the Menu button.
   const menu = page.getByRole("button", { name: "Menu", exact: true });
@@ -19,6 +36,18 @@ const nav = (name: string) => async (page: Page) => {
   await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
   await page.locator(".body > :not(.phead):not(.page-loading)").first().waitFor();
   await page.locator(".page-loading").waitFor({ state: "detached" });
+  await settled(page);
+};
+
+/** By its key. What it opens is waited for: a key that nobody listened to must not pass for the screen. */
+const addSite = async (page: Page) => {
+  await nav("Sites")(page);
+  await page.keyboard.press("a");
+  await page.getByRole("dialog", { name: "Add a site" }).waitFor();
+};
+const palette = async (page: Page) => {
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox", { name: "Search or run a command" }).waitFor();
 };
 
 const backupsOf = (site: string) => async (page: Page) => {
@@ -337,7 +366,7 @@ const FIRST: Screen[] = [
   { name: "ob-skipped", fixture: "ob-skipped" },
   { name: "ob-hidden", fixture: "ob-done", open: press("Hide this list") },
   { name: "ob-settings", fixture: "ob-done", open: async (page) => (await nav("Settings")(page), page.getByRole("switch", { name: "Show the setup list on Overview" }).scrollIntoViewIfNeeded()) },
-  { name: "ob-palette", fixture: "ob-done", open: async (page) => (await page.keyboard.press("Control+k"), page.keyboard.type("setup")) },
+  { name: "ob-palette", fixture: "ob-done", open: async (page) => (await palette(page), page.keyboard.type("setup")) },
   { name: "ob-first-updates", fixture: "ob-done", open: nav("Updates") },
   { name: "ob-first-reports", fixture: "ob-done", open: nav("Reports") },
   { name: "ob-first-ai", fixture: "ob-done", open: nav("AI") },
@@ -422,12 +451,11 @@ export const SCREENS: Screen[] = [
       await page.getByRole("complementary").getByText(/Saved as/).waitFor();
     },
   },
-  { name: "add-site", open: (page) => nav("Sites")(page).then(() => page.keyboard.press("a")) },
+  { name: "add-site", open: addSite },
   {
     name: "add-site-basic",
     open: async (page) => {
-      await nav("Sites")(page);
-      await page.keyboard.press("a");
+      await addSite(page);
       await page.getByRole("textbox", { name: "Site address" }).fill("https://mc-e.test");
       // The radio sits inside its card; the card is what you click.
       await page.locator("label.choice", { hasText: "Basic mode" }).click();
@@ -446,8 +474,7 @@ export const SCREENS: Screen[] = [
   ...([
     ["ob", "ob-browser", connect],
     ["add", undefined, async (page: Page) => {
-      await nav("Sites")(page);
-      await page.keyboard.press("a");
+      await addSite(page);
       await page.getByRole("textbox", { name: "Site address" }).fill("https://mc-e.test");
       await page.getByRole("button", { name: /Open the sign-in page/ }).click();
     }],
@@ -467,16 +494,14 @@ export const SCREENS: Screen[] = [
     open: async (page) => {
       await page.clock.install();
       await open(page);
-      // The hint's own timer may start a moment after the click, so once isn't always enough.
-      const hint = page.getByText("Did your site show another page");
-      for (let i = 0; i < 20 && !(await hint.count()); i++) {
-        await page.clock.runFor(31_000);
-        await new Promise((r) => setTimeout(r, 100));
-      }
-      await hint.waitFor();
+      await page.locator(".lost-page").waitFor({ state: "attached" });
+      // Its timer runs now, so the clock moves it.
+      await settled(page);
+      await page.clock.runFor(31_000);
+      await page.getByText("Did your site show another page").waitFor();
     },
   })),
-  { name: "palette", open: (page) => page.keyboard.press("Control+k") },
+  { name: "palette", open: palette },
   { name: "settings", open: nav("Settings") },
   { name: "alerts", open: alerts },
   {
@@ -1313,7 +1338,7 @@ export const SCREENS: Screen[] = [
     // Search lives in the palette: commands, then sites, plugins, themes, clients, posts and pages.
     name: "palette-search",
     open: async (page) => {
-      await page.keyboard.press("Control+k");
+      await palette(page);
       await page.getByRole("combobox", { name: "Search or run a command" }).fill("menu");
       await page.getByRole("group", { name: "Posts and pages" }).getByRole("option").first().waitFor();
     },
@@ -1348,7 +1373,7 @@ export const SCREENS: Screen[] = [
   {
     name: "check-ask",
     open: async (page) => {
-      await page.keyboard.press("Control+k");
+      await palette(page);
       await page.getByRole("combobox", { name: "Search or run a command" }).fill("check a connection");
       await page.getByRole("option", { name: "Check a connection" }).click();
       await page.getByRole("dialog", { name: "Connection check" }).waitFor();
@@ -1535,6 +1560,15 @@ export const SCREENS: Screen[] = [
   ...FIRST,
 ];
 
+/** SLOW_REACT=100 npx playwright test: React's queue is this many ms late, as on a busy computer, so a step that runs ahead of the page's listeners fails. */
+const slowReact = (ms: number) => {
+  const later = window.setTimeout.bind(window);
+  const post = MessagePort.prototype.postMessage;
+  MessagePort.prototype.postMessage = function (this: MessagePort, ...a: unknown[]) {
+    later(() => post.apply(this, a as Parameters<typeof post>), ms);
+  } as typeof post;
+};
+
 /** Load the app with a theme and density already chosen, then open the screen. */
 export async function show(page: Page, s: Screen, theme: string, density = "comfortable") {
   await page.addInitScript(
@@ -1544,12 +1578,15 @@ export async function show(page: Page, s: Screen, theme: string, density = "comf
     },
     [theme, density],
   );
+  if (process.env.SLOW_REACT) await page.addInitScript(slowReact, Number(process.env.SLOW_REACT));
   await page.goto(`/?fixture=${s.fixture ?? "fleet"}`);
   await page.locator(".app, .ob").first().waitFor();
   if (s.fixture !== "loading" && s.fixture !== "error") await page.locator(".body > *, .ob-main > *").first().waitFor();
+  await settled(page);
   await s.open?.(page);
   // A page's code loads as its own chunk; its stand-in goes once the page is drawn.
   if (s.fixture !== "loading" && s.fixture !== "error") await page.locator(".body > :not(.phead):not(.page-loading), .ob-main > *").first().waitFor();
   await page.locator(".page-loading").waitFor({ state: "detached" });
   await page.evaluate(() => document.fonts.ready);
+  await settled(page);
 }

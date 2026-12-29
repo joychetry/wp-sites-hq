@@ -2,6 +2,7 @@
 // 300 sites: every list opens and answers keys, clicks and typing without a long freeze.
 // A long task is the browser busy for over 50 ms; none may pass the budget below.
 import { expect, test, type Page } from "@playwright/test";
+import { settled } from "./screens";
 
 // shortcut: fixed budgets on the test machine's Chromium, not WebKitGTK; tighten if the real app ever feels slow.
 // Opening a screen draws every row once (about 100 to 130 ms for 300 rows here, more with other tests running);
@@ -20,7 +21,8 @@ const longest = (page: Page) => page.evaluate(() => (window as unknown as { long
 
 async function open(page: Page, section: string) {
   await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: new RegExp(`^${section}`) }).click();
-  await page.locator(".body > *").first().waitFor();
+  await page.locator(".body > :not(.phead):not(.page-loading)").first().waitFor();
+  await settled(page);
 }
 
 // One at a time, so other tests' work doesn't count as this page's.
@@ -30,6 +32,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/?fixture=fleet300");
   await page.locator(".app").waitFor();
   await page.locator(".body > *").first().waitFor();
+  await settled(page);
 });
 
 test("Sites with 300 sites: moving, ticking and filtering stay quick", async ({ page }) => {
