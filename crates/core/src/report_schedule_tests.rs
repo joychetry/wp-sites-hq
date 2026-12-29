@@ -387,7 +387,10 @@ async fn a_schedule_makes_a_report_reviews_it_and_then_sends_by_itself_once_a_mo
     let past = w.core.reports().unwrap();
     assert_eq!((past.len(), past[0].here, past[0].sent_at), (1, true, None));
     let folder = w.home.path().join("reports");
-    assert!(Path::new(&past[0].pdf).starts_with(folder.canonicalize().unwrap()));
+    let pdf = Path::new(&past[0].pdf).canonicalize().unwrap();
+    assert!(pdf.starts_with(folder.canonicalize().unwrap()));
+    // Windows opens no file by its long name.
+    assert!(!past[0].pdf.starts_with(r"\\?\"), "{}", past[0].pdf);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
