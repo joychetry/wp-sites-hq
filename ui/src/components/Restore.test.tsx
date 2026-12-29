@@ -103,9 +103,9 @@ test("the dialog names who can sign in after it, and says nothing of that for th
   const d = await ask();
   await within(d).findByText(/Administrators again after this: old-agency\./);
   expect(d).toHaveTextContent("2 users who are there now go, also the administrator lena.");
-  expect(d).toHaveTextContent("Everybody has to sign in again, and login passwords are those of the backup.");
+  expect(d).toHaveTextContent("Everybody has to log in to WordPress again, and login passwords are those of the backup.");
   fireEvent.click(within(d).getByRole("radio", { name: /^Only the files/ }));
-  expect(d).not.toHaveTextContent(/sign in again|old-agency|lena/);
+  expect(d).not.toHaveTextContent(/log in to WordPress again|old-agency|lena/);
 });
 
 test("an older backup that doesn't name its administrators says so", async () => {

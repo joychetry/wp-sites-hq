@@ -304,7 +304,7 @@ export function Lost({ what, gained, since }: { what: RestoreWhat; gained: Gaine
   );
 }
 
-/** Who can sign in after a restore of the database. */
+/** Who can log in after a restore of the database. */
 function People({ look: { gained, returning } }: { look: RestoreLook }) {
   const goes = gained?.users ?? 0;
   const risky = !returning || returning.length > 0 || !!gained?.admins.length;
@@ -328,7 +328,7 @@ function People({ look: { gained, returning } }: { look: RestoreLook }) {
             .
           </p>
         )}
-        <p>Everybody has to sign in again, and login passwords are those of the backup.</p>
+        <p>Everybody has to log in to WordPress again, and login passwords are those of the backup.</p>
       </div>
     </div>
   );
@@ -361,7 +361,7 @@ function UndoAsk({ restore: r, checking, sent, onBack, onUndo }: { restore: Rest
     <div className="rs-sure" role="alertdialog" aria-label="Undo the restore">
       <p>
         What the restore replaced goes back to how it was right before, also what was broken then.
-        {!files && ` Everybody has to sign in again. ${UNCOUNTED}`}
+        {!files && ` Everybody has to log in to WordPress again. ${UNCOUNTED}`}
       </p>
       {!files && (
         <p role="status" className="rs-late">
