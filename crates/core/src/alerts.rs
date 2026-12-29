@@ -41,6 +41,7 @@ pub struct Notices {
     pub sign_in: bool,
     pub backup: bool,
     pub report: bool,
+    pub looks: bool,
 }
 
 impl Default for Notices {
@@ -53,6 +54,7 @@ impl Default for Notices {
             sign_in: true,
             backup: true,
             report: true,
+            looks: true,
         }
     }
 }
@@ -67,6 +69,7 @@ impl Notices {
             "sign_in" => self.sign_in,
             "backup" => self.backup,
             "report" => self.report,
+            "looks" => self.looks,
             _ => true,
         }
     }
@@ -87,6 +90,8 @@ pub struct Alert {
     pub resolved_at: Option<i64>,
     pub hidden: bool,
     pub seen: bool,
+    /// The job whose pictures it is about.
+    pub job: Option<i64>,
 }
 
 /// A desktop notice, in plain text.
@@ -352,6 +357,31 @@ fn problems(c: &Connection, now: i64) -> rusqlite::Result<Vec<Problem>> {
                 tidy(&title, 100)
             ),
             since: r.get(2)?,
+        });
+    }
+    for s in crate::pictures::strangers(c, now)? {
+        let names: Vec<String> = s.sites.iter().map(|id| names[id].clone()).collect();
+        let more = names.len().saturating_sub(3);
+        let list = names.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+        out.push(Problem {
+            key: format!("looks:{}", s.job),
+            kind: "looks",
+            site: (names.len() == 1).then_some(s.sites[0]),
+            severity: "warning",
+            stage: 0,
+            title: match &names[..] {
+                [one] => format!("{one} looks different after its updates"),
+                many => format!("{} look different after their updates", count(many.len(), "site")),
+            },
+            body: format!(
+                "{}Compare the pictures from before and after. Nothing was put back because of them.",
+                match (names.len(), more) {
+                    (1, _) => String::new(),
+                    (_, 0) => format!("{list}. "),
+                    (_, n) => format!("{list} and {n} more. "),
+                }
+            ),
+            since: s.since,
         });
     }
     for t in crate::backup::plan::troubles(c, now)? {
@@ -715,7 +745,7 @@ impl Core {
         self.db(|c| {
             c.prepare_cached(&format!(
                 "SELECT a.id, a.kind, a.site_id, s.name, a.severity, a.title, a.body, a.opened_at, a.resolved_at,
-                        a.hidden_at IS NOT NULL, a.seen_at IS NOT NULL
+                        a.hidden_at IS NOT NULL, a.seen_at IS NOT NULL, a.key
                  FROM alerts a LEFT JOIN sites s ON s.id = a.site_id WHERE a.resolved_at {which} LIMIT ?1"
             ))?
             .query_map([if past { PAST } else { -1 }], |r| {
@@ -731,6 +761,10 @@ impl Core {
                     resolved_at: r.get(8)?,
                     hidden: r.get(9)?,
                     seen: r.get(10)?,
+                    job: r
+                        .get::<_, String>(11)?
+                        .strip_prefix("looks:")
+                        .and_then(|id| id.parse().ok()),
                 })
             })?
             .collect()

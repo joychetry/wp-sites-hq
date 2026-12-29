@@ -57,7 +57,7 @@ pub struct Cost {
 
 /// The app's own settings: how client reports look, and the optional
 /// integrations (both off until turned on).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
     /// Your business name on reports; empty says WP Sites HQ.
@@ -82,6 +82,27 @@ pub struct AppSettings {
     pub update_wait_fixes: bool,
     /// When updates may start.
     pub update_window: crate::rules::Window,
+    /// Take pictures of the pages before and after updates.
+    pub pictures: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            report_name: String::new(),
+            report_footer: String::new(),
+            report_accent: String::new(),
+            white_label: false,
+            search_console: false,
+            agentedseo: false,
+            auto_update: false,
+            notices: Default::default(),
+            update_wait: 0,
+            update_wait_fixes: false,
+            update_window: Default::default(),
+            pictures: true,
+        }
+    }
 }
 
 /// What moves in and out. Version 1.

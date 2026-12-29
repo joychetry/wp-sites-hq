@@ -310,7 +310,7 @@ pub(super) fn act_on<T>(path: &Path, act: impl FnOnce() -> io::Result<T>) -> io:
 }
 
 /// Do something with a file or folder that may be held for a moment. No other error is waited for.
-pub(super) fn patiently<T>(path: &Path, mut act: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+pub(crate) fn patiently<T>(path: &Path, mut act: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let mut tries = 0;
     loop {
         match act_on(path, &mut act) {

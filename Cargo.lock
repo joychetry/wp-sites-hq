@@ -3674,6 +3674,7 @@ dependencies = [
  "keyring-core",
  "lettre",
  "monks-report",
+ "png 0.18.1",
  "rcgen",
  "reqwest",
  "rusqlite",

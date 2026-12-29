@@ -22,8 +22,11 @@ unsafe_op_in_unsafe_fn = "deny"
 dbg_macro = "deny"
 todo = "deny"
 
-# The PDF engine is too slow to test with unoptimized.
+# The PDF engine and pictures of whole pages are too slow to test with unoptimized.
 [profile.dev.package]
+fdeflate = { opt-level = 2 }
+miniz_oxide = { opt-level = 2 }
+png = { opt-level = 2 }
 typst-eval = { opt-level = 2 }
 typst-layout = { opt-level = 2 }
 typst-library = { opt-level = 2 }

@@ -262,7 +262,7 @@ impl Action {
     }
 
     /// Puts new code on the site, so a backup from before it is worth having.
-    fn wants_backup(&self) -> bool {
+    pub(crate) fn wants_backup(&self) -> bool {
         let over = matches!(
             self,
             Action::InstallZip {
@@ -844,6 +844,12 @@ pub struct Job {
     /// version. What a person set up goes then.
     #[serde(skip)]
     pub backup: Option<First>,
+    /// Whether pictures are taken, when a person chose it for this job.
+    #[serde(skip)]
+    pub pictures: Option<bool>,
+    /// How each site that was compared looked after its updates.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub looks: Vec<crate::pictures::SiteLooks>,
     pub items: Vec<JobItem>,
 }
 
@@ -961,7 +967,7 @@ fn get_job(conn: &Connection, id: i64) -> rusqlite::Result<Option<Job>> {
     conn.query_row(
         "SELECT id, title, created_at, finished_at, proposed_by, confirmed_at, declined_at,
                 proposed_by = 'agent' AND confirmed_at IS NULL AND declined_at IS NULL
-                AND created_at <= unixepoch() - ?2, agent_app, run_now, backup
+                AND created_at <= unixepoch() - ?2, agent_app, run_now, backup, pictures
          FROM jobs WHERE id = ?1",
         params![id, PLAN_TTL],
         |r| {
@@ -977,6 +983,8 @@ fn get_job(conn: &Connection, id: i64) -> rusqlite::Result<Option<Job>> {
                 agent_app: r.get(8)?,
                 run_now: r.get(9)?,
                 backup: r.get::<_, Option<String>>(10)?.map(|b| First::parse(&b)),
+                pictures: r.get(11)?,
+                looks: Vec::new(),
                 items: Vec::new(),
             })
         },
@@ -984,6 +992,7 @@ fn get_job(conn: &Connection, id: i64) -> rusqlite::Result<Option<Job>> {
     .optional()?
     .map(|mut j| {
         j.items = job_items(conn, j.id)?;
+        j.looks = crate::pictures::looks(conn, j.id)?;
         Ok(j)
     })
     .transpose()
@@ -1184,18 +1193,25 @@ impl Core {
         title: &str,
         changes: Vec<Change>,
     ) -> Result<Job, SiteError> {
-        self.start_job_backed(title, changes, None).await
+        self.start_job_with(title, changes, None, None).await
     }
 
-    /// The same, with what the person chose about backups for this one.
-    pub async fn start_job_backed(
+    /// The same, with what the person chose about backups and pictures for this one.
+    pub async fn start_job_with(
         self: &Arc<Self>,
         title: &str,
         changes: Vec<Change>,
         first: Option<First>,
+        pictures: Option<bool>,
     ) -> Result<Job, SiteError> {
         let id = self.insert_job(title, &changes, Actor::Human, None)?;
         self.set_first(id, first)?;
+        self.db(|c| {
+            c.execute(
+                "UPDATE jobs SET pictures = ?2 WHERE id = ?1",
+                params![id, pictures],
+            )
+        })?;
         self.start_or_queue(id)
     }
 
@@ -1497,6 +1513,7 @@ impl Core {
         if n == 0 {
             return Err(plain(NOT_QUEUED));
         }
+        self.cancel_pictures(id);
         self.finish_job(id);
         let job = self.job(id)?;
         self.record(
@@ -1518,6 +1535,7 @@ impl Core {
                 [id],
             )
         });
+        self.pictures_finished(id);
         self.problems_changed();
         let _ = self.changed.send(Changed::Jobs);
     }
@@ -1759,7 +1777,11 @@ impl Core {
             }
             return;
         }
-        let (mut broken, mut ran) = (false, false);
+        // Before the first change, and not while the window is closed: the changes only go back in the queue then.
+        if matches!(self.window_closed(id, site, &items), Ok(None)) {
+            self.pictures_before(&job, site, &items).await;
+        }
+        let (mut broken, mut ran, mut updated) = (false, false, false);
         for n in 0..items.len() {
             let item = &items[n];
             if item.state == ItemState::Failed {
@@ -1810,6 +1832,7 @@ impl Core {
             }
             let _ = self.changed.send(Changed::Jobs);
             ran = true;
+            updated |= item.action.wants_backup();
             let result = self.run_action(site, item).await;
             broken = matches!(result, Err(SiteError::Broken(_)));
             if broken {
@@ -1838,6 +1861,7 @@ impl Core {
         if ran && !content {
             let _ = self.refresh_inventory_inner(site).await;
         }
+        self.pictures_after(id, site, updated, !broken).await;
     }
 
     /// The change left its site broken: what follows in the job doesn't run there.

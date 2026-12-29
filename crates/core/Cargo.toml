@@ -21,6 +21,8 @@ keyring-core = "1"
 # Alerts by email. The TLS features are what reqwest already brings, so there is one TLS stack.
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "hostname", "tokio1-rustls", "rustls-platform-verifier", "aws-lc-rs"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "charset", "system-proxy", "json", "form", "query"] }
+# Reads and writes the pictures of pages. In the lock file already.
+png = "0.18"
 rusqlite = { version = "0.41", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false }
 serde = { version = "1", features = ["derive"] }
@@ -41,9 +43,9 @@ tokio-rustls = "0.26"
 
 # Keychain stores, one per OS, features pinned. keyring-core has no fallback
 # store: a missing store is an error, never a silent in-memory mock.
-# How much room a disk has, and what this computer is called, which std can't say. In the lock file already.
+# How much room a disk has, what this computer is called, and to stop a browser with all it started. In the lock file already.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs", "system"] }
+rustix = { version = "1", features = ["fs", "process", "system"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }

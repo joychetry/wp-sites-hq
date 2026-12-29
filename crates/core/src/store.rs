@@ -30,6 +30,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0021_restores.sql"),
     include_str!("../migrations/0022_restores_by_hand.sql"),
     include_str!("../migrations/0023_report_schedules.sql"),
+    include_str!("../migrations/0024_pictures.sql"),
 ];
 
 /// Schema version this build writes.
@@ -430,6 +431,44 @@ mod tests {
         assert!(err.to_string().contains("Update the app"));
         let conn = Connection::open(&path).unwrap();
         assert_eq!(user_version(&conn).unwrap(), SCHEMA_VERSION + 1);
+    }
+
+    #[test]
+    fn version_23_keeps_its_jobs_and_has_no_pictures() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("monks.db");
+        old_version(&path, 23, |c| {
+            c.execute_batch(
+                "INSERT INTO sites (id, url, name, mode, api_url) VALUES (1, 'https://a.test', 'A', 'basic', 'x');
+                 INSERT INTO jobs (id, title, finished_at, backup) VALUES (5, 'Update 2 plugins', 77, 'day');
+                 INSERT INTO job_items (id, job_id, site_id, site_name, action, label, state, message)
+                 VALUES (9, 5, 1, 'A', '{\"do\":\"update_core\"}', 'Update WordPress', 'done', 'Updated.');",
+            )
+            .unwrap();
+        });
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        let c = store.conn();
+        let row: String = c
+            .query_row(
+                "SELECT concat_ws('|', j.id, title, finished_at, backup, ifnull(pictures, '-'), i.id, i.state, i.message)
+                 FROM jobs j JOIN job_items i ON i.job_id = j.id",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(row, "5|Update 2 plugins|77|day|-|9|done|Updated.");
+        let count = || -> i64 {
+            c.query_row("SELECT count(*) FROM pictures", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(count(), 0);
+        // One row for a page of a site in a job.
+        let add = "INSERT INTO pictures (job_id, site_id, path) VALUES (5, 1, '/')";
+        c.execute(add, []).unwrap();
+        assert!(c.execute(add, []).is_err());
+        c.execute("DELETE FROM sites", []).unwrap();
+        assert_eq!(count(), 0);
     }
 
     #[test]

@@ -358,9 +358,24 @@ pub(crate) fn saw_certificate(
 impl Core {
     /// Load one of the site's pages once, as a visitor would, reading `max` bytes of it.
     pub(crate) async fn load_page(&self, site: &Site, url: &str, max: usize) -> Load {
+        self.load_page_as(site, url, max, None).await
+    }
+
+    /// The same, naming itself as `agent` does.
+    pub(crate) async fn load_page_as(
+        &self,
+        site: &Site,
+        url: &str,
+        max: usize,
+        agent: Option<&str>,
+    ) -> Load {
         let _permits = self.limits.acquire(&site.url).await;
         let (started, at) = (Instant::now(), now());
-        let r = match self.limits.execute(self.probe.get(url)).await {
+        let mut req = self.probe.get(url);
+        if let Some(agent) = agent {
+            req = req.header(reqwest::header::USER_AGENT, agent);
+        }
+        let r = match self.limits.execute(req).await {
             Ok(r) => r,
             Err(e) => {
                 return Load {

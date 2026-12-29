@@ -1314,6 +1314,7 @@ impl Core {
     pub fn start_background(self: &Arc<Self>) {
         let weak: Weak<Self> = Arc::downgrade(self);
         let _ = self.close_unfinished_jobs();
+        self.pictures_at_start();
         if !self.headless {
             self.restores_at_start();
             self.after_a_move();
