@@ -52,6 +52,9 @@ pub enum SiteError {
     /// An update rule holds it (rules.rs): nothing was sent.
     #[error("{0}")]
     Held(String),
+    /// The part of Classic Monks Pro this needs is turned off on the site.
+    #[error("{0}")]
+    ModuleOff(String),
 }
 
 pub(crate) fn plain(msg: impl Into<String>) -> SiteError {
@@ -670,7 +673,7 @@ impl Core {
                 mcp_url,
                 access_token,
                 "tools/list",
-                json!({}),
+                &json!({}),
                 Retry::ReadOnly,
             )
             .await?;
@@ -691,7 +694,7 @@ impl Core {
                     mcp_url,
                     access_token,
                     "tools/call",
-                    json!({ "name": "get-hq-status", "arguments": {} }),
+                    &json!({ "name": "get-hq-status", "arguments": {} }),
                     Retry::ReadOnly,
                 )
                 .await?;
@@ -714,7 +717,7 @@ impl Core {
                     mcp_url,
                     access_token,
                     "tools/call",
-                    json!({ "name": "get-site-info", "arguments": {} }),
+                    &json!({ "name": "get-site-info", "arguments": {} }),
                     Retry::ReadOnly,
                 )
                 .await?;
@@ -736,16 +739,29 @@ impl Core {
 
     /// One JSON-RPC message to a Classic Monks MCP endpoint. The token goes in
     /// Authorization and in X-CM-Authorization, for hosts that strip the first.
+    /// `params` goes straight to the wire: a raw piece of JSON in it keeps every byte.
     async fn post_mcp(
         &self,
         key: &str,
         mcp_url: &str,
         token: &str,
         method: &str,
-        params: Value,
+        params: &impl Serialize,
         retry: Retry,
     ) -> Result<Reply, SiteError> {
-        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        #[derive(Serialize)]
+        struct Message<'a, P> {
+            jsonrpc: &'a str,
+            id: u8,
+            method: &'a str,
+            params: &'a P,
+        }
+        let body = Message {
+            jsonrpc: "2.0",
+            id: 1,
+            method,
+            params,
+        };
         let bearer = format!("Bearer {token}");
         Ok(net::send(&self.limits, key, retry, || {
             self.http
@@ -901,13 +917,7 @@ impl Core {
         tool: &str,
         args: Value,
     ) -> Result<Value, SiteError> {
-        let site = self.site(id)?;
-        if site.mode != Mode::ClassicMonks {
-            return Err(plain(
-                "This site is in Basic mode. That needs the WP Sites HQ plugin, Classic Monks or Classic Monks Pro on the site.",
-            ));
-        }
-        let read_only = site.capabilities["read_only"]
+        let read_only = self.site(id)?.capabilities["read_only"]
             .as_array()
             .is_some_and(|r| r.iter().any(|t| t == tool));
         let retry = if read_only {
@@ -915,16 +925,36 @@ impl Core {
         } else {
             Retry::Write
         };
-        let reply = self
-            .mcp(
-                &site,
-                Grant::Operator,
-                "tools/call",
-                json!({ "name": tool, "arguments": args }),
-                retry,
-            )
-            .await?;
-        tool_output(reply)
+        tool_output(rpc_result(
+            self.ability_reply(id, tool, &args, retry).await?,
+        )?)
+    }
+
+    /// `call_ability_inner`, for a caller that reads the answer itself or sends raw JSON.
+    pub(crate) async fn ability_reply(
+        &self,
+        id: i64,
+        tool: &str,
+        args: &(impl Serialize + Sync),
+        retry: Retry,
+    ) -> Result<Reply, SiteError> {
+        #[derive(Serialize)]
+        struct Call<'a, A> {
+            name: &'a str,
+            arguments: &'a A,
+        }
+        let site = self.site(id)?;
+        if site.mode != Mode::ClassicMonks {
+            return Err(plain(
+                "This site is in Basic mode. That needs the WP Sites HQ plugin, Classic Monks or Classic Monks Pro on the site.",
+            ));
+        }
+        let call = Call {
+            name: tool,
+            arguments: args,
+        };
+        self.mcp_reply(&site, Grant::Operator, "tools/call", call, retry)
+            .await
     }
 
     pub(crate) async fn mcp(
@@ -944,7 +974,7 @@ impl Core {
         site: &Site,
         grant: Grant,
         method: &str,
-        params: Value,
+        params: impl Serialize + Sync,
         retry: Retry,
     ) -> Result<Reply, SiteError> {
         if grant == Grant::Operator && site.sign_in_again {
@@ -957,7 +987,7 @@ impl Core {
                 &site.api_url,
                 &tokens.access_token,
                 method,
-                params.clone(),
+                &params,
                 retry,
             )
             .await?;
@@ -972,7 +1002,7 @@ impl Core {
                     &site.api_url,
                     &tokens.access_token,
                     method,
-                    params,
+                    &params,
                     retry,
                 )
                 .await?;
@@ -1434,6 +1464,7 @@ impl Core {
         self.limits.folders.remove(&site.url);
         self.forget_icon(id);
         self.forget_checks(id);
+        self.forget_listed(id);
         self.refresh_locks
             .lock()
             .unwrap()
@@ -1514,7 +1545,7 @@ fn rest_json(reply: &Reply) -> Result<Value, SiteError> {
 }
 
 /// The `result` of a JSON-RPC reply, or its error in plain words.
-fn rpc_result(reply: Reply) -> Result<Value, SiteError> {
+pub(crate) fn rpc_result(reply: Reply) -> Result<Value, SiteError> {
     let parsed: Option<Value> = reply.json();
     match parsed {
         Some(mut v) if v.get("result").is_some() => Ok(v["result"].take()),
@@ -1571,6 +1602,9 @@ pub(crate) fn tool_output(result: Value) -> Result<Value, SiteError> {
                 message: site_said(msg),
                 approve_url: url.to_string(),
             });
+        }
+        if err["code"] == "cm_module_disabled" {
+            return Err(SiteError::ModuleOff(site_said(msg)));
         }
         return Err(plain(site_said(msg)));
     }

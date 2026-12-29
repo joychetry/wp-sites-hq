@@ -45,6 +45,7 @@ use tauri_plugin_notification::NotificationExt;
 mod backups;
 mod reports;
 mod schedules;
+mod site_tools;
 mod update;
 
 /// The in-process core, or why it couldn't start (shown in the window).
@@ -2164,6 +2165,18 @@ fn main() {
             schedules::run_dismiss,
             schedules::run_mark_sent,
             schedules::run_save,
+            site_tools::links_list,
+            site_tools::link_replace,
+            site_tools::link_undo,
+            site_tools::links_rescan,
+            site_tools::emails_list,
+            site_tools::email_resend,
+            site_tools::tasks_list,
+            site_tools::task_run,
+            site_tools::task_delete,
+            site_tools::task_undo,
+            site_tools::snippets_list,
+            site_tools::site_tools_left,
             file_open,
             gsc_status,
             gsc_set_client,

@@ -30,6 +30,9 @@
 //!   types <url>                            post types and their taxonomies (JSON)
 //!   posts <url> [post type]                first page of entries (JSON)
 //!   ability <url> <tool> [json]            call any Classic Monks ability as the operator (prints its output)
+//!   site-tools <url> links [warnings] | emails [status] | tasks [hook] | snippets   the Site tools page's lists (JSON)
+//!   site-tools <url> replace <old link> <new link> [undo] | rescan <old link>
+//!   site-tools <url> resend <subject> | run <hook> | delete <hook> [undo]   each on the first row that has it
 //!   get <url> <post type> <id>             one entry with its blocks (JSON)
 //!   create <url> <post type> <draft JSON>  add an entry (JSON back)
 //!   edit <url> <post type> <id> <draft JSON>
@@ -948,6 +951,7 @@ async fn main() -> Res<()> {
                     .await?,
             )
         }
+        "site-tools" => site_tools(&core, site_id(&core, arg(1)?)?, &args[2..]).await,
         "approvals" => show(&core.approvals(site_id(&core, arg(1)?)?).await?),
         "settings" => show(&core.controls(site_id(&core, arg(1)?)?).await?),
         "publish" => {
@@ -1827,4 +1831,64 @@ async fn monthly(core: &Arc<Core>, args: &[String]) -> Res<()> {
         json!({ "runs": core.report_runs()?, "next": next, "last_sent": last, "missed": s.missed })
     );
     Ok(())
+}
+
+/// The Site tools page's lists and changes, each change to a row it was just shown.
+async fn site_tools(core: &Core, site: i64, args: &[String]) -> Res<()> {
+    let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or_default();
+    let undo = args.last().is_some_and(|a| a == "undo");
+    match arg(0) {
+        "links" => show(&core.links_list(site, arg(1) == "warnings", 0).await?),
+        "emails" => show(&core.emails_list(site, arg(1), "").await?),
+        "tasks" => show(&core.tasks_list(site, arg(1)).await?),
+        "snippets" => show(&core.snippets_list(site, "").await?),
+        what @ ("replace" | "rescan") => {
+            let rows = core.links_list(site, false, 0).await?.rows;
+            let row = rows
+                .iter()
+                .find(|r| r.url == arg(1))
+                .ok_or("no such link")?;
+            if what == "rescan" {
+                return show(&core.links_rescan(row.id).await?);
+            }
+            let done = core.link_replace(row.id, arg(2)).await?;
+            show(&done)?;
+            if undo {
+                core.link_undo(done.undo.ok_or("no undo offered")?).await?;
+                println!("undone");
+            }
+            Ok(())
+        }
+        "resend" => {
+            let rows = core.emails_list(site, "failed", "").await?.list.rows;
+            let row = rows
+                .iter()
+                .find(|r| r.subject == arg(1))
+                .ok_or("no such email")?;
+            let (one, two) = tokio::join!(core.email_resend(row.id), core.email_resend(row.id));
+            println!("first click: {one:?}\nsecond click: {two:?}");
+            Ok(())
+        }
+        what @ ("run" | "delete") => {
+            let rows = core.tasks_list(site, arg(1)).await?.list.rows;
+            let row = rows
+                .iter()
+                .find(|r| r.hook == arg(1))
+                .ok_or("no such task")?;
+            println!("{} {}", row.hook, row.args);
+            if what == "run" {
+                core.task_run(row.id).await?;
+                println!("ran");
+                return Ok(());
+            }
+            let done = core.task_delete(row.id).await?;
+            show(&done)?;
+            if undo {
+                core.task_undo(done.undo.ok_or("no undo offered")?).await?;
+                println!("undone");
+            }
+            Ok(())
+        }
+        other => Err(format!("site-tools can't {other}").into()),
+    }
 }

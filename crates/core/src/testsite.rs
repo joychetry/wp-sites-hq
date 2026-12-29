@@ -202,6 +202,22 @@ pub struct State {
     pub approvals: Vec<serde_json::Value>,
     /// Users a password reset email went to.
     pub resets: Vec<i64>,
+    /// Classic Monks Pro's own tools (site_tools.rs) and what they work on.
+    pub pro: bool,
+    pub links: Vec<serde_json::Value>,
+    /// The email log, newest first, and the numbers of those sent again.
+    pub emails: Vec<serde_json::Value>,
+    pub mails: Vec<i64>,
+    pub tasks: Vec<Task>,
+    /// Tasks that ran: hook and arguments as they came.
+    pub ran: Vec<(String, String)>,
+    pub snippets: Vec<serde_json::Value>,
+    /// These tools say their part of Pro is turned off.
+    pub module_off: Vec<&'static str>,
+    /// This tool fails and says this, on the site's own log too.
+    pub fail_with: Option<(&'static str, String)>,
+    /// The site's clock, when it isn't this computer's.
+    pub site_time: Option<i64>,
     /// Classic Monks as released (2.5.0): user, comment and feature tools only.
     pub released: bool,
     /// `get-hq-status`'s plugin running the connector (name, version) and the
@@ -231,6 +247,15 @@ pub struct State {
     pub pending: Vec<(i64, String, serde_json::Value)>,
     /// Approved on the site, not run yet.
     approved: Vec<(String, serde_json::Value)>,
+}
+
+/// A scheduled task, its arguments in the site's own words.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Task {
+    pub hook: String,
+    pub at: i64,
+    pub args: String,
+    pub schedule: String,
 }
 
 impl Default for State {
@@ -364,6 +389,16 @@ impl Default for State {
                 json!({ "op_id": 31, "tool": "delete-post", "client_label": "Claude [agent]", "user": "admin", "created_at": "2026-10-28 09:10:00", "expires_in": 600, "approve_url": "/wp-admin/admin.php?page=cm-ai-approve&op=31", "input": { "post_id": 12 }, "preview": { "id": 12, "title": "Hello world" } }),
             ],
             resets: Vec::new(),
+            pro: false,
+            links: vec![],
+            emails: vec![],
+            mails: vec![],
+            tasks: vec![],
+            ran: vec![],
+            snippets: vec![],
+            module_off: vec![],
+            fail_with: None,
+            site_time: None,
             released: false,
             hq_plugin: json!({ "name": "Classic Monks Pro", "version": "2.6.0-dev" }),
             hq_connector: json!({ "version": "1.1.0", "hosts": [
@@ -1067,6 +1102,9 @@ async fn page(Ax(s): Ax<Shared>, req: Request) -> Response {
         // A fatal that shows only halfway down the page, as display_errors prints it.
         let body = if status == 200 && !fatal.is_empty() {
             format!("<html>{}{PHP_FATAL}", "<p>shop</p>".repeat(9000))
+        } else if s.pro {
+            "<html><head><link rel='shortlink' href='https://x.test/?p=5' /></head>page</html>"
+                .into()
         } else {
             "<html>page</html>".into()
         };
@@ -1100,7 +1138,10 @@ fn bearer(s: &mut State, h: &HeaderMap) -> Option<u32> {
     ok
 }
 
-async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, Json(req): Json<serde_json::Value>) -> Response {
+async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, sent: String) -> Response {
+    let Ok(req) = serde_json::from_str::<serde_json::Value>(&sent) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
     held(&s, req["params"]["name"].as_str().unwrap_or_default()).await;
     let mut s = s.lock().unwrap();
     if s.backup.as_ref().is_some_and(|b| b.maintenance) {
@@ -1150,6 +1191,9 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, Json(req): Json<serde_json::Value>
                 if (s.no_zip_tool && *name == "install-zip") || s.no_tools.contains(name) {
                     continue;
                 }
+                tools.push(json!({ "name": name, "annotations": { "readOnlyHint": read_only } }));
+            }
+            for (name, read_only) in PRO_TOOLS.iter().filter(|(n, _)| s.pro && !s.no_tools.contains(n)) {
                 tools.push(json!({ "name": name, "annotations": { "readOnlyHint": read_only } }));
             }
             // As the connector says it: they are not marked as only reading.
@@ -1214,6 +1258,7 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, Json(req): Json<serde_json::Value>
                 .chain(PEOPLE_TOOLS)
                 .chain(BUSINESS_TOOLS)
                 .chain(SEO_TOOLS)
+                .chain(PRO_TOOLS.iter().filter(|_| s.pro))
                 .chain(&[("get-posts", true), ("update-post", false)])
                 .any(|(n, _)| req["params"]["name"] == *n) =>
         {
@@ -1226,6 +1271,7 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, Json(req): Json<serde_json::Value>
                 .chain(PEOPLE_TOOLS)
                 .chain(BUSINESS_TOOLS)
                 .chain(SEO_TOOLS)
+                .chain(PRO_TOOLS)
                 .any(|(n, r)| *n == name && *r)
                 || name == "get-posts";
             // Classic Monks' approval gate: a change by a grant that isn't the operator waits.
@@ -1255,6 +1301,19 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, Json(req): Json<serde_json::Value>
                     s.set_page(path, status, fatal);
                 }
                 Err("The update could not be installed.".to_string())
+            } else if s.module_off.iter().any(|t| *t == name) {
+                let err = json!({ "error": "Turn it on under Core first.", "code": "cm_module_disabled" });
+                return Json(json!({ "jsonrpc": "2.0", "id": req["id"], "result": {
+                    "content": [{ "type": "text", "text": err.to_string() }], "structuredContent": err, "isError": true,
+                } })).into_response();
+            } else if let Some((_, why)) = s.fail_with.clone().filter(|(t, _)| *t == name) {
+                s.log(&name, args.clone(), json!({}));
+                s.activity[0]["status"] = "error".into();
+                s.activity[0]["can_undo"] = false.into();
+                s.activity[0]["summary"] = why.clone().into();
+                Err(why)
+            } else if PRO_TOOLS.iter().any(|(n, _)| *n == name) {
+                pro_tool(&mut s, &name, &args, &sent)
             } else if SAFE_TOOLS.iter().any(|(n, _)| *n == name) {
                 Ok(safe_tool(&s, &name, &args))
             } else if PLUGIN_TOOLS.iter().any(|(n, _)| *n == name) {
@@ -1298,7 +1357,25 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, Json(req): Json<serde_json::Value>
         }
         _ => return Json(json!({ "jsonrpc": "2.0", "id": req["id"], "error": { "code": -32601, "message": "Method not found" } })).into_response(),
     };
-    Json(json!({ "jsonrpc": "2.0", "id": req["id"], "result": result })).into_response()
+    let mut said = json!({ "jsonrpc": "2.0", "id": req["id"], "result": result }).to_string();
+    // A task's arguments are in the answer as the site wrote them, not as serde_json would.
+    for (i, t) in s.tasks.iter().enumerate() {
+        said = said.replace(&format!("\"@args{i}@\""), &t.args);
+        let in_text = serde_json::Value::from(t.args.clone()).to_string();
+        said = said.replace(
+            &format!("\\\"@args{i}@\\\""),
+            &in_text[1..in_text.len() - 1],
+        );
+    }
+    let mut out = ([(header::CONTENT_TYPE, "application/json")], said).into_response();
+    if let Some(at) = s.site_time {
+        let at = jiff::Timestamp::from_second(at).unwrap();
+        let at = jiff::fmt::rfc2822::DateTimePrinter::new()
+            .timestamp_to_rfc9110_string(&at)
+            .unwrap();
+        out.headers_mut().insert(header::DATE, at.parse().unwrap());
+    }
+    out
 }
 
 fn basic_ok(s: &State, h: &HeaderMap) -> bool {
@@ -2609,6 +2686,153 @@ fn business_tool(s: &mut State, name: &str, a: &serde_json::Value) -> serde_json
     }
 }
 
+/// Classic Monks Pro's lists (site_tools.rs), and whether each tool only reads.
+const PRO_TOOLS: &[(&str, bool)] = &[
+    ("get-broken-links", true),
+    ("replace-broken-link", false),
+    ("rescan-post-links", false),
+    ("get-email-logs", true),
+    ("get-email-stats", true),
+    ("resend-email", false),
+    ("list-cron-events", true),
+    ("run-cron-event", false),
+    ("delete-cron-event", false),
+    ("list-snippets", true),
+];
+
+fn pro_tool(
+    s: &mut State,
+    name: &str,
+    a: &serde_json::Value,
+    sent: &str,
+) -> Result<serde_json::Value, String> {
+    #[derive(serde::Deserialize)]
+    struct Sent {
+        params: Params,
+    }
+    #[derive(serde::Deserialize)]
+    struct Params {
+        arguments: Args,
+    }
+    #[derive(serde::Deserialize)]
+    struct Args {
+        args: Option<Box<serde_json::value::RawValue>>,
+    }
+    let limit = a["limit"].as_u64().unwrap_or(20) as usize;
+    if limit > 100 {
+        return Err("limit must be 100 or less.".into());
+    }
+    let has = |v: &serde_json::Value, k: &str| {
+        let want = a["search"].as_str().unwrap_or_default().to_lowercase();
+        v[k].as_str()
+            .unwrap_or_default()
+            .to_lowercase()
+            .contains(&want)
+    };
+    // The task with exactly these arguments, as WordPress looks one up by their hash.
+    let exact = |s: &State| {
+        let sent: Sent = serde_json::from_str(sent).ok()?;
+        let raw = sent.params.arguments.args?;
+        s.tasks.iter().position(|t| {
+            a["hook"] == t.hook.as_str()
+                && raw.get() == t.args
+                && (a["timestamp"].is_null() || a["timestamp"] == t.at)
+        })
+    };
+    Ok(match name {
+        "get-broken-links" => {
+            let all: Vec<_> = s
+                .links
+                .iter()
+                .filter(|l| l["health"] == a["health"])
+                .cloned()
+                .collect();
+            let from = a["offset"].as_u64().unwrap_or(0) as usize;
+            let links: Vec<_> = all.iter().skip(from).take(limit).collect();
+            json!({ "total": all.len(), "count": links.len(), "links": links })
+        }
+        "replace-broken-link" => {
+            let i = s.links.iter().position(|l| l["id"] == a["link_id"]);
+            let was = s.links.remove(i.ok_or("Broken link not found.")?);
+            s.log(name, a.clone(), json!({ "link": was }));
+            json!({ "post_id": 5, "old_url": was["url"], "new_url": a["new_url"], "occurrences": 2 })
+        }
+        "rescan-post-links" => {
+            let page = format!("{}/shop/", s.base);
+            json!({ "post_id": a["post_id"], "permalink": page, "broken_found": s.links.len(), "links": [] })
+        }
+        "get-email-logs" => {
+            let list: Vec<_> = s
+                .emails
+                .iter()
+                .filter(|e| a["status"].is_null() || e["status"] == a["status"])
+                .filter(|e| has(e, "to") || has(e, "subject"))
+                .take(limit)
+                .collect();
+            json!({ "count": list.len(), "logs": list })
+        }
+        "get-email-stats" => {
+            let sent = s.emails.iter().filter(|e| e["status"] == "sent").count();
+            let rate = if s.emails.is_empty() {
+                0.0
+            } else {
+                100.0 * sent as f64 / s.emails.len() as f64
+            };
+            json!({ "total_logs": s.emails.len(), "success_rate": rate })
+        }
+        "resend-email" => {
+            let e = s
+                .emails
+                .iter_mut()
+                .find(|e| e["id"] == a["id"])
+                .ok_or("Email log not found.")?;
+            if e["status"] != "failed" {
+                return Err("Only failed emails can be resent.".into());
+            }
+            e["status"] = "sent".into();
+            let summary = json!({ "id": a["id"], "message": format!("Sent to {}", e["to"].as_str().unwrap()) });
+            s.mails.push(a["id"].as_i64().unwrap());
+            s.log(name, a.clone(), json!({}));
+            s.activity[0]["can_undo"] = false.into();
+            s.activity[0]["summary"] = summary.to_string().into();
+            json!({ "id": a["id"], "status": "sent", "message": "Email sent successfully" })
+        }
+        "list-cron-events" => {
+            let hook = a["hook"].as_str().unwrap_or_default().to_lowercase();
+            let all: Vec<_> = s
+                .tasks
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.hook.to_lowercase().contains(&hook))
+                .map(|(i, t)| json!({ "hook": t.hook, "timestamp": t.at, "schedule": t.schedule, "interval": 3600, "args": format!("@args{i}@") }))
+                .collect();
+            json!({ "total": all.len(), "events": all.iter().take(limit).collect::<Vec<_>>() })
+        }
+        "run-cron-event" => {
+            let i = exact(s).ok_or("No scheduled event has this hook and these exact args.")?;
+            s.ran
+                .push((s.tasks[i].hook.clone(), s.tasks[i].args.clone()));
+            json!({ "hook": a["hook"], "ran": true, "duration_ms": 3 })
+        }
+        "delete-cron-event" => {
+            let i = exact(s)
+                .ok_or("No scheduled event has this hook, these exact args and this timestamp.")?;
+            let t = s.tasks.remove(i);
+            s.log(
+                name,
+                a.clone(),
+                json!({ "task": [t.hook, t.at, t.args, t.schedule] }),
+            );
+            json!({ "hook": a["hook"], "deleted": true })
+        }
+        "list-snippets" => {
+            let all: Vec<_> = s.snippets.iter().filter(|x| has(x, "name")).collect();
+            json!({ "total": all.len(), "snippets": all.iter().take(limit).collect::<Vec<_>>() })
+        }
+        _ => unreachable!("not one of Pro's tools: {name}"),
+    })
+}
+
 /// What Classic Monks 2.5.0 has of those.
 const RELEASED_PEOPLE_TOOLS: &[&str] = &[
     "get-users",
@@ -2810,6 +3034,19 @@ fn people_tool(
             let row = s.activity[i].clone();
             for (k, v) in row["undo"]["features"].as_object().into_iter().flatten() {
                 s.features.insert(k.clone(), v.clone());
+            }
+            if let Some(l) = row["undo"].get("link") {
+                s.links.insert(0, l.clone());
+            }
+            if let Some(t) = row["undo"]["task"].as_array() {
+                let word = |i: usize| t[i].as_str().unwrap().to_string();
+                let (hook, args, schedule) = (word(0), word(2), word(3));
+                s.tasks.push(Task {
+                    hook,
+                    at: t[1].as_i64().unwrap(),
+                    args,
+                    schedule,
+                });
             }
             for (k, v) in row["undo"]["settings"].as_object().into_iter().flatten() {
                 s.settings.insert(k.clone(), v.clone());
