@@ -889,14 +889,17 @@ echo out >> "$D/moves"
         // The start script of a browser that isn't there any more.
         let left = put("left", 0o755, "#!/bin/sh\nexec /opt/gone/browser \"$@\"\n");
         let none = dir.path().join("none");
-        let got = choose(vec![
+        let mut places = vec![
             ("A", none),
             ("B", plain),
             ("L", left.clone()),
-            ("C", snap.clone()),
             ("D", good.clone()),
-        ])
-        .unwrap();
+        ];
+        // Only Linux has browsers from Snap, and one that isn't comes before them.
+        if cfg!(target_os = "linux") {
+            places.insert(3, ("C", snap.clone()));
+        }
+        let got = choose(places).unwrap();
         assert_eq!(
             (&*got.name, &*got.version, got.path, got.snap),
             ("D", "159", good, false)
