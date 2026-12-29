@@ -479,7 +479,7 @@ function AppUpdate({ s, save, saving }: { s: AppSettings | null; save: ReportSet
         <dt>Last checked</dt>
         <dd>{st?.checked_at ? dayTime(st.checked_at) : "Not yet"}</dd>
         <dt>New version</dt>
-        <dd>{found ? found.version + (found.date ? `, released ${day(found.date)}` : "") : "None, you have the newest"}</dd>
+        <dd>{found ? found.version + (found.date ? `, released ${day(found.date)}` : "") : st?.checked_at ? "None, you have the newest" : "Not known yet"}</dd>
       </dl>
       {found && (
         <section className="upd-notes" aria-label={`What's new in ${found.version}`}>
