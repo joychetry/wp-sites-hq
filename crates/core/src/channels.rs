@@ -1615,6 +1615,8 @@ pub(crate) mod tests {
     pub(crate) const PASSWORD: &str = "p4ss-Zebra-word";
     const TOKEN: &str = "T000/B000/s3cretTokenx4Tq";
     const HOOK: &str = "1234567/s3cret-Token_x4Tq";
+    /// Telegram is looked at once, then the time is over.
+    const ONE_LOOK: Duration = Duration::ZERO;
     const BOT: &str = "123456789:s3cret-Telegram_Token-AAAA";
 
     /// A mail server on this computer.
@@ -3069,10 +3071,10 @@ pub(crate) mod tests {
                 "{:?}",
                 w.core.telegram_start(Some(BOT.into()), None).await
             ));
-            words.push(format!("{:?}", w.core.telegram_wait().await));
+            words.push(format!("{:?}", w.core.telegram_wait_for(ONE_LOOK).await));
         }
         w.web.lock().unwrap().always = Some(404);
-        words.push(format!("{:?}", w.core.telegram_wait().await));
+        words.push(format!("{:?}", w.core.telegram_wait_for(ONE_LOOK).await));
         words.push(format!(
             "{:?}",
             w.core
@@ -3413,7 +3415,7 @@ pub(crate) mod tests {
         ]);
         w.web.lock().unwrap().bot.push_back(says(noise));
         assert_eq!(
-            w.core.telegram_wait().await.unwrap(),
+            w.core.telegram_wait_for(ONE_LOOK).await.unwrap(),
             telegram::Looked::TimedOut
         );
         // The same code still counts when it comes late, and one bad answer in between is no end.
@@ -3490,15 +3492,19 @@ pub(crate) mod tests {
     async fn a_closed_dialog_stops_waiting() {
         let w = World::new().await;
         w.core.telegram_start(Some(BOT.into()), None).await.unwrap();
-        let core = w.core.clone();
-        let waits = tokio::spawn(async move { core.telegram_wait().await });
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        // A second wait takes over from the first.
-        let core = w.core.clone();
-        let second = tokio::spawn(async move { core.telegram_wait().await });
-        assert_eq!(waits.await.unwrap().unwrap(), telegram::Looked::Stopped);
+        let mut first = std::pin::pin!(w.core.telegram_wait());
+        let mut second = std::pin::pin!(w.core.telegram_wait());
+        // Both begin, one after the other: the second takes over from the first.
+        for wait in [first.as_mut(), second.as_mut()] {
+            tokio::select! {
+                biased;
+                r = wait => panic!("{r:?}"),
+                () = std::future::ready(()) => {}
+            }
+        }
+        assert_eq!(first.await.unwrap(), telegram::Looked::Stopped);
         w.core.telegram_stop();
-        assert_eq!(second.await.unwrap().unwrap(), telegram::Looked::Stopped);
+        assert_eq!(second.await.unwrap(), telegram::Looked::Stopped);
     }
 
     #[tokio::test]
