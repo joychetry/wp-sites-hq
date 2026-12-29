@@ -13,7 +13,8 @@ import { Button, Details, Glyph, HeadActions, Status } from "../components/ui";
 import { Sheet } from "../components/Sheet";
 import { SiteTile } from "../components/SiteTile";
 import { HeldPill } from "../components/Held";
-import { LostPage, useAttempts } from "../components/blocked";
+import { LostPage } from "../components/blocked";
+import { reopen, signIn, useSignIns } from "../signins";
 import { ChangeTile } from "../components/PkgTile";
 import { said } from "./Overview";
 import { showApprovals, toolLabel } from "./ClassicMonks";
@@ -288,26 +289,18 @@ function accessWord(s: Site): string {
 
 /** Agent access per site: a switch each. `full` (the Agent access tab) says what each one means. */
 function Access({ sites, full }: { sites: Site[]; full?: boolean }) {
-  const [busy, setBusy] = useState<number | null>(null);
-  const { begin, reopen } = useAttempts();
+  const waits = useSignIns();
+  const key = (s: Site) => `agents-${s.id}`;
+  const busy = sites.some((s) => waits[key(s)]);
   const flip = async (s: Site) => {
-    const counts = begin();
-    setBusy(s.id);
     const steps = s.agent_access ? null : toast(`Finish in your browser: sign in to ${s.name} and press Connect. Leave “This is my WP Sites HQ app” unchecked.`, { tone: "info", stay: true });
-    try {
-      if (s.agent_access) {
-        await api.agentAccessOff(s.id);
-        note({ text: `AI agents can only read ${s.name} now.`, ok: true });
-      } else {
-        await api.agentAccessOn(s.id);
-        note({ text: `AI agents can change ${s.name} now. The site asks you to approve each change.`, ok: true });
-      }
-    } catch (e) {
-      if (counts()) note({ text: String(e), ok: false });
-    } finally {
-      if (steps != null) dismiss(steps);
-      if (counts()) setBusy(null);
-    }
+    await signIn(
+      key(s),
+      () => (s.agent_access ? api.agentAccessOff(s.id) : api.agentAccessOn(s.id)),
+      () => note({ text: s.agent_access ? `AI agents can only read ${s.name} now.` : `AI agents can change ${s.name} now. The site asks you to approve each change.`, ok: true }),
+      (text) => note({ text, ok: false }),
+    );
+    if (steps != null) dismiss(steps);
   };
   return (
     <section className="card access" aria-label="Agent access">
@@ -331,7 +324,7 @@ function Access({ sites, full }: { sites: Site[]; full?: boolean }) {
         <ul aria-label="Agent access" aria-describedby={full ? "access-legend" : undefined}>
           {sites.map((s) => {
             const can = s.mode === "classic_monks" && !s.sign_in_again;
-            const waiting = busy === s.id && !s.agent_access;
+            const waiting = s.agent_access ? undefined : waits[key(s)];
             return (
               <li key={s.id}>
                 <SiteTile site={s} size="sm" />
@@ -342,14 +335,14 @@ function Access({ sites, full }: { sites: Site[]; full?: boolean }) {
                 {waiting ? (
                   <>
                     <span className="dim">Waiting for the browser…</span>
-                    <Button small onClick={() => reopen(() => flip(s))}>
+                    <Button small onClick={() => reopen(key(s), api.cancelSignIn, () => flip(s))}>
                       Open the page again
                       <Glyph name="external" />
                     </Button>
                     <Button small onClick={() => api.cancelSignIn()}>
                       Cancel
                     </Button>
-                    <LostPage />
+                    <LostPage since={waiting.since} />
                   </>
                 ) : (
                   !can &&
@@ -365,7 +358,7 @@ function Access({ sites, full }: { sites: Site[]; full?: boolean }) {
                   id={`access-${s.id}`}
                   aria-label={`Access for ${s.name}`}
                   checked={s.agent_access}
-                  disabled={busy != null || (!can && !s.agent_access)}
+                  disabled={busy || (!can && !s.agent_access)}
                   onChange={() => flip(s)}
                 />
               </li>

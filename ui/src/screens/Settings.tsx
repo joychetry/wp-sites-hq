@@ -17,6 +17,7 @@ import { Button, Glyph, type GlyphName } from "../components/ui";
 import { Sheet } from "../components/Sheet";
 import { toast } from "../components/feedback";
 import { Page } from "../components/page";
+import { signIn, useSignIns } from "../signins";
 import { useStart } from "../start";
 import { setTextSize, textSize, type Density, type ThemeChoice } from "../theme";
 import { day, dayTime } from "../format";
@@ -143,15 +144,19 @@ function useReportSettings() {
   const [s, setS] = useState<AppSettings | null>(null);
   const [gsc, setGsc] = useState<GscStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  // The Google sign-in may have been started before this page was left, and end after it was opened again.
+  const google = !!useSignIns().google;
   useEffect(() => {
     api.appSettings().then(setS, fail);
-    api.gscStatus().then(setGsc, () => {});
   }, []);
-  const run = async (what: () => Promise<unknown>, done: string) => {
+  useEffect(() => {
+    if (!google) api.gscStatus().then(setGsc, () => {});
+  }, [google]);
+  const run = async (what: () => Promise<unknown>, done?: string) => {
     setBusy(true);
     try {
       await what();
-      toast(done);
+      if (done) toast(done);
       return true;
     } catch (e) {
       fail(e);
@@ -160,12 +165,13 @@ function useReportSettings() {
       setBusy(false);
     }
   };
+  const connectGoogle = () => signIn("google", api.gscConnect, (g) => (setGsc(g), toast("Connected to Search Console.")), fail);
   const save = (next: AppSettings, done = "Saved.") =>
     run(async () => {
       setS(await api.saveAppSettings(next));
       setGsc(await api.gscStatus());
     }, done);
-  return { s, setS, gsc, setGsc, busy, run, save };
+  return { s, setS, gsc, setGsc, busy: busy || google, google, connectGoogle, run, save };
 }
 type ReportSettings = ReturnType<typeof useReportSettings>;
 
@@ -182,7 +188,7 @@ function Reports({ onReports }: { onReports: () => void }) {
   );
 }
 
-function DataSources({ s, setS, gsc, setGsc, busy, run, save }: ReportSettings & { s: AppSettings }) {
+function DataSources({ s, setS, gsc, setGsc, busy, google, connectGoogle, run, save }: ReportSettings & { s: AppSettings }) {
   const [setup, setSetup] = useState(false);
   const [client, setClient] = useState({ id: "", secret: "" });
   const gscLine = !s.search_console
@@ -230,7 +236,7 @@ function DataSources({ s, setS, gsc, setGsc, busy, run, save }: ReportSettings &
           {s.search_console && gsc?.client && (
             <div className="row acts-row">
               {!gsc.connected && (
-                <Button arrow small kind="primary" disabled={busy} onClick={() => run(async () => setGsc(await api.gscConnect()), "Connected to Search Console.")}>
+                <Button arrow small kind="primary" disabled={busy} onClick={connectGoogle}>
                   Connect your Google account
                 </Button>
               )}
@@ -239,7 +245,7 @@ function DataSources({ s, setS, gsc, setGsc, busy, run, save }: ReportSettings &
               </Button>
             </div>
           )}
-          {busy && s.search_console && gsc?.client && !gsc.connected && <span>Finish signing in to Google in your browser.</span>}
+          {google && <span>Finish signing in to Google in your browser.</span>}
         </div>
         {s.search_console && gsc && !gsc.client && (
           <Button small onClick={() => setSetup(true)}>
@@ -270,8 +276,7 @@ function DataSources({ s, setS, gsc, setGsc, busy, run, save }: ReportSettings &
                     setGsc(await api.gscSetClient(client.id, client.secret));
                     if (!s.search_console) setS(await api.saveAppSettings({ ...s, search_console: true }));
                     setSetup(false);
-                    setGsc(await api.gscConnect());
-                  }, "Connected to Search Console.")
+                  }).then((ok) => void (ok && connectGoogle()))
                 }
               >
                 Save and connect

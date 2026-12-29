@@ -786,7 +786,7 @@ export default function App({ open: opened }: { open?: Open }) {
       )}
       {adding && (
         <AddSite
-          key={adding.first?.id}
+          key={(adding.again ?? adding.first)?.id}
           again={adding.again}
           first={adding.first}
           use={adding.use}

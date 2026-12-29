@@ -109,6 +109,7 @@ export function AddSite({ again, first, use, onClose, onDone }: Props) {
         : again
           ? await api.signInAgain(again.id, username, password)
           : await api.addBasic(url, username, password, folder);
+      open.current = false;
       onDone(site);
     } catch (e) {
       if (!counts()) return;
@@ -131,8 +132,16 @@ export function AddSite({ again, first, use, onClose, onDone }: Props) {
     }
   }, []);
 
+  // Closed, or another site's sign-in takes its place: nothing here waits for the browser any more.
+  const open = useRef(false);
+  open.current = busy === "browser";
+  const cancel = () => {
+    if (open.current) api.cancelSignIn().catch(() => {});
+    open.current = false;
+  };
+  useEffect(() => cancel, []);
   const close = () => {
-    if (busy === "browser") api.cancelSignIn();
+    cancel();
     onClose();
   };
 

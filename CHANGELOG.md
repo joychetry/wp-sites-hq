@@ -105,6 +105,9 @@ All notable changes to WP Sites HQ. The format follows
 - Overview, Sites, the sidebar and Monitoring could disagree about whether a site was down. They now show the same check.
 - The number beside Monitoring in the sidebar counted sites outside the group being shown.
 - A site that went down before the app was closed was announced again at the next start.
+- Leaving **Agent access** or Settings while a sign-in waited in the browser made the app forget that it waits. It now still waits when you come back, with its buttons, and says how the sign-in ended wherever you are.
+- Closing the dialog of a sign-in by going to another site's ends the first one, so it can't finish unseen.
+- With the AppImage, a browser or file manager opened from the app got the app's own library and theme settings, and could look wrong or not start. It now gets yours.
 
 ## [0.7.2] - 2026-12-27
 
