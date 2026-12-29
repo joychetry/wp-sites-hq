@@ -625,7 +625,7 @@ function ScheduleForm({ s, channels, failed, onRetry, onClose, onSettings }: { s
         <p className="rp-kept">
           {"{client}, {month} and {business} are filled in. "}
           {example && <>The subject reads &ldquo;{filled(mail.subject, s, example)}&rdquo;. </>}
-          {!s.business && "Your business has no name yet, so {business} stays empty. Give it one in Settings."}
+          {!s.business && "Your business has no name yet, so {business} stays empty. Give it one under Reports: open a client’s report, then Branding."}
         </p>
       </div>
     </Sheet>

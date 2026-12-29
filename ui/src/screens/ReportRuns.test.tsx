@@ -268,6 +268,12 @@ test("a word in braces that means nothing is a mistake while it is typed", async
   expect(save).toBeEnabled();
 });
 
+test("without a business name it says where to give it one", async () => {
+  core({ schedules_list: [plan({ business: "" })] });
+  const sheet = await open();
+  expect(sheet.getByText(/Give it one under Reports: open a client’s report, then Branding\./)).toBeInTheDocument();
+});
+
 test("without an email account it says to add one, and day 1 isn't before 06:00", async () => {
   core({ channels_list: [], runs_list: [run()] });
   page();
