@@ -35,6 +35,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0023_report_schedules.sql"),
     include_str!("../migrations/0024_pictures.sql"),
     include_str!("../migrations/0025_uptime_index.sql"),
+    include_str!("../migrations/0026_restore_cache.sql"),
 ];
 
 /// Schema version this build writes.
@@ -567,6 +568,34 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_said_of_the_caches_of_older_restores() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("monks.db");
+        old_version(&path, 25, |c| {
+            c.execute_batch(
+                "INSERT INTO sites (id, url, name, mode, api_url) VALUES (1, 'https://a.test', 'A', 'basic', 'x');
+                 INSERT INTO restores (id, backup_at, site_id, what, work, started_at, switched_at, state, message)
+                 VALUES (3, 10, 1, 'everything', 'w', 20, 30, 'kept', 'said');",
+            )
+            .unwrap();
+        });
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        let c = store.conn();
+        let row: String = c
+            .query_row(
+                "SELECT concat_ws('|', id, work, switched_at, state, message, cache) FROM restores",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(row, "3|w|30|kept|said|");
+        c.execute("UPDATE restores SET cache = 'failed'", [])
+            .unwrap();
+        assert!(c.execute("UPDATE restores SET cache = 'else'", []).is_err());
+    }
+
+    #[test]
     fn restores_of_an_older_app_stay_as_they_were() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("monks.db");
@@ -586,16 +615,16 @@ mod tests {
         let c = store.conn();
         let row = |id: i64| -> String {
             let sql = "SELECT concat_ws('|', backup_at, site_id, what, config, work, step, state, address, expires_at, started_at,
-                              switched_at, ifnull(ended_at, '-'), well, reach, message, waits, hand) FROM restores WHERE id = ?1";
+                              switched_at, ifnull(ended_at, '-'), well, reach, message, waits, hand, cache) FROM restores WHERE id = ?1";
             c.query_row(sql, [id], |r| r.get(0)).unwrap()
         };
         assert_eq!(
             row(4),
-            "10|1|files|1|w|check|ready|https://a.test/x.php|99|20|30|-|1|0|said||"
+            "10|1|files|1|w|check|ready|https://a.test/x.php|99|20|30|-|1|0|said|||"
         );
         assert_eq!(
             row(7),
-            "11|1|database|0|v|discard|undone||0|21|31|41|0|1|||"
+            "11|1|database|0|v|discard|undone||0|21|31|41|0|1||||"
         );
         let add = |site: i64, state: &str, waits: &str| {
             c.execute(

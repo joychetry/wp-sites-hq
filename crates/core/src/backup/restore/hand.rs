@@ -1034,6 +1034,9 @@ impl Run {
         let opened = self.hand().opened;
         self.step(how, 0)?;
         self.ask.quick = !opened;
+        if opened {
+            self.clear().await?;
+        }
         let core = self.core().clone();
         let mut said = vec![];
         let over = self.row.expires_at().max(self.row.started_at + DAY) - BEFORE_END;

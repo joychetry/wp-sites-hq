@@ -1005,7 +1005,7 @@ async fn revoke(Ax(s): Ax<Shared>, Form(f): Form<HashMap<String, String>>) -> Re
 async fn home(Ax(s): Ax<Shared>, Query(q): Query<HashMap<String, String>>) -> Response {
     held(&s, "home").await;
     let mut s = s.lock().unwrap();
-    if s.backup.as_ref().is_some_and(|b| b.maintenance) {
+    if s.backup.as_ref().is_some_and(|b| b.closed()) {
         return (StatusCode::SERVICE_UNAVAILABLE, "Briefly unavailable").into_response();
     }
     if q.contains_key("feed") {
@@ -1164,7 +1164,7 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, sent: String) -> Response {
     };
     held(&s, req["params"]["name"].as_str().unwrap_or_default()).await;
     let mut s = s.lock().unwrap();
-    if s.backup.as_ref().is_some_and(|b| b.maintenance) {
+    if s.backup.as_ref().is_some_and(|b| b.closed()) {
         return (StatusCode::SERVICE_UNAVAILABLE, "Briefly unavailable").into_response();
     }
     if s.php_fatal {

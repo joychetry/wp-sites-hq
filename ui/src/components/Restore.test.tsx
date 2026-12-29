@@ -20,7 +20,7 @@ const backup = (over: Partial<Backup> = {}): Backup => ({
 });
 const restore = (over: Partial<Restore> = {}): Restore => ({
   id: 3, backup_id: 5, backup_at: NOW - 60, site_id: 1, site_name: "Shop", site_url: "https://shop.test", what: "everything", step: "send", state: "running", until: NOW + 86000, started_at: NOW,
-  switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: "", hand: null, signed_out: false, busy: null, ...over,
+  switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: "", hand: null, cache: "cleared", signed_out: false, busy: null, ...over,
 });
 const busy = (doing: string, over = {}) => ({ doing, done: 42, total: 100, message: "", stopping: false, ...over });
 const GAINED: Gained = { posts: 0, media: 0, changed: 0, comments: 12, orders: 3, users: 0, admins: [] };
@@ -288,6 +288,28 @@ test("what couldn't be counted is said, not hidden", async () => {
   const d = await strip(restore({ step: "check", state: "ready" }));
   press(d, "Undo the restore");
   expect(await within(d).findByText(/couldn’t count what is new/)).toBeInTheDocument();
+});
+
+test("an object cache that wasn't cleared is a warning, and pages kept elsewhere are not", async () => {
+  const ready = restore({ step: "check", state: "ready", cache: "failed", switched_at: NOW });
+  const d = await strip(ready);
+  const says = /people who were removed may still get in.*Clear the object cache in the site's caching plugin, or ask your host to\./;
+  expect(within(d).getByText(says).closest(".callout")).toHaveClass("warning");
+  expect(within(d).getByText(/a CDN keeps copies of pages/).closest(".callout")).toBeNull();
+  await now([{ ...ready, state: "undone", ended_at: NOW }]);
+  const toast = await screen.findByText(/^Shop is back as it was before the restore\./);
+  expect(toast).toHaveTextContent(says);
+  expect(toast).toHaveTextContent(/a CDN keeps copies of pages/);
+
+  const of = (over: Partial<Restore>) => restoreSaid({ ...ready, ...over });
+  expect(of({ state: "kept" })).toMatchObject({ tone: "warning", detail: expect.stringMatching(says) });
+  for (const cache of ["", "cleared", "nothing"] as const) {
+    expect(of({ cache })).toMatchObject({ tone: "ok", detail: expect.not.stringMatching(says) });
+    expect(of({ cache, state: "kept" })).toMatchObject({ tone: "ok", detail: "" });
+    expect(of({ cache, state: "undone" }).tone).toBe("ok");
+  }
+  // The database wasn't touched, so nobody comes back.
+  expect(of({ what: "files" }).tone).toBe("ok");
 });
 
 test("one that fails says why, in its dialog or else as a message", async () => {

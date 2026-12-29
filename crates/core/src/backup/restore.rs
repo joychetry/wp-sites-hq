@@ -13,6 +13,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -67,6 +68,13 @@ const UNDO_LATER: &str = "WordPress or a plugin is being updated on the site rig
 const DAMAGED: &str =
     "The backup doesn't read back from this computer's disk. Check it under Backups.";
 const UNTOUCHED: &str = "Nothing was changed on the site.";
+/// The restore file leaves a site closed for a minute at most once everything is in its place.
+const OPENS: Duration = if cfg!(test) {
+    Duration::from_millis(400)
+} else {
+    Duration::from_secs(65)
+};
+const NOT_CLEARED: &str = "The site's object cache couldn't be cleared, so people who were removed may still get in, and old settings may come back. Clear the object cache in the site's caching plugin, or ask your host to.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -218,6 +226,8 @@ pub struct Restore {
     pub waits: String,
     /// It goes through a file that a person puts on the site.
     pub hand: Option<Hand>,
+    /// What became of the site's object cache: cleared, nothing (to clear), failed. Empty: not known.
+    pub cache: String,
     /// The app has to sign in to the site again.
     pub signed_out: bool,
     /// While it runs.
@@ -225,6 +235,11 @@ pub struct Restore {
 }
 
 impl Restore {
+    /// The object cache may still hold what the other database had. Files alone change nothing of what it holds.
+    fn not_cleared(&self) -> bool {
+        self.cache == "failed" && self.what != "files"
+    }
+
     fn expires_at(&self) -> i64 {
         self.until + BEFORE_END
     }
@@ -239,7 +254,7 @@ impl Restore {
 }
 
 const COLUMNS: &str = "r.id, r.backup_id, r.backup_at, r.site_id, s.name, s.url, r.what, r.config, r.work, r.step, r.state, r.address, \
-     r.expires_at, r.started_at, r.switched_at, r.ended_at, r.message, r.well, r.reach, r.waits, r.hand, s.sign_in_again";
+     r.expires_at, r.started_at, r.switched_at, r.ended_at, r.message, r.well, r.reach, r.waits, r.hand, s.sign_in_again, r.cache";
 
 fn restore(r: &Row) -> rusqlite::Result<Restore> {
     Ok(Restore {
@@ -265,6 +280,7 @@ fn restore(r: &Row) -> rusqlite::Result<Restore> {
         waits: r.get(19)?,
         hand: serde_json::from_str(&r.get::<_, String>(20)?).ok(),
         signed_out: r.get(21)?,
+        cache: r.get(22)?,
         busy: None,
     })
 }
@@ -685,7 +701,11 @@ impl Core {
             "discarded" => ("Discarded a restore", Outcome::Done),
             _ => ("Restored a backup", Outcome::Failed),
         };
-        self.record(Actor::Human, Some(r.site_id), what, outcome, message);
+        let mut said = message.to_owned();
+        if r.not_cleared() && matches!(state, "kept" | "undone") {
+            said = format!("{message} {NOT_CLEARED}").trim_start().into();
+        }
+        self.record(Actor::Human, Some(r.site_id), what, outcome, &said);
         self.backups_changed();
         Ok(())
     }
@@ -758,6 +778,31 @@ const STAYS: [&str; 4] = ["other_site", "other_backups", "kept_versions", "resto
 /// Never part of a restore: the site's maintenance page is.
 const NEVER: &str = ".maintenance";
 const CONFIG: &str = "wp-config.php";
+
+/// What SQLite Object Cache keeps in wp-content, in a backup from before the plugin left it out. It belongs to another database.
+fn is_cache(list: &List, root: &str, path: &str) -> bool {
+    let content = list.layout["folders"]["content"].as_str();
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let there = match root {
+        "content" => dir.is_empty(),
+        _ => dir == content.unwrap_or("wp-content"),
+    };
+    let rest = name.strip_prefix(".ht.object-cache").unwrap_or_default();
+    // Exactly the names the plugin leaves out: ".ht.object-cache.sqlite", with a word of the site before ".sqlite" or not.
+    let word = ["", "-wal", "-wal2", "-shm", "-journal"]
+        .iter()
+        .find_map(|end| rest.strip_suffix(end)?.strip_suffix(".sqlite"));
+    let plain = |w: &str| {
+        w.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+    };
+    there
+        && word.is_some_and(|w| {
+            w.is_empty()
+                || w.strip_prefix('.')
+                    .is_some_and(|w| !w.is_empty() && plain(w))
+        })
+}
 
 /// What becomes of the site's wp-config.php.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -874,7 +919,10 @@ fn plan(list: &List, now: &Listing, config: Config) -> (Vec<Line>, Vec<Line>) {
             .enumerate()
             .filter(|(_, f)| f.root == root)
         {
-            if f.path == NEVER || (f.path == CONFIG && config == Config::Stays) {
+            if f.path == NEVER
+                || (f.path == CONFIG && config == Config::Stays)
+                || is_cache(list, root, &f.path)
+            {
                 continue;
             }
             let same = there
@@ -1109,6 +1157,8 @@ struct Run {
     outside: Vec<String>,
     /// The file on the site couldn't delete itself.
     file_left: bool,
+    /// Everything is in its place and only the object cache is left: so often the site gave no answer since.
+    turned: Option<u32>,
 }
 
 impl Run {
@@ -1127,6 +1177,7 @@ impl Run {
             stay: watch::channel(false).0,
             outside: vec![],
             file_left: false,
+            turned: None,
         }
     }
 
@@ -1359,6 +1410,15 @@ impl Run {
         Ok((got, began))
     }
 
+    fn written(&self, body: &Value) -> String {
+        match self.typed() {
+            Some(t) if body["typed"].is_null() => {
+                with(body.clone(), json!({ "typed": t })).to_string()
+            }
+            _ => body.to_string(),
+        }
+    }
+
     /// One request to the file. `None`: ask again, perhaps for less.
     async fn try_door(&mut self, body: &Value) -> Go<Option<Result<Value, No>>> {
         self.ask.go()?;
@@ -1371,13 +1431,7 @@ impl Run {
             return Ok(None);
         }
         let cleaning = matches!(self.row.step.as_str(), "keep" | "discard");
-        let bytes = match self.typed() {
-            Some(t) if body["typed"].is_null() => {
-                with(body.clone(), json!({ "typed": t })).to_string()
-            }
-            _ => body.to_string(),
-        };
-        let (got, began) = self.knock(bytes).await?;
+        let (got, began) = self.knock(self.written(body)).await?;
         let why = match got {
             Err(e) => {
                 // What is left there goes away by itself, so cleaning up waits for nothing.
@@ -1385,6 +1439,10 @@ impl Run {
                     return Ok(None);
                 }
                 e.message.to_owned()
+            }
+            // The rules that came in shut the file. Whether Undo works is looked at next.
+            Ok(reply) if self.turned.is_some() && matches!(reply.status, 403 | 404) => {
+                return self.opens_itself().await;
             }
             Ok(reply) if reply.status == 404 => {
                 if self.by_hand() {
@@ -1435,10 +1493,23 @@ impl Run {
             },
         };
         self.lost = true;
+        if let Some(n) = &mut self.turned {
+            *n += 1;
+            if *n >= 4 {
+                return self.opens_itself().await;
+            }
+        }
         self.ask.failed(&why)?;
         self.size = (self.size / 2).max(LEAST.min(self.most));
         self.ask.wait().await?;
         Ok(None)
+    }
+
+    /// Nobody can be asked to open the site, so it is given the time after which WordPress does.
+    async fn opens_itself(&mut self) -> Go<Option<Result<Value, No>>> {
+        self.ask.answered();
+        self.ask.sleep(OPENS).await?;
+        Ok(Some(Ok(json!({ "done": true, "cache": "failed" }))))
     }
 
     async fn door(&mut self, body: Value) -> Go<Result<Value, No>> {
@@ -1875,11 +1946,16 @@ impl Run {
 
     /// Ask for a step until it is done.
     async fn until_done(&mut self, what: &str) -> Go<Result<(), No>> {
+        self.turned = None;
         loop {
             match self.door(json!({ "do": what })).await? {
                 Err(no) => return Ok(Err(no)),
                 Ok(v) if v["done"] == true => {
                     self.file_left = v["file_left"] == true;
+                    if matches!(what, "switch" | "undo") {
+                        self.cached(v["cache"].as_str().unwrap_or_default())?;
+                    }
+                    self.turned = None;
                     return Ok(Ok(()));
                 }
                 // PHP may still ask for a file that goes now, until it has read its settings again.
@@ -1888,16 +1964,43 @@ impl Run {
                         b.message = "The site is done. What isn't needed any more is deleted in a few minutes.".into();
                     });
                     let wait = v["wait"].as_u64().unwrap_or(0).min(30);
-                    let wait = std::time::Duration::from_secs(if cfg!(test) { 0 } else { wait });
+                    let wait = Duration::from_secs(if cfg!(test) { 0 } else { wait });
                     self.ask.sleep(wait).await?;
                 }
                 Ok(v) => {
+                    if v["phase"] == "S" || v["phase"] == "U" {
+                        self.turned.get_or_insert(0);
+                    }
                     let of = |k: &str| v[k].as_u64().unwrap_or(0);
                     self.core()
                         .backup_at(self.ask.id(), |b| (b.done, b.total) = (of("at"), of("of")));
                 }
             }
         }
+    }
+
+    /// Written down with the restore. An older file on the site says nothing of it.
+    fn cached(&mut self, said: &str) -> Go<()> {
+        self.row.cache = match said {
+            "cleared" | "nothing" | "failed" => said.into(),
+            _ => String::new(),
+        };
+        Ok(self.save("cache = ?2", &self.row.cache)?)
+    }
+
+    /// The object cache once more before the file goes: nobody else does it on a site where our plugin isn't active. It is
+    /// asked once, and nothing it says stops what a person wants.
+    async fn clear(&mut self) -> Go<()> {
+        if self.row.what == "files" || self.row.switched_at.is_none() || self.row.address.is_empty()
+        {
+            return Ok(());
+        }
+        let (got, _) = self.knock(self.written(&json!({ "do": "clear" }))).await?;
+        let said = got.ok().and_then(|r| r.json::<Value>());
+        if self.row.cache == "failed" && said.is_some_and(|v| v["cache"] == "cleared") {
+            self.cached("cleared")?;
+        }
+        Ok(())
     }
 
     /// It went away under a site that was half switched, or switched and never undone: the site did that, a day later.
@@ -1936,6 +2039,7 @@ impl Run {
                 params![self.row.id, now],
             )
         })?;
+        self.row.switched_at.get_or_insert(now);
         self.ask.could_die()?;
         self.check().await
     }
@@ -1996,16 +2100,22 @@ impl Run {
             )
         })?;
         self.save("state = 'ready', message = ?2", &message)?;
+        let undo = match (well, reach) {
+            (true, _) => "It can be undone for 24 hours.",
+            (_, true) => "It stays open until it is kept or undone.",
+            _ => UNREACHED,
+        };
+        let not = self.row.not_cleared().then_some(NOT_CLEARED);
         core.record(
             Actor::Human,
             Some(site.id),
             "Restored a backup",
             Outcome::Done,
-            match (well, reach) {
-                (true, _) => "It can be undone for 24 hours.",
-                (_, true) => "It stays open until it is kept or undone.",
-                _ => UNREACHED,
-            },
+            &[Some(undo), not]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" "),
         );
         Ok(())
     }
@@ -2077,6 +2187,7 @@ impl Run {
                 params![self.row.id, now],
             )
         })?;
+        self.row.switched_at.get_or_insert(now);
         self.step("discard", 0)?;
         let _ = look_at_site(self.core().clone(), self.row.site_id).await;
         self.clean("discard", "undone").await
@@ -2097,6 +2208,7 @@ impl Run {
         }
         self.on_its_way();
         self.step(how, 0)?;
+        self.clear().await?;
         let gone = if how == "keep" {
             // It is kept when the site says so. Until then its secret stays, to ask again.
             match self.until_done(how).await {
@@ -2298,6 +2410,37 @@ mod tests {
         // And it covers what is in it when it goes.
         let out = changes(&[], &[&format!("b64:{inner}/"), &outer], &[]);
         assert_eq!(out, [format!("gone {}", outer.trim_end_matches('/'))]);
+    }
+
+    #[test]
+    fn an_older_backup_does_not_bring_back_what_an_object_cache_kept() {
+        let had = [
+            "wp-content/.ht.object-cache.sqlite",
+            "wp-content/.ht.object-cache.my-site_2.sqlite",
+            "wp-content/.ht.object-cache.x.sqlite-wal",
+            "wp-content/.ht.object-cache.sqlite-journal",
+            // Not its names, or not its folder: a person has to see these.
+            "wp-content/.ht.object-cache.php",
+            "wp-content/.ht.object-cache..sqlite",
+            "wp-content/.ht.object-cache.a.b.sqlite",
+            "wp-content/.ht.object-cache.sqlite.php",
+            "wp-content/x/.ht.object-cache.sqlite",
+            ".ht.object-cache.sqlite",
+        ];
+        let want: Vec<_> = had[4..].iter().map(|p| format!("file {p}")).collect();
+        assert_eq!(changes(&had, &[], &[]), want);
+        let list = |content: &str| List {
+            layout: json!({ "folders": { "content": content } }),
+            ..Default::default()
+        };
+        let name = ".ht.object-cache.sqlite";
+        assert!(is_cache(&list("app"), "wordpress", &format!("app/{name}")));
+        assert!(!is_cache(
+            &list("app"),
+            "wordpress",
+            &format!("wp-content/{name}")
+        ));
+        assert!(is_cache(&list("../app"), "content", name));
     }
 
     #[test]

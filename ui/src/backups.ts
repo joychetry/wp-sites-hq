@@ -166,10 +166,17 @@ export function gainedWords(g: Gained): string {
   return all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}` : (all[0] ?? "");
 }
 
+const NOT_CLEARED = "The site's object cache couldn't be cleared, so people who were removed may still get in, and old settings may come back. Clear the object cache in the site's caching plugin, or ask your host to.";
+/** For every site that was just switched. Not a warning: nobody can know from here whether anything keeps its pages. */
+export const KEPT_PAGES = "If your host or a CDN keeps copies of pages, visitors may see older ones for a while. You can clear those there.";
+
 /** Where a restore is, for the strip, the list and its dialog. */
 export function restoreSaid(r: Restore): { tone: Tone | "info"; title: string; detail: string; pct: number | null } {
   const b = r.busy;
   const name = r.site_name;
+  // Files alone change nothing of what an object cache holds.
+  const not = r.cache === "failed" && r.what !== "files" ? NOT_CLEARED : "";
+  const words = (...all: string[]) => all.filter(Boolean).join(" ");
   const pct = b && b.total > 0 ? Math.min(99, Math.floor((b.done / b.total) * 100)) : null;
   if (b || r.state === "running") {
     const back = r.step === "undo" || (r.step === "discard" && r.switched_at != null);
@@ -180,7 +187,7 @@ export function restoreSaid(r: Restore): { tone: Tone | "info"; title: string; d
   switch (r.state) {
     case "ready": {
       const end = r.well ? `You can undo it until ${until(r.until)}.` : "It stays open until you keep it or undo it. What was there before takes room on the site until then.";
-      return { tone: r.message ? "warning" : "ok", title: `${name} is restored. Have a look at it.`, detail: [r.message, end].filter(Boolean).join(" "), pct: null };
+      return { tone: r.message || not ? "warning" : "ok", title: `${name} is restored. Have a look at it.`, detail: words(r.message, not, end), pct: null };
     }
     case "stopped": {
       const why = r.message ? `${r.message} ` : "";
@@ -199,11 +206,11 @@ export function restoreSaid(r: Restore): { tone: Tone | "info"; title: string; d
       return { tone: "warning", title, detail: r.message || detail, pct: null };
     }
     case "kept":
-      return { tone: "ok", title: `${name} stays as it was restored.`, detail: r.message, pct: null };
+      return { tone: r.message || not ? "warning" : "ok", title: `${name} stays as it was restored.`, detail: words(r.message, not), pct: null };
     case "undone":
-      return { tone: "ok", title: `${name} is back as it was before the restore.`, detail: r.message, pct: null };
+      return { tone: r.message || not ? "warning" : "ok", title: `${name} is back as it was before the restore.`, detail: words(r.message, not, KEPT_PAGES), pct: null };
     case "discarded":
-      return { tone: "ok", title: `The restore of ${name} was discarded. The site is as it was.`, detail: r.message, pct: null };
+      return { tone: r.message ? "warning" : "ok", title: `The restore of ${name} was discarded. The site is as it was.`, detail: r.message, pct: null };
     default:
       return { tone: "danger", title: `${name} wasn't restored.`, detail: r.message, pct: null };
   }

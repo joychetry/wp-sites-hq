@@ -3,8 +3,8 @@
 // The strip over every page is the reminder of one that isn't finished, also after a start.
 import "../styles/screens/restore.css";
 import { useEffect, useRef, useState } from "react";
-import { api, useRestores, type Backup, type Gained, type Restore, type RestoreLook, type RestoreWhat, type Site } from "../api";
-import { gainedWords, restoreSaid, until, untouched, when } from "../backups";
+import { api, useRestores, type Backup, type Gained, type Restore, type RestoreLook, type RestoreWhat, type Site, type Tone } from "../api";
+import { gainedWords, KEPT_PAGES, restoreSaid, until, untouched, when } from "../backups";
 import { askSignIn, Progress, Skeleton, toast } from "./feedback";
 import { Guide, WaitingSheet } from "./RestoreByHand";
 import { Sheet } from "./Sheet";
@@ -59,8 +59,7 @@ export function RestoreStrip() {
 
 function sayEnd(r: Restore) {
   const s = restoreSaid(r);
-  const bad = r.state === "failed";
-  toast([s.title, s.detail].filter(Boolean).join(" "), { tone: bad ? "danger" : r.message ? "warning" : "ok", stay: bad || !!r.message });
+  toast([s.title, s.detail].filter(Boolean).join(" "), { tone: s.tone as Tone, stay: s.tone !== "ok" });
 }
 
 /** Restore one backup: what of it, then the site's name, then how it goes. */
@@ -548,6 +547,7 @@ export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClos
             </Button>
           </div>
         )}
+        {ready && !ask && <p className="dim-2">{KEPT_PAGES}</p>}
         {ready && !ask && (
           <p className="dim-2">
             <b>Keep it</b> deletes what was there before the restore. After that it can&rsquo;t be undone{files ? "" : ", and what was new or changed since the backup is lost for good"}. {r.well ? `If you do nothing, it is kept at ${until(r.until)}.` : "It isn't kept by itself, because something may be wrong."} Updates of this site wait until then.

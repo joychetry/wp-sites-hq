@@ -50,7 +50,12 @@ Updates for WP Sites HQ), so staying current is one click.
   and sends it to the site's own address over https (http on local addresses) and nowhere else. To anything else the
   file is a page that doesn't exist, and after 20 wrong tries it closes. It writes only
   into a folder and tables of its own until the switch, never follows links, and runs no
-  code or SQL from outside other than the tables and rows of the backup. It and all it made are gone
+  code or SQL from outside other than the tables and rows of the backup. In one step, after the
+  switch or an undo, it runs code of the site itself: it loads WordPress with `wp-config.php` and the
+  site's object cache, without plugins and themes, to clear that cache. The next visit would run
+  that same code, as the same user of the server, so nobody gains anything by it, also when the
+  backup is of a site that was broken into. Before that, the secret is taken out of what the code can
+  read of the request. It and all it made are gone
   when the restore is kept, undone or discarded. By itself that happens after 24 hours, but
   only if nothing was switched, or if the app found the site well afterwards. Otherwise the
   file, which still answers only to the secret, and the old copy stay until a person decides.

@@ -368,6 +368,8 @@ export type Restore = {
   waits: "" | "upload" | "confirm" | "login";
   /** It goes through a file a person puts into `base`. config_up: wp-config.php is one folder further up. path: its copy here. */
   hand: { base: string; config_up: boolean; file: string; path: string; database: DbChosen | null } | null;
+  /** What became of the site's object cache at the last switch or undo. Empty: not known. */
+  cache: "" | "cleared" | "nothing" | "failed";
   /** WP Sites HQ has to sign in to the site again. */
   signed_out: boolean;
   /** While it runs; doing is its step. */

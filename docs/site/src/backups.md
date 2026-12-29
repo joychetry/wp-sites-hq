@@ -79,7 +79,8 @@ Open a site under **Backups** and choose **Restore** beside a complete backup.
 2. **The site's name.** Type it, so the wrong site isn't restored by a slip.
 3. **The restore.** The app compares the site with the backup and sends only what is
    different. All of that waits beside the site, which goes on running. Then the site is
-   switched: visitors see a maintenance page while files and tables change places.
+   switched: visitors see a maintenance page while files and tables change places. Before it
+   goes, the site's object cache is cleared, so nothing from before comes back from there.
 4. **Have a look.** Open the site and see if it is what you wanted. The app has loaded the
    home page and checked that Undo can be reached. Then choose:
    - **Keep it** deletes what was there before the restore. What was new or changed
@@ -96,6 +97,11 @@ Open a site under **Backups** and choose **Restore** beside a complete backup.
 If the home page didn't load after the restore, or Undo couldn't be reached, nothing is
 kept by itself. The restore stays open until you decide, and **Check again** looks once
 more. What was there before stays on the site until then, and takes room there.
+
+If the object cache couldn't be cleared, the app says so. Then people you removed may still get
+in, and old settings may come back: clear it in the site's caching plugin, or ask your host to. If
+your host or a CDN keeps copies of pages, visitors may see older ones for a while. Clear those
+there too, after a restore and after undoing one.
 
 Restoring everything also removes files that aren't in the backup, such as ones an
 attacker left. `wp-config.php` on the site stays as it is, unless you ask for the one in the

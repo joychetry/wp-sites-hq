@@ -17,7 +17,7 @@ const FILE = "wpshq-restore-0123456789abcdef0123456789abcdef.php";
 const HAND = { base: "https://shop.test/wp", config_up: false, file: FILE, path: `/home/you/Downloads/${FILE}`, database: null };
 const waits = (what: Restore["waits"], over: Partial<Restore> = {}): Restore => ({
   id: 3, backup_id: 5, backup_at: NOW - 60, site_id: 1, site_name: "Shop", site_url: "https://shop.test", what: "everything", step: "begin", state: "waiting", until: NOW + 86000, started_at: NOW,
-  switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: what, hand: HAND, signed_out: true, busy: null, ...over,
+  switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: what, hand: HAND, cache: "cleared", signed_out: true, busy: null, ...over,
 });
 const DB = { name: "shop", host: "localhost", user: "shop", opens: true, tables: 12, why: "" };
 const FOUND: HandLook = {

@@ -205,11 +205,16 @@ async fn a_site_that_is_down_comes_back_through_a_file() {
     // Again, to keep it.
     let h = Hand::new(&t).await;
     h.upload().await;
+    t.s.fake(|f| f.cache = "dies");
     h.agree().await;
+    assert_eq!(h.row().cache, "failed");
+    t.s.fake(|f| f.cache = "cleared");
     h.done(Core::keep_restore).await;
     h.is("keep", "kept", "");
+    assert_eq!(h.row().cache, "cleared");
     t.is(&t.good, "kept");
     t.nothing_left();
+    t.s.fake(|f| assert!(f.knocks.ends_with(&["clear".into(), "keep".into()])));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -3,8 +3,8 @@
  * WP Sites HQ connector: the restore file.
  *
  * restore-begin (begin.php) writes a copy of this file into the site's WordPress folder with the three values below filled
- * in and without the guard. The copy runs without WordPress and includes nothing: a restore replaces WordPress itself. It
- * answers the WP Sites HQ app alone, which knows a secret this file only has the hash of. To everybody else it is not there.
+ * in and without the guard. The copy runs without WordPress: a restore replaces WordPress itself. It answers the WP Sites HQ
+ * app alone, which knows a secret this file only has the hash of. To everybody else it is not there.
  *
  * Until "switch" nothing of the site changes: files wait as .part files in the working folder, rows in tables of their own.
  * The switch only renames, and keeps what was there, so "undo" is the same steps backwards. What is where on the disk and in
@@ -15,6 +15,12 @@
  * wp-load.php is or was; wp-config.php can be one folder up. Then it works with nothing else there: no WordPress, no
  * wp-content, no tables. WPSHQ_RESTORE_HAND says what the site was like. That comes from a backup, so maybe from a site that
  * was broken into, and is checked value by value (wpshq_restore_hand()).
+ *
+ * One step runs code of the site, and nothing else here does: what an object cache keeps belongs to the other database after a
+ * switch, and only the site's own wp-config.php and object-cache.php know where it is. So before the site opens, and once more
+ * before the restore ends, a request of its own loads WordPress as far as its cache (wpshq_restore_clears()). That gives nobody
+ * more than the next visit does: the same files run then, as the same user of the server. By then the secret is gone from the
+ * request's variables, nothing they print gets into the answer, and if they crash or never end, the site opens without them.
  *
  * Inside WordPress this file only defines functions: the path and database rules here are the ones for reading, too.
  *
@@ -89,6 +95,9 @@ function wpshq_backup_left_out( $full, $is_dir, $places ) {
 	if ( ! $is_dir ) {
 		if ( 'error_log' === $name || 'debug.log' === $name ) {
 			return 'log';
+		}
+		if ( $in === $places['content'] && preg_match( '/^\.ht\.object-cache(\.[\w-]+)?\.sqlite(-(wal2?|shm|journal))?$/D', $name ) ) {
+			return 'cache'; // What SQLite Object Cache keeps. Exactly its names: whatever is left out isn't looked at by anybody.
 		}
 		return preg_match( '/^wpshq-restore-.*\.php$/sD', $name ) ? 'restore' : '';
 	}
@@ -872,13 +881,13 @@ function wpshq_restore_ends( $expires, $work ) {
  *
  * @param string $known SHA-256 of the secret; '' in the plugin's own copy.
  * @param int    $ends  When this file is to go.
+ * @return Closure|null What is left to do once the site's wp-load.php was loaded; null when the answer is out.
  */
 function wpshq_restore_door( $known, $ends ) {
 	error_reporting( 0 ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions, WordPress.PHP.DevelopmentFunctions, PluginCheck.CodeAnalysis.PHPErrorReporting -- a warning would show paths
 	ini_set( 'display_errors', '0' ); // phpcs:ignore WordPress.PHP.IniSet, Squiz.PHP.DiscouragedFunctions, PluginCheck.CodeAnalysis.PHPErrorReporting -- as above
 	ignore_user_abort( true ); // A step finishes even if the app goes away.
-	header( 'Cache-Control: no-store' );
-	header_remove( 'X-Powered-By' );
+	wpshq_restore_headers();
 	if ( '' === $known ) {
 		wpshq_restore_no();
 	}
@@ -913,9 +922,31 @@ function wpshq_restore_door( $known, $ends ) {
 	$body  = (int) ( $_SERVER['CONTENT_LENGTH'] ?? 0 ) > WPSHQ_RESTORE_BODY ? '' : (string) file_get_contents( 'php://input', false, null, 0, WPSHQ_RESTORE_BODY + 1 ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- there is no WordPress here, and it is cast to a number
 	$input = strlen( $body ) > WPSHQ_RESTORE_BODY ? null : json_decode( $body, true );
 	unset( $body );
+	$out = is_array( $input ) ? wpshq_restore_answer( $site, $input ) : array( 'error' => 'bad_request' );
+	if ( ( $out['then'] ?? null ) instanceof Closure ) {
+		return $out['then'];
+	}
+	wpshq_restore_say( $out );
+	return null;
+}
+
+/**
+ * The headers of every answer.
+ */
+function wpshq_restore_headers() {
+	header( 'Cache-Control: no-store' );
+	header_remove( 'X-Powered-By' );
+}
+
+/**
+ * Sends an answer.
+ *
+ * @param array $out Answer.
+ */
+function wpshq_restore_say( $out ) {
 	header( 'Content-Type: application/json' );
 	header( 'X-Content-Type-Options: nosniff' );
-	echo json_encode( is_array( $input ) ? wpshq_restore_answer( $site, $input ) : array( 'error' => 'bad_request' ), JSON_INVALID_UTF8_SUBSTITUTE ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+	echo json_encode( $out, JSON_INVALID_UTF8_SUBSTITUTE ); // phpcs:ignore WordPress.WP.AlternativeFunctions
 }
 
 /**
@@ -1050,6 +1081,7 @@ function wpshq_restore_answer( $site, $input ) {
 		'rows'    => 'wpshq_restore_rows',
 		'switch'  => 'wpshq_restore_switch',
 		'settle'  => 'wpshq_restore_settle',
+		'clear'   => 'wpshq_restore_clear',
 		'undo'    => 'wpshq_restore_undo',
 		'keep'    => 'wpshq_restore_keep',
 		'discard' => 'wpshq_restore_discard',
@@ -2377,15 +2409,16 @@ function wpshq_restore_mark( $c, $n, $letter ) {
 /**
  * WordPress' own maintenance page, which WordPress drops by itself after ten minutes. Only a page of this restore is removed.
  *
- * @param array $c  Context.
- * @param bool  $on On, or off.
+ * @param array $c       Context.
+ * @param bool  $on      On, or off.
+ * @param int   $seconds When WordPress is to drop it, if nobody comes back to take it away.
  * @throws WPSHQ_Restore_Stop When it can't be shown.
  */
-function wpshq_restore_maintenance( $c, $on ) {
+function wpshq_restore_maintenance( $c, $on, $seconds = 600 ) {
 	$file = $c['site']['roots']['wordpress'] . '/.maintenance';
 	$ours = wpshq_restore_mine( $c );
 	if ( $on ) {
-		if ( false === file_put_contents( $file, '<?php $upgrading = ' . time() . '; // ' . $ours . "\n", LOCK_EX ) ) {
+		if ( false === file_put_contents( $file, '<?php $upgrading = ' . ( time() - 600 + $seconds ) . '; // ' . $ours . "\n", LOCK_EX ) ) {
 			throw new WPSHQ_Restore_Stop( 'not_writable' );
 		}
 	} elseif ( str_contains( (string) @file_get_contents( $file ), $ours ) ) {
@@ -2842,7 +2875,8 @@ function wpshq_restore_undo( $c ) {
 }
 
 /**
- * The switch, in either direction: tables, then files; backwards files, then tables.
+ * The switch, in either direction: tables, then files; backwards files, then tables. With an object cache the site
+ * opens in the next request, wpshq_restore_settle(): this one still remembers the files that were there before.
  *
  * @param array $c    Context.
  * @param bool  $back Backwards.
@@ -2851,11 +2885,20 @@ function wpshq_restore_undo( $c ) {
 function wpshq_restore_go( $c, $back ) {
 	wpshq_restore_db( $c ); // Not a page of maintenance before it is known that the database answers.
 	$tables = wpshq_restore_tables( $c );
-	wpshq_restore_phase( $c, $back ? 'R' : 'F' );
-	if ( is_file( $c['work'] . '/good' ) ) {
-		unlink( $c['work'] . '/good' ); // Said of another switch.
+	$way    = $back ? 'R' : 'F';
+	if ( wpshq_restore_journal( $c )['phase'] !== $way ) {
+		foreach ( array( 'good', 'cache' ) as $said ) {
+			if ( is_file( $c['work'] . '/' . $said ) ) {
+				unlink( $c['work'] . '/' . $said ); // Said of another switch.
+			}
+		}
+		wpshq_restore_keep_note( $c, 'wait', (string) ( time() + 10 ) );
 	}
+	wpshq_restore_phase( $c, $way );
 	wpshq_restore_maintenance( $c, true );
+	if ( ! wpshq_restore_is_quiet( $c ) ) {
+		return wpshq_restore_so_far( $c );
+	}
 	if ( ! $back ) {
 		wpshq_restore_rename_tables( $c, $tables, false );
 	}
@@ -2865,8 +2908,119 @@ function wpshq_restore_go( $c, $back ) {
 	if ( $back ) {
 		wpshq_restore_rename_tables( $c, $tables, true );
 	}
+	if ( $tables ) {
+		wpshq_restore_page_cache( $c );
+	}
+	wpshq_restore_tell_connector( $c, $back );
+	if ( function_exists( 'opcache_reset' ) ) {
+		@opcache_reset(); // The next request is the first that may run a file of the site.
+	}
+	// The rules that came in may keep the next request from getting here. Then WordPress opens the site by itself.
+	wpshq_restore_maintenance( $c, true, 60 );
 	wpshq_restore_phase( $c, $back ? 'U' : 'S' );
-	return wpshq_restore_settle( $c );
+	return wpshq_restore_has_cache( $c ) ? wpshq_restore_so_far( $c ) : wpshq_restore_settle( $c );
+}
+
+/**
+ * Keeps a few words in the working folder.
+ *
+ * @param array  $c    Context.
+ * @param string $name File.
+ * @param string $text Words.
+ * @return bool
+ */
+function wpshq_restore_keep_note( $c, $name, $text ) {
+	return strlen( $text ) === @file_put_contents( $c['work'] . '/' . $name, $text );
+}
+
+/**
+ * Waits for requests that began before the maintenance page: at their end they may write what they read at their beginning,
+ * by then into the other database. Each has a connection to the database, and none begins while the site is closed. Ten
+ * seconds at most: other programs, or another site, can use the same database, and some connections never end.
+ *
+ * @param array $c Context.
+ * @return bool False when the time of this request is up.
+ */
+function wpshq_restore_is_quiet( $c ) {
+	$note  = $c['work'] . '/wait';
+	$until = (int) @file_get_contents( $note ); // None: it was waited already.
+	$free  = 0;
+	while ( time() < $until && $free < 2 ) { // Twice, because one may be about to open its connection.
+		if ( wpshq_restore_late( $c ) ) {
+			return false;
+		}
+		$free = 0 === wpshq_restore_visitors( $c['db'] ) ? $free + 1 : 0;
+		usleep( 100000 );
+	}
+	if ( is_file( $note ) ) {
+		unlink( $note );
+	}
+	return true;
+}
+
+/**
+ * How many others have the site's database open.
+ *
+ * @param mysqli $db Connection.
+ * @return int|null Null when the server doesn't say.
+ */
+function wpshq_restore_visitors( $db ) {
+	try {
+		$name = (string) wpshq_backup_query( $db, 'SELECT DATABASE()' )->fetch_row()[0];
+		$all  = wpshq_backup_query( $db, 'SHOW PROCESSLIST' )->fetch_all();
+	} catch ( RuntimeException $e ) {
+		return null;
+	}
+	return count( array_filter( $all, fn( $row ) => (int) $row[0] !== $db->thread_id && 0 === strcasecmp( (string) $row[3], $name ) ) );
+}
+
+/**
+ * Puts the folder with kept pages away: they show the other database. An empty one takes its place, and it goes with the
+ * working folder. What can't be done isn't: a kept page is no reason to stop a switch.
+ *
+ * @param array $c Context.
+ */
+function wpshq_restore_page_cache( $c ) {
+	$dir  = array_search( 'cache', $c['site']['places']['left_out'], true );
+	$new  = $c['work'] . '/pages.new'; // While it is there this isn't done.
+	$stat = is_string( $dir ) ? @lstat( $dir ) : false;
+	if ( '' === wpshq_restore_kind( $new ) ) {
+		$work = @lstat( $c['work'] );
+		if ( ! $stat || ! $work || 'dir' !== wpshq_backup_kind( $stat ) || $stat['dev'] !== $work['dev'] || ! array_diff( (array) @scandir( $dir ), array( '.', '..' ) ) || ! @mkdir( $new ) ) {
+			return;
+		}
+	}
+	if ( $stat ) {
+		@chmod( $new, $stat['mode'] & 07777 );
+		$i = 1;
+		while ( '' !== wpshq_restore_kind( $c['work'] . '/pages' . $i ) ) {
+			++$i;
+		}
+		if ( ! @rename( $dir, $c['work'] . '/pages' . $i ) ) {
+			@rmdir( $new );
+			return;
+		}
+	}
+	@rename( $new, $dir );
+	$i = 1;
+	while ( @chmod( $c['work'] . '/pages' . $i, 0 ) ) { // Some keep pages as PHP files, and no server is to run one of them here.
+		++$i;
+	}
+}
+
+/**
+ * Leaves a note for the connector, which clears the caches again: a request that outlasted the wait may have filled them.
+ *
+ * @param array $c    Context.
+ * @param bool  $back Backwards.
+ */
+function wpshq_restore_tell_connector( $c, $back ) {
+	$file = $c['site']['places']['content'] . '/wpshq-restore-done.php';
+	if ( $back && ! empty( $c['site']['hand'] ) && ! is_file( $c['site']['roots']['wordpress'] . '/wp-load.php' ) ) {
+		@unlink( $file ); // There is no WordPress again that would find it.
+	} elseif ( @file_put_contents( $file, "<?php\n// The site was switched to another database: the caches are cleared at the next request.\n" ) ) {
+		@touch( $file, time() );
+	}
 }
 
 /**
@@ -3344,29 +3498,174 @@ function wpshq_restore_free( $c, $n ) {
 }
 
 /**
- * Opens the site again. The connector clears the object cache at the next request, when it finds the file made here.
+ * Clears the object cache and opens the site again. The cache gets one try: if it ended a request, the site opens without.
  *
  * @param array $c Context.
- * @return array
+ * @return array done, and cache: cleared, nothing (to clear) or failed.
  * @throws WPSHQ_Restore_Stop When a switch is under way.
  */
 function wpshq_restore_settle( $c ) {
 	if ( ! in_array( wpshq_restore_journal( $c )['phase'], array( 'S', 'U' ), true ) ) {
 		throw new WPSHQ_Restore_Stop( 'not_switched' );
 	}
-	$file = $c['site']['places']['content'] . '/wpshq-restore-done.php';
-	if ( str_contains( (string) @file_get_contents( $c['site']['roots']['wordpress'] . '/.maintenance' ), wpshq_restore_mine( $c ) ) ) {
-		if ( 'U' === wpshq_restore_journal( $c )['phase'] && ! empty( $c['site']['hand'] ) && ! is_file( $c['site']['roots']['wordpress'] . '/wp-load.php' ) ) {
-			@unlink( $file ); // There is no WordPress again that would find it.
-		} else {
-			file_put_contents( $file, "<?php\n// The site was switched to another database: the caches are cleared at the next request.\n" );
-		}
-		if ( function_exists( 'opcache_reset' ) ) {
-			@opcache_reset();
+	$said = (string) @file_get_contents( $c['work'] . '/cache' );
+	if ( '' === $said ) {
+		$said = wpshq_restore_has_cache( $c ) ? 'begun ' . bin2hex( random_bytes( 8 ) ) : 'nothing';
+		if ( 'nothing' !== $said && wpshq_restore_keep_note( $c, 'cache', $said ) ) {
+			if ( ! wpshq_restore_someone_updates( $c ) ) {
+				wpshq_restore_maintenance( $c, true, 60 );
+			}
+			return array( 'then' => wpshq_restore_clears( $c, $said ) );
 		}
 	}
+	return wpshq_restore_opens( $c, str_starts_with( $said, 'begun' ) ? 'failed' : $said );
+}
+
+/**
+ * Takes the maintenance page away.
+ *
+ * @param array  $c    Context.
+ * @param string $said What became of the object cache.
+ * @return array
+ */
+function wpshq_restore_opens( $c, $said ) {
+	wpshq_restore_keep_note( $c, 'cache', $said );
 	wpshq_restore_maintenance( $c, false );
-	return array( 'done' => true );
+	return array(
+		'done'  => true,
+		'cache' => $said,
+	);
+}
+
+/**
+ * "clear": the object cache once more, while the site is open. For a site whose plugin doesn't do it.
+ *
+ * @param array $c Context.
+ * @return array As from wpshq_restore_settle().
+ * @throws WPSHQ_Restore_Stop When the site is not switched, or half.
+ */
+function wpshq_restore_clear( $c ) {
+	if ( ! in_array( wpshq_restore_journal( $c )['phase'], array( 'S', 'U' ), true ) ) {
+		throw new WPSHQ_Restore_Stop( 'not_switched' );
+	}
+	return wpshq_restore_has_cache( $c ) ? array( 'then' => wpshq_restore_clears( $c, '' ) ) : array(
+		'done'  => true,
+		'cache' => 'nothing',
+	);
+}
+
+/**
+ * Whether there is a WordPress that keeps an object cache between requests.
+ *
+ * @param array $c Context.
+ * @return bool
+ */
+function wpshq_restore_has_cache( $c ) {
+	$root   = $c['site']['roots']['wordpress'];
+	$around = dirname( $root );
+	clearstatcache( true );
+	// Where wp-load.php looks. Without one it would begin to set up a new site.
+	return ( is_file( $root . '/wp-config.php' ) || ( is_file( $around . '/wp-config.php' ) && ! is_file( $around . '/wp-settings.php' ) ) )
+		&& is_file( $root . '/wp-load.php' ) && is_file( $c['site']['places']['content'] . '/object-cache.php' );
+}
+
+/**
+ * Makes this request ready to load WordPress up to its object cache: no page of maintenance, no page cache, no plugin.
+ *
+ * @param array  $c     Context.
+ * @param string $begun What was noted about it; '' for "clear".
+ * @return Closure For when it is loaded, which only the end of this file can do.
+ */
+function wpshq_restore_clears( $c, $begun ) {
+	$no = array(
+		'accepted_args' => 0,
+		'function'      => fn() => false,
+	);
+	foreach ( array( 'enable_maintenance_mode', 'enable_loading_advanced_cache_dropin' ) as $name ) {
+		$GLOBALS['wp_filter'][ $name ][0]['wpshq_restore'] = $no; // phpcs:ignore WordPress.WP.GlobalVariablesOverride -- WordPress takes over what is there before it
+	}
+	define( 'SHORTINIT', true ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals -- WordPress' own
+	// A network looks up its site by the address.
+	$url  = parse_url( $c['site']['url'] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- no WordPress
+	$path = rtrim( $url['path'] ?? '', '/' ) . '/';
+	unset( $_SERVER['HTTP_X_WPSHQ_RESTORE'], $_ENV['HTTP_X_WPSHQ_RESTORE'] );
+	$_SERVER['HTTP_HOST']   = ( $url['host'] ?? '' ) . ( isset( $url['port'] ) ? ':' . $url['port'] : '' );
+	$_SERVER['REQUEST_URI'] = $path;
+	$_SERVER['SCRIPT_NAME'] = $path . 'index.php';
+	$_SERVER['PHP_SELF']    = $path . 'index.php';
+	ini_set( 'default_socket_timeout', '5' ); // phpcs:ignore WordPress.PHP.IniSet, Squiz.PHP.DiscouragedFunctions -- a cache that doesn't answer
+	if ( function_exists( 'set_time_limit' ) ) {
+		@set_time_limit( 30 ); // phpcs:ignore Squiz.PHP.DiscouragedFunctions -- the site may have none
+	}
+	ob_start( fn() => '' );
+	// The lock ends with this step: a cache that hangs must not keep the site closed.
+	return fn() => wpshq_restore_cleared( $c, $begun );
+}
+
+/**
+ * Clears the cache of the WordPress that is loaded now, and answers.
+ *
+ * @param array  $c     Context.
+ * @param string $begun As above.
+ */
+function wpshq_restore_cleared( $c, $begun ) {
+	$said = wpshq_restore_flush();
+	// Whatever the site's files changed about this request.
+	for ( $i = ob_get_level(); $i > 0; --$i ) {
+		@ob_end_clean();
+	}
+	set_error_handler( null ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions -- takes one away
+	set_exception_handler( null );
+	error_reporting( 0 ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions, WordPress.PHP.DevelopmentFunctions, PluginCheck.CodeAnalysis.PHPErrorReporting -- as in wpshq_restore_door()
+	ini_set( 'display_errors', '0' ); // phpcs:ignore WordPress.PHP.IniSet, Squiz.PHP.DiscouragedFunctions, PluginCheck.CodeAnalysis.PHPErrorReporting -- as above
+	chdir( __DIR__ );
+	header_remove();
+	http_response_code( 200 );
+	wpshq_restore_headers();
+	$out = array(
+		'done'  => true,
+		'cache' => $said,
+	);
+	if ( '' !== $begun ) {
+		$lock = wpshq_restore_lock( $c['work'] );
+		// Somebody may have gone on without this request. Then the site isn't its to open.
+		$ours = ! is_string( $lock ) && (string) @file_get_contents( $c['work'] . '/cache' ) === $begun;
+		$out  = $ours ? wpshq_restore_opens( $c, $said ) : array( 'done' => false );
+	}
+	wpshq_restore_say( $out );
+	for ( $i = ob_get_level(); $i > 0; --$i ) {
+		@ob_end_flush();
+	}
+	ob_start( fn() => '' ); // What the site says as the request ends.
+}
+
+/**
+ * Clears the object cache of the WordPress that is loaded, and looks whether that is true.
+ *
+ * @return string cleared, nothing or failed.
+ */
+function wpshq_restore_flush() {
+	global $wpdb;
+	if ( ! function_exists( 'wp_using_ext_object_cache' ) || ! wp_using_ext_object_cache() ) {
+		return 'nothing'; // The drop-in is there but switched off.
+	}
+	try {
+		$key = 'wpshq_restore_' . bin2hex( random_bytes( 8 ) );
+		wp_cache_set( $key, 1, 'options', 60 );
+		if ( false === wp_cache_flush() || false !== wp_cache_get( $key, 'options', true ) ) { // true: not from this request's memory.
+			return 'failed';
+		}
+		$all = wp_cache_get( 'alloptions', 'options', true );
+		if ( ! is_array( $all ) ) {
+			return 'cleared';
+		}
+		// Some read them in again at once. Then they have to be this database's.
+		$marks = implode( ', ', array_fill( 0, max( 1, count( $all ) ), '%s' ) );
+		$rows  = array_column( (array) $wpdb->get_results( $wpdb->prepare( "SELECT option_name, option_value FROM $wpdb->options WHERE option_name IN ($marks)", $all ? array_keys( $all ) : array( '' ) ), ARRAY_N ), 1, 0 ); // phpcs:ignore WordPress.DB -- WordPress' own name, and the cache is what is in doubt
+		return array_diff_assoc( $all, $rows ) ? 'failed' : 'cleared';
+	} catch ( Throwable $e ) {
+		return 'failed';
+	}
 }
 
 /**
@@ -3834,12 +4133,45 @@ function wpshq_restore_end( $c, $phase ) {
 	foreach ( array_reverse( $back, true ) as $n => list( $line, $kept ) ) { // What is in a folder before the folder.
 		wpshq_restore_rename( $line, $kept, true );
 	}
+	if ( $c['db'] && ! wpshq_restore_is_heard( $c ) ) {
+		@unlink( $c['site']['places']['content'] . '/wpshq-restore-done.php' );
+	}
 	$done = wpshq_restore_clean( $c );
 	if ( $done && 'X' === $phase && ! empty( $c['site']['hand'] ) ) {
-		@unlink( $c['site']['places']['content'] . '/wpshq-restore-done.php' );
 		array_map( fn( $dir ) => @rmdir( $dir ), array_reverse( $c['site']['made'] ) ); // Only empty ones go.
 	}
 	return array( 'done' => $done );
+}
+
+/**
+ * Whether the note of wpshq_restore_tell_connector() will be found: a WordPress is there, and a plugin with the connector is
+ * active in its database.
+ *
+ * @param array $c Context.
+ * @return bool
+ */
+function wpshq_restore_is_heard( $c ) {
+	$tables = array( 'options' => "SELECT option_value FROM %s WHERE option_name = 'active_plugins'" );
+	if ( ! empty( $c['site']['multisite'] ) ) {
+		$tables['sitemeta'] = "SELECT meta_value FROM %s WHERE meta_key = 'active_sitewide_plugins'";
+	}
+	$active = '';
+	foreach ( $tables as $name => $sql ) {
+		try {
+			$active .= wpshq_backup_query( $c['db'], sprintf( $sql, wpshq_backup_name( $c['site']['prefix'] . $name ) ) )->fetch_row()[0] ?? '';
+		} catch ( RuntimeException $e ) {
+			continue; // No such table: nothing is active.
+		}
+	}
+	preg_match_all( '#"([^"/]+)/[^"]+\.php"#', $active, $found );
+	foreach ( is_file( $c['site']['roots']['wordpress'] . '/wp-load.php' ) ? $c['site']['places']['own'] : array() as $dir ) { // One of them is the folder of the plugins.
+		foreach ( $found[1] as $name ) {
+			if ( is_file( $dir . '/' . $name . '/connector/connector.php' ) ) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 /**
@@ -4345,5 +4677,10 @@ function wpshq_restore_people( $db, $site ) {
 
 // Asked for by its own address, not loaded by the connector.
 if ( ! defined( 'ABSPATH' ) ) {
-	wpshq_restore_door( WPSHQ_RESTORE_SECRET, WPSHQ_RESTORE_EXPIRES );
+	$wpshq_restore_then = wpshq_restore_door( WPSHQ_RESTORE_SECRET, WPSHQ_RESTORE_EXPIRES );
+	if ( $wpshq_restore_then ) {
+		// Not in a function: what a wp-config.php says about the cache are often global variables.
+		require __DIR__ . '/wp-load.php';
+		$wpshq_restore_then();
+	}
 }

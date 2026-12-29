@@ -97,6 +97,14 @@ Honest limits of a desktop app, and of this first beta:
   that are there already, database views, and what a backup left out stay as they are.
 - **A database with triggers can't be restored**, and neither can one that tables of another
   program point into. Its files can.
+- **A restore can't clear every cache.** It clears the object cache of the site and the pages
+  that known caching plugins keep on it. Pages kept by your host, by a CDN such as Cloudflare, or
+  by a plugin it doesn't know can show the site as it was for a while: clear them there. It was tried with
+  Redis and with WP Super Cache; other object caches are cleared the way WordPress does it, and the app says so if that didn't work.
+- **A long request can bring an old list back.** Before the switch a restore waits up to ten
+  seconds for requests that are still running, such as an import. One that takes longer can write old settings
+  or users into the object cache afterwards. The WP Sites HQ plugin clears it once more
+  five minutes later. Without the plugin, clear it yourself if something old shows.
 - **Undo doesn't put back everything.** What changed after a restore and wasn't part of it,
   such as a plugin that was updated since, stays as it is. The app names it first.
 - **Backups run only while this computer is on** and WP Sites HQ is open or in the tray.

@@ -1175,7 +1175,7 @@ const RS = fixture === "rep-busy" ? "ready" : fixture.startsWith("rs-") ? fixtur
 if (RS === "hand-removed") BACKUPS = BACKUPS.map((b) => (b.site_id == null ? { ...b, damaged: false } : b));
 const restoreOf = (over: Partial<Restore>): Restore => ({
   id: 3, backup_id: 5, backup_at: now - 86400 * 3, site_id: 2, site_name: "Corner Bakery", site_url: "https://corner-bakery-and-cafe-downtown.local", what: "everything",
-  step: "send", state: "running", until: now + 86400 - 600, started_at: now - 900, switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: "", hand: null, signed_out: false, busy: null, ...over,
+  step: "send", state: "running", until: now + 86400 - 600, started_at: now - 900, switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: "", hand: null, cache: "cleared", signed_out: false, busy: null, ...over,
 });
 const HAND_FILE = "wpshq-restore-7be01f94c2ad5063e81b9fd4427ac650.php";
 const HAND: NonNullable<Restore["hand"]> = { base: "https://corner-bakery-and-cafe-downtown.local", config_up: false, file: HAND_FILE, path: `/home/you/Downloads/${HAND_FILE}`, database: null };
@@ -1196,7 +1196,9 @@ const RS_STATES: Record<string, Partial<Restore>> = {
   "ready-files": { step: "check", state: "ready", what: "files", switched_at: now - 600 },
   unreached: { step: "check", state: "ready", switched_at: now - 600, well: false, reach: false, message: "Undo can't be reached: the file on the site through which it works doesn't answer. A restored .htaccess or .user.ini, or a security plugin, may block it. Rename that file on the server, for example over FTP, then choose Check again." },
   "keep-stopped": { step: "keep", state: "stopped", switched_at: now - 90000, message: "The site didn't answer for ten minutes. The site hasn't confirmed that the restore is kept, so it stays open here. What was there before the restore may still be on the site and take room." },
-  warned: { step: "check", state: "ready", switched_at: now - 600, well: false, message: "The home page doesn't load as it should: HTTP 500 from the server. Undo the restore if that isn't how it was." },
+  warned: { step: "check", state: "ready", switched_at: now - 600, well: false, message: "The home page doesn't load as it should: The home page answered 500. Undo the restore if that isn't how it was." },
+  uncached: { step: "check", state: "ready", switched_at: now - 600, cache: "failed" },
+  "uncached-warned": { step: "check", state: "ready", switched_at: now - 600, cache: "failed", well: false, message: "The home page doesn't load as it should: The home page answered 500. Undo the restore if that isn't how it was." },
   stopped: { step: "send", state: "stopped", message: "The site didn't answer for ten minutes." },
   halfway: { step: "switch", state: "stopped", message: "WP Sites HQ was closed." },
   undo: { ...at("undo", 80, 640), switched_at: now - 600 },

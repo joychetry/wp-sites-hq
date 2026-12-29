@@ -804,10 +804,21 @@ export const SCREENS: Screen[] = [
   { name: "restore-refused", fixture: "rs-refused", open: (page) => restoreBackup(page).then(() => page.getByRole("alert").waitFor()) },
   { name: "restore-name", open: restoreNamed },
   { name: "restore-failed", fixture: "rs-failed", open: (page) => restoreNamed(page).then(() => page.getByRole("button", { name: "Restore Corner Bakery" }).click()).then(() => page.getByRole("alert").waitFor()) },
-  ...["look", "compare", "send", "waits", "load", "switch", "check", "ready", "ready-files", "warned", "unreached", "keep-stopped", "stopped", "halfway", "undo", "undo-stopped"].map((f): Screen => ({ name: `restore-${f}`, fixture: `rs-${f}`, open: openRestore })),
+  ...["look", "compare", "send", "waits", "load", "switch", "check", "ready", "ready-files", "warned", "uncached", "uncached-warned", "unreached", "keep-stopped", "stopped", "halfway", "undo", "undo-stopped"].map((f): Screen => ({ name: `restore-${f}`, fixture: `rs-${f}`, open: openRestore })),
   { name: "restore-undo-ask", fixture: "rs-ready", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Undo the restore" }).click()).then(() => page.getByText("2 orders, 1 comment and 1 changed").waitFor()) },
   { name: "restore-undo-blind", fixture: "rs-unreached", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Undo the restore" }).click()).then(() => page.getByText("couldn’t count").waitFor()) },
   ...([["counting", /^Still counting/], ["counted", /^Still looking/], ["check", /^The site is still being checked/], ["ready-files", /^Changed since the restore/]] as const).map(([f, text]): Screen => ({ name: `restore-undo-${f}`, fixture: `rs-${f}`, open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Undo the restore" }).click()).then(() => page.getByText(text).waitFor()) })),
+  // How it ends is said once, over whatever page is open.
+  ...([["undone", "rs-ready", "Undo the restore", "Undo the restore"], ["undone-uncached", "rs-uncached", "Undo the restore", "Undo the restore"], ["kept-uncached", "rs-uncached", "Keep it", "Keep the restored site"]] as const).map(([name, fixture, ask, yes]): Screen => ({
+    name: `restore-${name}`,
+    fixture,
+    open: async (page) => {
+      await openRestore(page);
+      await page.getByRole("button", { name: ask }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: yes }).click();
+      await page.getByText(/is back as it was|stays as it was restored/).waitFor();
+    },
+  })),
   { name: "restore-keep-ask", fixture: "rs-ready", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Keep it" }).click()) },
   { name: "restore-network", fixture: "rs-network", open: (page) => restoreBackup(page).then(() => page.getByText("network of 14 sites").waitFor()) },
   ...["down", "signin", "older", "clock", "network"].map((f): Screen => ({ name: `restore-hand-${f}`, fixture: `rs-hand-${f}`, open: (page) => restoreBackup(page).then(() => page.getByText("can’t ask the site").waitFor()) })),
