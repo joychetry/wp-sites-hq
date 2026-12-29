@@ -355,6 +355,13 @@ pub(crate) fn saw_certificate(
     Ok(())
 }
 
+/// The site's own clock, unix seconds, as its answer says it.
+pub(crate) fn site_clock(headers: &reqwest::header::HeaderMap) -> Option<i64> {
+    let date = headers.get(reqwest::header::DATE)?.to_str().ok()?;
+    let date = jiff::fmt::rfc2822::parse(date).ok()?;
+    Some(date.timestamp().as_second())
+}
+
 impl Core {
     /// Load one of the site's pages once, as a visitor would, reading `max` bytes of it.
     pub(crate) async fn load_page(&self, site: &Site, url: &str, max: usize) -> Load {
@@ -398,10 +405,7 @@ impl Core {
             .get::<reqwest::tls::TlsInfo>()
             .and_then(|t| t.peer_certificate())
             .and_then(not_after);
-        let date = r.headers().get(reqwest::header::DATE);
-        let date = date
-            .and_then(|d| jiff::fmt::rfc2822::parse(d.to_str().ok()?).ok())
-            .map(|d| d.timestamp().as_second());
+        let date = site_clock(r.headers());
         // The start of the page: a PHP fatal error with status 200 is printed there.
         let mut r = r;
         let mut head = Vec::new();

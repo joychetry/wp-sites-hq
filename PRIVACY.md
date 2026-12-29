@@ -41,6 +41,11 @@ your content or your passwords.
 - The connection check's report. **Copy the report** puts it on your clipboard and
   nowhere else: you decide who gets it. It has the site's address, versions and
   what each step found, and no passwords, user names or sign-ins.
+- Broken links, the email log, scheduled tasks and code snippets under **Site tools** aren't
+  saved. These lists are read from your sites when you open them and are gone when you leave the page.
+  An email address, a subject or a reason from an email log is never written to the app's data folder,
+  its activity or its log. When you send a failed email again, the activity says only that you did.
+  AI apps get none of these lists through Site tools.
 - Where you are in the first steps: the step, the site's address, and which notes you
   have read. It is in the same file, and never includes a password.
 - The demo sites are made up and exist only in the window while you look at them.

@@ -1,0 +1,20 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Site tools: search and site on top, one tab per list, then a card with the table and the notes under it. */
+.site-tools .panel { display: grid; gap: var(--sp-4); min-width: 0; }
+.site-tools .t .cut, .site-tools .t .linkish { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.site-tools .t .site { min-width: 0; }
+.site-tools .t .st { min-width: 0; max-width: 100%; }
+.site-tools .t .args { font-family: var(--mono); }
+.site-tools .t .rowacts { gap: var(--sp-1); }
+.site-tools .rates { margin: 0; font-size: var(--fs-sm); color: var(--text-2); }
+.site-tools .legend { border-bottom: 1px solid var(--line); }
+.site-tools .card-foot { justify-content: space-between; min-height: 54px; }
+.site-tools .card-foot .count { font-size: var(--fs-sm); color: var(--text-2); }
+.site-tools .missing ul { margin: var(--sp-1) 0 0; padding: 0; list-style: none; }
+.old { margin: 0; font: 400 var(--fs-sm)/var(--lh) var(--mono); overflow-wrap: anywhere; }
+.ask { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+/* A narrow window takes from the second column and from the site's, which is the one before the buttons. */
+@media (max-width: 1100px) {
+  .site-tools .t col:nth-child(2) { width: 10rem; }
+  .site-tools .t col:nth-last-child(2) { width: 8rem; }
+}

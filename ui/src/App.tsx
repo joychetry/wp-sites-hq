@@ -44,6 +44,7 @@ const ABOUT: Record<Section, string> = {
   Users: "Every user on every site. Add people, change roles and remove them.",
   Comments: "Moderate every site's comments in one queue.",
   "Classic Monks": "Turn Classic Monks features on or off, site by site, change their settings and undo what changed.",
+  "Site tools": "Broken links, emails, scheduled tasks and code snippets from Classic Monks Pro.",
   Monitoring: "Uptime and speed of every home page.",
   Security: "Known vulnerabilities across your sites, fixed in one place.",
   Backups: "Every site's files and database, kept encrypted on this computer.",
@@ -63,7 +64,7 @@ const CHECK_EVERY = 15 * 60;
 const THEME_NEXT: Record<ThemeChoice, ThemeChoice> = { system: "light", light: "dark", dark: "system" };
 
 // Pages that only make sense with a site that answers; the demo says so instead of showing an error.
-const LIVE_ONLY: Section[] = ["Content", "Media", "Users", "Comments", "Classic Monks", "Backups", "Store", "Reports", "Settings"];
+const LIVE_ONLY: Section[] = ["Content", "Media", "Users", "Comments", "Classic Monks", "Site tools", "Backups", "Store", "Reports", "Settings"];
 
 export default function App({ open: opened }: { open?: Open }) {
   const [section, setSectionNow] = useState<Section>(opened?.section ?? "Overview");
@@ -567,6 +568,8 @@ export default function App({ open: opened }: { open?: Open }) {
     body = <S.Comments sites={scoped} />;
   } else if (section === "Classic Monks") {
     body = <S.ClassicMonks sites={scoped} onAi={() => setSection("AI")} />;
+  } else if (section === "Site tools") {
+    body = <S.SiteTools sites={scoped} offline={offline} onSettings={() => setSection("Classic Monks")} />;
   } else if (section === "Monitoring") {
     body = <S.Monitoring sites={scoped} monitors={monitors ?? []} />;
   } else if (section === "Security") {

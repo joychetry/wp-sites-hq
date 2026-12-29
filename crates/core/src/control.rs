@@ -375,7 +375,15 @@ pub fn activity_from(v: &Value, page: u32) -> Activity {
                 who: who(r),
                 tool: text(&r["tool"]),
                 status: text(&r["status"]),
-                summary: said(&text(&r["summary"])),
+                // What the site says about an email can hold its address: it stays on the site.
+                summary: match (
+                    text(&r["tool"]).ends_with("resend-email"),
+                    r["status"] == "ok",
+                ) {
+                    (false, _) => said(&text(&r["summary"])),
+                    (true, true) => "Sent a failed email again".into(),
+                    (true, false) => "Sending a failed email again".into(),
+                },
                 can_undo: r["can_undo"] == true,
             })
             .collect(),
@@ -386,7 +394,7 @@ pub fn activity_from(v: &Value, page: u32) -> Activity {
 }
 
 /// A link the site sent, if it really points at the site.
-fn on_site(site: &Site, link: &str) -> Result<String, SiteError> {
+pub(crate) fn on_site(site: &Site, link: &str) -> Result<String, SiteError> {
     let ours = reqwest::Url::parse(&site.url).ok();
     let theirs = reqwest::Url::parse(link).ok();
     match (ours, theirs) {

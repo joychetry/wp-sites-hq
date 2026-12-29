@@ -34,6 +34,7 @@ pub mod safe_update;
 pub mod security;
 pub mod seo;
 pub mod shop;
+pub mod site_tools;
 pub mod sites;
 pub mod store;
 #[cfg(test)]
@@ -201,6 +202,8 @@ pub struct Core {
     backups: backup::Backups,
     reports: report_schedule::Making,
     pictures: pictures::Pictures,
+    /// What the Site tools page was shown, so a change is made to that and nothing else.
+    listed: Mutex<site_tools::Listed>,
     /// The Telegram bot whose chat is being chosen.
     telegram: Mutex<Option<channels::telegram::Setup>>,
     shutdown: Notify,
@@ -256,6 +259,7 @@ impl Core {
             backups: Default::default(),
             reports: Default::default(),
             pictures: Default::default(),
+            listed: Default::default(),
             telegram: Mutex::new(None),
             shutdown: Notify::new(),
             work: RwLock::new(()),

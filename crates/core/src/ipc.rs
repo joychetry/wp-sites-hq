@@ -518,7 +518,9 @@ mod tests {
 
     #[test]
     fn socket_has_no_confirm_or_backup_method() {
-        for word in ["confirm", "backup", "restore", "report", "schedule", "mail"] {
+        for word in [
+            "confirm", "backup", "restore", "report", "schedule", "mail", "link", "task", "snippet",
+        ] {
             assert!(!SOCKET_METHODS.iter().any(|m| m.contains(word)), "{word}");
         }
     }
@@ -597,6 +599,18 @@ mod tests {
             "schedule_save",
             "schedules_list",
             "runs_list",
+            "links_list",
+            "link_replace",
+            "link_undo",
+            "links_rescan",
+            "emails_list",
+            "email_resend",
+            "tasks_list",
+            "task_run",
+            "task_delete",
+            "task_undo",
+            "snippets_list",
+            "site_tools_left",
             "pictures_of",
             "picture",
             "pictures_browser",

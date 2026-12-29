@@ -52,7 +52,7 @@ test("Sites with 300 sites: moving, ticking and filtering stay quick", async ({ 
 
 test("Updates, Plugins, Monitoring, Overview and the palette with 300 sites stay quick", async ({ page }) => {
   await watch(page);
-  for (const s of ["Updates", "Plugins", "Themes", "Monitoring", "Security", "Overview"]) await open(page, s);
+  for (const s of ["Updates", "Plugins", "Themes", "Monitoring", "Site tools", "Security", "Overview"]) await open(page, s);
   expect(await longest(page)).toBeLessThan(OPEN);
   await watch(page);
   await page.keyboard.press("Control+k");

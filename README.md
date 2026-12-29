@@ -148,6 +148,9 @@ Linux notes: `docs/dev-linux.md`.
   passwords).
 - **Store.** A WooCommerce site's revenue, orders and low stock, and its products'
   prices and stock, changed as a job (Classic Monks Pro).
+- **Site tools.** Broken links, failed emails, scheduled tasks and code snippets from
+  every site with Classic Monks Pro, in one place: replace a link and undo it, send
+  an email again, run or delete a task.
 - **Reports.** Classic Monks' own reports per site (pages not found, searches,
   unused media, logins, two-factor), and a monthly report per client: a PDF and
   a web page with uptime, speed, updates, security, posts, shop sales and searches,
