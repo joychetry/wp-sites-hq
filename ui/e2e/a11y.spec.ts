@@ -496,7 +496,8 @@ test.describe("between a small window and a wide one", () => {
           r.setStart(words[0], 0);
           r.setEndAfter(words[words.length - 1]);
           if (e.querySelector(".sr-only")) r.selectNodeContents(words[0]);
-          if (r.getBoundingClientRect().right > box.getBoundingClientRect().right + 1) bad.push(`${box.tagName}.${box.className}: ${e.textContent!.trim().slice(0, 60)}`);
+          const [w, b] = [r.getBoundingClientRect(), box.getBoundingClientRect()];
+          if (w.right > b.right + 1 || w.left < b.left - 1) bad.push(`${box.tagName}.${box.className}: ${e.textContent!.trim().slice(0, 60)}`);
         }
         return bad;
       });

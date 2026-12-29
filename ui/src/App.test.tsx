@@ -103,6 +103,8 @@ test("the top bar says when sites were checked and how many need attention, as p
   expect(await screen.findByText("Checked 2 min ago")).toHaveAttribute("aria-hidden", "true");
   expect(screen.getByText(/^Last checked: /)).toHaveClass("sr-only");
   const go = screen.getByRole("button", { name: "1 site needs attention, show on Sites" });
+  // The number beside Sites is the same one, not how many sites there are.
+  expect(within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", { name: /^Sites/ })).toHaveTextContent(/^Sites1/);
   expect(go).toHaveTextContent(/^1 site needs attention/);
   fireEvent.click(go);
   expect(screen.getByRole("heading", { level: 1, name: /^Sites/ })).toBeInTheDocument();

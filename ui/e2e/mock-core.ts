@@ -2261,7 +2261,7 @@ async function answer<T>(cmd: string, args: Record<string, unknown>): Promise<T>
     case "agent_access_off":
       return r(edit(id, { agent_access: false }));
     case "activity_list":
-      return r(args.before ? [] : later ? [entry(1, 60, "human", "Corner Bakery", "Added this site", "done")] : ENTRIES);
+      return r(args.before ? [] : later ? [{ ...entry(1, 60, "human", "Corner Bakery", "Added https://cornerbakery.example", "done"), site_id: null, site_name: "" }] : ENTRIES);
     case "security_list":
       return r(SECURITY);
     case "security_wordpress":
