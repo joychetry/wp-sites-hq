@@ -1117,10 +1117,10 @@ impl Core {
                         401 | 403 => Err(plain(
                             "This application password's user can't manage plugins. Use an administrator's application password.",
                         )),
-                        s => Err(plain(net::explain_status(r).map_or_else(
-                            || format!("The REST API answered {s}."),
-                            String::from,
-                        ))),
+                        s => Err(plain(
+                            net::explain_status(r)
+                                .unwrap_or_else(|| format!("The REST API answered {s}.")),
+                        )),
                     }
                 };
                 from_rest(&read(&plugins)?, &read(&themes)?)
@@ -2123,8 +2123,7 @@ impl Core {
                     .json::<Value>()
                     .and_then(|v| v["message"].as_str().map(String::from));
                 Err(plain(said.unwrap_or_else(|| {
-                    net::explain_status(&reply)
-                        .map_or_else(|| format!("The site answered {s}."), String::from)
+                    net::explain_status(&reply).unwrap_or_else(|| format!("The site answered {s}."))
                 })))
             }
         }

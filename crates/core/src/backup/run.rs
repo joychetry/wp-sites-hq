@@ -352,14 +352,7 @@ impl Asking {
             self.refused = true;
             return Err(Fault::End(refused(site_said(m))));
         }
-        let why = match reply.status {
-            // The body is what the host made of a request it ended.
-            413 | 500..=599 if !net::blocked(&reply) => "The host stopped the request.",
-            _ if net::php_fatal(&reply.body) => "The host stopped the request with a PHP error.",
-            200..=299 => "The site's answer wasn't one WP Sites HQ could read.",
-            _ => net::explain_status(&reply).unwrap_or("The site refused the request."),
-        };
-        Err(again(why))
+        Err(again(&net::why_not(&reply)))
     }
 
     /// Every page of every root.

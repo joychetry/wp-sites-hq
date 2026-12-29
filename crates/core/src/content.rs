@@ -678,8 +678,7 @@ impl Core {
                     .json::<Value>()
                     .and_then(|v| v["message"].as_str().map(site_said));
                 Err(plain(said.unwrap_or_else(|| {
-                    net::explain_status(&reply)
-                        .map_or_else(|| format!("The site answered {s}."), String::from)
+                    net::explain_status(&reply).unwrap_or_else(|| format!("The site answered {s}."))
                 })))
             }
         }

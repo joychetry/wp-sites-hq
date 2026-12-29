@@ -323,9 +323,14 @@ impl Reply {
 /// PHP printed a fatal or parse error into the page (display_errors on), whatever the status said.
 /// PHP's own format ("<br />\n<b>Fatal error</b>:  ... on line 3"), not the words in a post about PHP.
 pub fn php_fatal(body: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(body).to_ascii_lowercase();
-    text.lines().any(|l| {
-        let l = l.trim_start();
+    php_said(body).is_some()
+}
+
+/// That error, as PHP wrote it, without its markup and not longer than a person reads.
+fn php_said(body: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(body);
+    let line = text.lines().find(|l| {
+        let l = l.trim_start().to_ascii_lowercase();
         [
             "<b>fatal error</b>:",
             "<b>parse error</b>:",
@@ -338,7 +343,8 @@ pub fn php_fatal(body: &[u8]) -> bool {
             && (l.contains(" on line ")
                 || l.contains("error</b>:  uncaught ")
                 || l.contains("error:  uncaught "))
-    })
+    })?;
+    Some(crate::connect::site_said(line).chars().take(300).collect())
 }
 
 /// Send under the site's limits, retrying as `retry` allows.
@@ -460,23 +466,52 @@ pub fn blocked(reply: &Reply) -> bool {
             .is_some_and(|v| v["code"].is_string() || v.get("error").is_some())
 }
 
-/// A refusal in plain words: rate limits, firewalls, sign-in. None for others.
-pub fn explain_status(reply: &Reply) -> Option<&'static str> {
-    let html = reply
-        .headers
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.contains("text/html"));
-    match reply.status {
-        429 => Some(
-            "The site is limiting requests right now. WP Sites HQ slowed down; try again in a minute.",
+/// A 503 that a firewall or a security check wrote, by its own words. Every other one is WordPress in maintenance or a full server.
+fn security_page(body: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(body);
+    let marks = [
+        "/cdn-cgi/challenge",
+        "cf-browser-verification",
+        "Checking your browser",
+        "Sucuri",
+        "Wordfence",
+    ];
+    marks.iter().any(|m| text.contains(m))
+}
+
+/// A refusal in plain words, with its number: rate limits, firewalls, sign-in, errors of the site and of its server.
+/// None for others.
+pub fn explain_status(reply: &Reply) -> Option<String> {
+    let n = reply.status;
+    Some(match n {
+        429 => "The site is limiting requests right now. WP Sites HQ slowed down; try again in a minute.".into(),
+        403 if blocked(reply) => FIREWALL.into(),
+        413 => "The site's server doesn't take a request this large (413). Your host can raise the limit.".into(),
+        503 if security_page(&reply.body) => "A firewall or security check in front of the site blocked the request (503). Allow WP Sites HQ in it, or try again later.".into(),
+        503 => "The site is in maintenance or overloaded (503). Try again in a few minutes.".into(),
+        502 | 504 => format!(
+            "The site's server got no answer from PHP ({n}). It may be overloaded, or a request took too long. Try again in a minute, then ask your host."
         ),
-        403 if blocked(reply) => Some(FIREWALL),
-        503 if html => Some(
-            "A firewall or security check in front of the site blocked the request. Allow WP Sites HQ in it, or try again later.",
-        ),
-        500..=599 => Some("The site had an error answering. Try again in a minute."),
-        _ => None,
+        500 => "The site answered with an error of its own (500). Often a plugin, a theme or a file on it is broken. The site's error log says which.".into(),
+        501..=599 => format!("The site's server answered with an error ({n}). Try again in a minute, then ask your host."),
+        _ => return None,
+    })
+}
+
+/// Why an answer is of no use: PHP's own error if it is in there, or what its status says.
+pub fn why_not(reply: &Reply) -> String {
+    let n = reply.status;
+    if let Some(said) = php_said(&reply.body) {
+        return format!(
+            "PHP on the site stopped with an error ({n}): {}.",
+            said.trim_end_matches('.')
+        );
+    }
+    match n {
+        200..=299 => "The site's answer wasn't one WP Sites HQ could read.".into(),
+        _ => {
+            explain_status(reply).unwrap_or_else(|| format!("The site refused the request ({n})."))
+        }
     }
 }
 
@@ -699,7 +734,7 @@ mod tests {
             (reply.status, total.load(Ordering::SeqCst)),
             (503, TRIES as usize)
         );
-        assert!(explain_status(&reply).unwrap().contains("had an error"));
+        assert!(explain_status(&reply).unwrap().contains("(503)"));
     }
 
     #[tokio::test]
@@ -797,6 +832,60 @@ mod tests {
     }
 
     #[test]
+    fn every_error_of_a_server_is_told_as_what_it_is_with_its_number() {
+        let reply = |status, body: &str| Reply {
+            status,
+            headers: HeaderMap::new(),
+            body: body.as_bytes().to_vec(),
+        };
+        for (status, body, says) in [
+            (413, "", "a request this large (413)"),
+            (500, "", "an error of its own (500)"),
+            (501, "", "answered with an error (501)"),
+            (502, "<h1>Bad Gateway</h1>", "no answer from PHP (502)"),
+            (503, "", "maintenance or overloaded (503)"),
+            (
+                503,
+                "<h1>Briefly unavailable for scheduled maintenance.</h1>",
+                "maintenance or overloaded (503)",
+            ),
+            (504, "", "no answer from PHP (504)"),
+            (522, "", "answered with an error (522)"),
+        ] {
+            let r = reply(status, body);
+            let said = explain_status(&r).unwrap();
+            assert!(said.contains(says) && !said.contains("irewall"), "{said}");
+            assert_eq!(why_not(&r), said);
+        }
+        // Only what a firewall wrote itself is one.
+        for body in [
+            "<script src=/cdn-cgi/challenge-platform/x.js>",
+            "Generated by Wordfence",
+            "Sucuri WebSite Firewall",
+        ] {
+            assert!(why_not(&reply(503, body)).contains("firewall or security check"));
+        }
+        assert_eq!(why_not(&reply(403, "")), FIREWALL);
+        assert_eq!(
+            why_not(&reply(410, "")),
+            "The site refused the request (410)."
+        );
+        assert!(why_not(&reply(200, "hello")).contains("wasn't one WP Sites HQ could read"));
+        // PHP's own words are worth more than the number, whatever that is.
+        let fatal = "<br />\n<b>Fatal error</b>:  Allowed memory size of 9 bytes exhausted in <b>/srv/x.php</b> on line <b>3</b><br />\n";
+        for status in [200, 500, 503] {
+            assert_eq!(
+                why_not(&reply(status, fatal)),
+                format!(
+                    "PHP on the site stopped with an error ({status}): Fatal error: Allowed memory size of 9 bytes exhausted in /srv/x.php on line 3."
+                )
+            );
+        }
+        let long = format!("PHP Fatal error: {} on line 3", "x".repeat(5000));
+        assert!(why_not(&reply(500, &long)).len() < 400);
+    }
+
+    #[test]
     fn a_403_from_a_firewall_names_the_usual_causes_and_our_own_stay_as_they_are() {
         let reply = |ct: &str, body: &str| {
             let mut headers = HeaderMap::new();
@@ -812,7 +901,7 @@ mod tests {
             reply("text/plain", ""),
             reply("application/json", r#"{"blocked":true,"reason":"bad bot"}"#),
         ] {
-            assert_eq!(explain_status(&firewall), Some(FIREWALL));
+            assert_eq!(explain_status(&firewall).as_deref(), Some(FIREWALL));
         }
         for ours in [
             reply(

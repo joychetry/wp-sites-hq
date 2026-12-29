@@ -1330,10 +1330,10 @@ impl Core {
                             "WordPress no longer accepts the application password. Sign in again.",
                         ))
                     }
-                    s => Err(plain(net::explain_status(&me).map_or_else(
-                        || format!("The REST API answered {s}."),
-                        String::from,
-                    ))),
+                    s => Err(plain(
+                        net::explain_status(&me)
+                            .unwrap_or_else(|| format!("The REST API answered {s}.")),
+                    )),
                 }
             }
         }
@@ -1548,15 +1548,12 @@ fn rest_json(reply: &Reply) -> Result<Value, SiteError> {
     {
         return Ok(v);
     }
-    Err(plain(net::explain_status(reply).map_or_else(
-        || {
-            format!(
-                "The site's REST API answered {} and nothing WP Sites HQ could read.",
-                reply.status
-            )
-        },
-        String::from,
-    )))
+    Err(plain(net::explain_status(reply).unwrap_or_else(|| {
+        format!(
+            "The site's REST API answered {} and nothing WP Sites HQ could read.",
+            reply.status
+        )
+    })))
 }
 
 /// The `result` of a JSON-RPC reply, or its error in plain words.
@@ -1571,19 +1568,16 @@ pub(crate) fn rpc_result(reply: Reply) -> Result<Value, SiteError> {
         _ if net::php_fatal(&reply.body) => Err(plain(
             "The site answers with a PHP fatal error. Fix the error on the site (its PHP error log names it), then check again.",
         )),
-        _ => Err(plain(net::explain_status(&reply).map_or_else(
-            || {
-                if reply.status == 401 {
-                    "The site refused WP Sites HQ's sign-in.".to_string()
-                } else {
-                    format!(
-                        "The site answered {} and nothing WP Sites HQ could read.",
-                        reply.status
-                    )
-                }
-            },
-            String::from,
-        ))),
+        _ => Err(plain(net::explain_status(&reply).unwrap_or_else(|| {
+            if reply.status == 401 {
+                "The site refused WP Sites HQ's sign-in.".to_string()
+            } else {
+                format!(
+                    "The site answered {} and nothing WP Sites HQ could read.",
+                    reply.status
+                )
+            }
+        }))),
     }
 }
 

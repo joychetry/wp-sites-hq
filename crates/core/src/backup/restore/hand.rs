@@ -241,7 +241,7 @@ fn not_the_file(address: &str, reply: &Reply) -> String {
         200 if body.contains("WPSHQ_RESTORE") => "The server shows the file as text instead of running it, so PHP doesn't run in this folder. Ask your host to turn PHP on for the site.".into(),
         _ if net::blocked(reply) => "A firewall of the site or its hosting refuses the file. Turn it off for this address until the restore is done, or ask your host to.".into(),
         401 | 403 => "The server refuses the file. Its rights should be 644 and it has to belong to the same user as the site's other files.".into(),
-        500..=599 => format!(
+        500 => format!(
             "The server answered with an error ({}). The site needs PHP 8.0 or newer. Your hosting shows the version, and its error log says more.",
             reply.status
         ),
@@ -249,7 +249,7 @@ fn not_the_file(address: &str, reply: &Reply) -> String {
             "Another page answered at {address}. The file may be in another folder, or the hosting shows a page of its own."
         ),
         s => net::explain_status(reply)
-            .map_or_else(|| format!("The server answered with an error ({s})."), String::from),
+            .unwrap_or_else(|| format!("The server answered with an error ({s}).")),
     }
 }
 

@@ -128,7 +128,7 @@ async fn a_site_that_is_down_comes_back_through_a_file() {
     let look = t.core.look_at_restore(t.backup).await.unwrap();
     assert!(look.by_hand && !look.sign_in && !look.older);
     assert!(
-        look.reason.contains("stopped the request"),
+        look.reason.contains("an error of its own (500)"),
         "{}",
         look.reason
     );

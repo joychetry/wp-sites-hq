@@ -1431,12 +1431,7 @@ impl Run {
                         _ => return Ok(Some(Err(no))),
                     }
                 }
-                _ => match reply.status {
-                    413 | 500..=599 => "The host stopped the request.".into(),
-                    _ => net::explain_status(&reply)
-                        .unwrap_or("The site's answer wasn't one WP Sites HQ could read.")
-                        .into(),
-                },
+                _ => net::why_not(&reply),
             },
         };
         self.lost = true;
