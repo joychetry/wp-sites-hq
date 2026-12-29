@@ -9,7 +9,7 @@ The others have a page of their own:
 - [Backups](backups.md)
 - [AI apps](ai.md)
 
-A number beside a page in the bar counts what needs you there. A page without a number needs nothing.
+A number beside a page in the bar counts what needs you there.
 
 **Ctrl K** (Cmd K on a Mac) opens the search box. It finds every page, action, site, plugin,
 theme, post and client, and the cards of Settings, by a few letters.
@@ -138,5 +138,5 @@ off and Alerts tells you.
 
 After an update from an earlier version, **What's new in version 1** opens once.
 
-The app can be used with the keyboard alone. Results show as short notes in the corner, so nothing on
+You can work from the keyboard. Results show as short notes in the corner, so nothing on
 the screen moves under your pointer.

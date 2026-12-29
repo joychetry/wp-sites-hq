@@ -43,7 +43,8 @@ Choose those waiting for approval, approved ones, spam or the trash. On each: **
 
 ## Classic Monks
 
-For a site with Classic Monks: its features and settings.
+For a site with Classic Monks: its features and settings. For one with only the WP Sites HQ plugin, the page
+shows its activity and what waits for approval.
 
 - **Search settings** finds one on every tab. Change what you want, then press **Save**, or **Discard** to
   leave it as it was.
