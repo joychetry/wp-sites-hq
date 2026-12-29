@@ -386,9 +386,6 @@ impl Core {
                 "This site is in Basic mode. This list comes with Classic Monks Pro.",
             ));
         }
-        if site.sign_in_again {
-            return Err(SiteError::SignInAgain);
-        }
         if !has_tool(&site, tool) {
             return Err(plain(
                 "This list comes with Classic Monks Pro, which isn't on this site.",
@@ -1192,21 +1189,35 @@ mod tests {
         );
 
         // Someone else did the very same meanwhile: which one is ours can't be told.
-        site.state().tasks = vec![task("a", 1, "[]")];
-        let id = core.tasks_list(s, "").await.unwrap().list.rows[0].id;
-        let go = site.hold("delete-cron-event");
-        let (c, w) = (core.clone(), async {
-            while site.state().held == 0 {
-                tokio::task::yield_now().await;
-            }
-            let mut twin = site.state().activity[0].clone();
-            twin["id"] = 50.into();
-            site.state().activity.insert(0, twin);
-            go.send(true).unwrap();
-        });
-        let (gone, ()) = tokio::join!(c.task_delete(id), w);
-        // Its own row gets a number below the twin's, still one after what we saw.
-        assert_eq!(gone.unwrap().undo, None);
+        // Another task, a try that failed and a row without undo are never ours.
+        let twin = site.state().activity[0].clone();
+        for (field, value, offered) in [
+            ("id", json!(50), false),
+            (
+                "input",
+                json!({ "hook": "b", "args": [], "timestamp": 1 }),
+                true,
+            ),
+            ("status", json!("error"), true),
+            ("can_undo", json!(false), true),
+        ] {
+            site.state().tasks = vec![task("a", 1, "[]")];
+            site.state().activity.clear();
+            let id = core.tasks_list(s, "").await.unwrap().list.rows[0].id;
+            let go = site.hold("delete-cron-event");
+            let meanwhile = async {
+                while site.state().held == 0 {
+                    tokio::task::yield_now().await;
+                }
+                let mut twin = twin.clone();
+                twin["id"] = 50.into();
+                twin[field] = value;
+                site.state().activity.insert(0, twin);
+                go.send(true).unwrap();
+            };
+            let (gone, ()) = tokio::join!(core.task_delete(id), meanwhile);
+            assert_eq!(ours(&gone.unwrap()), offered, "{field}");
+        }
     }
 
     #[test]
@@ -1260,7 +1271,11 @@ mod tests {
             );
             go.send(true).unwrap();
         };
-        let (sent, ()) = tokio::join!(core.email_resend(id), meanwhile);
+        // A second click that waits for the site instead of being refused would wait for ever.
+        let both = async { tokio::join!(core.email_resend(id), meanwhile) };
+        let (sent, ()) = tokio::time::timeout(std::time::Duration::from_secs(30), both)
+            .await
+            .expect("the second click is refused at once");
         sent.unwrap();
         assert_eq!(
             core.email_resend(id).await.unwrap_err().to_string(),
@@ -1278,10 +1293,58 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_list_read_while_a_change_ends_is_read_again() {
+    async fn a_site_is_changed_one_thing_at_a_time() {
         let (_h, core, site, s) = pro().await;
         site.state().emails = vec![email(3, "failed")];
-        let id = core.emails_list(s, "failed", "").await.unwrap().list.rows[0].id;
+        site.state().links = vec![link(&site, 1, "broken"), link(&site, 2, "broken")];
+        // The same task twice: only its time tells them apart.
+        site.state().tasks = [1, 2, 3].map(|at| task("a", at, "[]")).into();
+        let links = core.links_list(s, false, 0).await.unwrap().rows;
+        let mail = core.emails_list(s, "", "").await.unwrap().list.rows[0].id;
+        let tasks = core.tasks_list(s, "").await.unwrap().list.rows;
+        let undo = core.task_delete(tasks[1].id).await.unwrap().undo.unwrap();
+        let left = || -> Vec<i64> { site.state().tasks.iter().map(|t| t.at).collect() };
+        assert_eq!(left(), [1, 3]);
+
+        let go = site.hold("resend-email");
+        let calls = || site.state().calls.len();
+        let meanwhile = async {
+            while site.state().held == 0 {
+                tokio::task::yield_now().await;
+            }
+            let before = calls();
+            // Time enough for the others to reach the site, were they not waiting.
+            for _ in 0..5 {
+                core.emails_list(s, "", "").await.unwrap();
+            }
+            assert_eq!(calls(), before + 10, "a list and its rate, five times");
+            go.send(true).unwrap();
+        };
+        let (a, b, c, d, e, f, ()) = tokio::join!(
+            core.email_resend(mail),
+            core.link_replace(links[0].id, "https://new.test/"),
+            core.links_rescan(links[1].id),
+            core.task_run(tasks[0].id),
+            core.task_delete(tasks[2].id),
+            core.task_undo(undo),
+            meanwhile
+        );
+        a.unwrap();
+        b.unwrap();
+        c.unwrap();
+        d.unwrap();
+        e.unwrap();
+        f.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_list_read_while_a_change_ends_is_read_again() {
+        let (_h, core, site, s) = pro().await;
+        // Not the first change: each one counts.
+        site.state().emails = vec![email(4, "failed"), email(3, "failed")];
+        let rows = core.emails_list(s, "failed", "").await.unwrap().list.rows;
+        core.email_resend(rows[0].id).await.unwrap();
+        let id = rows[1].id;
         let go = site.hold("get-email-logs");
         let change = async {
             while site.state().held == 0 {
@@ -1317,6 +1380,12 @@ mod tests {
             LOST_MAIL
         );
         assert_eq!(site.state().mails, [3]);
+        site.state().emails = vec![email(4, "failed")];
+        let id = core.emails_list(s, "", "").await.unwrap().list.rows[0].id;
+        site.state().empty_answer = Some("resend-email".into());
+        let e = core.email_resend(id).await.unwrap_err();
+        assert_eq!(e.to_string(), LOST_MAIL, "an empty answer is a lost one");
+        assert_eq!(site.state().mails, [3, 4]);
         lose("replace-broken-link");
         let e = core
             .link_replace(links[0].id, "https://new.test/")
@@ -1342,7 +1411,6 @@ mod tests {
             LOST
         );
         for tool in [
-            "resend-email",
             "replace-broken-link",
             "rescan-post-links",
             "run-cron-event",
@@ -1371,6 +1439,7 @@ mod tests {
         };
         assert!(lost(&reply(200, "")), "a task that ends PHP");
         assert!(lost(&reply(504, "<html>Gateway timeout</html>")));
+        assert!(lost(&reply(408, "")), "a server that gave up waiting");
         assert!(!lost(&reply(403, "<html>Blocked</html>")));
         assert!(!lost(&reply(200, r#"{"result":{"isError":true}}"#)));
         assert!(!lost(&reply(500, r#"{"error":{"message":"no"}}"#)));
@@ -1383,10 +1452,26 @@ mod tests {
         elsewhere["referrer"] = "https://other.test/shop/".into();
         let mut archive = link(&site, 3, "broken");
         archive["referrer"] = site.url.clone().into();
-        site.state().links = vec![link(&site, 1, "broken"), elsewhere, archive];
+        // The page names a post, and the post says it lives at another address.
+        let mut other = link(&site, 4, "broken");
+        other["referrer"] = format!("{}/shop/?paged=2", site.url.trim_end_matches('/')).into();
+        site.state().links = vec![
+            link(&site, 1, "broken"),
+            elsewhere,
+            archive,
+            other,
+            link(&site, 5, "broken"),
+        ];
         let rows = core.links_list(s, false, 0).await.unwrap().rows;
-        assert_eq!(core.links_rescan(rows[0].id).await.unwrap(), 3);
-        for r in &rows[1..] {
+        assert_eq!(core.links_rescan(rows[0].id).await.unwrap(), 5);
+        // What a page that refuses says about posts doesn't count.
+        site.state().refuses_visitors = Some(403);
+        assert_eq!(
+            core.links_rescan(rows[4].id).await.unwrap_err().to_string(),
+            NOT_A_POST
+        );
+        site.state().refuses_visitors = None;
+        for r in &rows[1..4] {
             assert_eq!(
                 core.links_rescan(r.id).await.unwrap_err().to_string(),
                 NOT_A_POST
@@ -1399,7 +1484,7 @@ mod tests {
             .filter(|(t, _)| t == "rescan-post-links")
             .map(|c| c.1.clone())
             .collect();
-        assert_eq!(asked, [json!({ "post_id": 5 })]);
+        assert_eq!(asked, [json!({ "post_id": 5 }), json!({ "post_id": 5 })]);
     }
 
     #[test]
@@ -1498,12 +1583,15 @@ mod tests {
                 .iter()
                 .all(|(_, a)| a.get("include_code").is_none())
         );
+        site.state().emails = vec![email(3, "failed")];
+        core.emails_list(s, "", "").await.unwrap();
+        assert!(!core.listed.lock().unwrap().rows.is_empty());
         core.mark_sign_in_again(s).unwrap();
         assert!(matches!(
             core.snippets_list(s, "").await,
             Err(SiteError::SignInAgain)
         ));
-        // One held site doesn't stop another.
+        // A site that is taken away takes its rows along.
         core.remove_site(s).await.unwrap();
         assert!(core.listed.lock().unwrap().rows.is_empty());
     }

@@ -148,6 +148,8 @@ pub struct State {
     pub mcp_gone_after: Option<String>,
     /// This tool does its work, and its answer never arrives.
     pub lose_answer: Option<String>,
+    /// This tool does its work, and its answer is empty: something ended PHP on the way.
+    pub empty_answer: Option<String>,
     /// Tools this connector doesn't have.
     pub no_tools: Vec<&'static str>,
     pub themes: Vec<serde_json::Value>,
@@ -329,6 +331,7 @@ impl Default for State {
             refuses_visitors: None,
             mcp_gone_after: None,
             lose_answer: None,
+            empty_answer: None,
             no_tools: Vec::new(),
             themes: vec![json!({
                 "stylesheet": "twentytwentyfive", "name": "Twenty Twenty-Five", "version": "1.2",
@@ -1350,6 +1353,10 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, sent: String) -> Response {
                 s.lose_answer = None;
                 drop(s);
                 hang_up();
+            }
+            if s.empty_answer.as_deref() == Some(name.as_str()) {
+                s.empty_answer = None;
+                return StatusCode::OK.into_response();
             }
             match out {
                 Ok(v) => json!({ "content": [{ "type": "text", "text": v.to_string() }], "structuredContent": v }),
