@@ -35,6 +35,7 @@ function plainDetail(detail: string): string {
   const first = detail.split(/(?<=\.)\s+/)[0];
   return /https?:\/\//.test(first) ? "The site sent steps for the AI app." : first;
 }
+const INSTALL = "https://github.com/joychetry/wp-sites-hq/blob/main/docs/install.md";
 const CLAUDE = "claude mcp add wp-sites-hq -- wpshq mcp";
 const CONFIG = '{ "mcpServers": { "wp-sites-hq": { "command": "wpshq", "args": ["mcp"] } } }';
 
@@ -598,6 +599,15 @@ function Connect({ onClose, onAccess }: { onClose: () => void; onAccess: () => v
             </li>
           ))}
         </ol>
+        <p className="callout">
+          <Glyph name="info" />
+          <span>
+            The AI app has to find the <span className="mono">wpshq</span> command. The .deb and .rpm see to that. On macOS, on Windows and with the AppImage, put it on your PATH first.{" "}
+            <button type="button" className="link" onClick={() => api.openLink(INSTALL).catch((e) => note({ text: String(e), ok: false }))}>
+              How to install the command
+            </button>
+          </span>
+        </p>
         <p className="callout" role="status">
           <Glyph name={seen >= opened ? "check" : "clock"} />
           <span>

@@ -166,6 +166,7 @@ test("connect shows the command to add WP Sites HQ to an AI app", async () => {
   // The head's, and the empty plans list's.
   fireEvent.click(screen.getAllByRole("button", { name: "Connect an AI app" })[0]);
   expect(screen.getByText("claude mcp add wp-sites-hq -- wpshq mcp")).toBeInTheDocument();
+  expect(screen.getByText(/has to find the/)).toHaveTextContent(/The \.deb and \.rpm see to that\. .*put it on your PATH first\. How to install the command$/);
   fireEvent.click(screen.getAllByRole("button", { name: "Copy" })[0]);
   expect(await screen.findByText("Copied the Claude Code command.")).toBeInTheDocument();
   expect(writeText).toHaveBeenCalledWith("claude mcp add wp-sites-hq -- wpshq mcp");
