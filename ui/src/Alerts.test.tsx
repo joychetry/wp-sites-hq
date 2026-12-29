@@ -63,7 +63,7 @@ const ALERTS = [
 ];
 const SETTINGS: AppSettings = {
   report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false,
-  notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true }, ...NO_RULES,
+  notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true, looks: true }, ...NO_RULES,
 };
 
 type Answers = Record<string, (args: Record<string, unknown>) => unknown>;
@@ -263,15 +263,15 @@ test("Settings switches each kind, and the test notice says when the system bloc
   await screen.findByRole("region", { name: "To do" });
   go("Settings");
   const card = await screen.findByRole("region", { name: "Notices" });
-  const names = ["A site goes down or comes back", "A new vulnerability", "A certificate is about to end", "A domain is about to end", "A site needs a new sign-in", "Backups fail or stop happening", "A client's report waits for you"];
+  const names = ["A site goes down or comes back", "A new vulnerability", "A certificate is about to end", "A domain is about to end", "A site needs a new sign-in", "Backups fail or stop happening", "A client's report waits for you", "A site looks different after updates that ran by themselves"];
   expect(within(card).getAllByRole("switch").map((s) => (s as HTMLInputElement).labels![0].textContent)).toEqual(names);
   for (const s of within(card).getAllByRole("switch")) expect(s).toBeChecked();
-  for (const [i, kind] of (["down", "vulnerability", "certificate", "domain", "sign_in", "backup", "report"] as const).entries()) {
+  for (const [i, kind] of (["down", "vulnerability", "certificate", "domain", "sign_in", "backup", "report", "looks"] as const).entries()) {
     fireEvent.click(within(card).getByRole("switch", { name: names[i] }));
     await waitFor(() => expect(saved.notices[kind]).toBe(false));
     await waitFor(() => expect(within(card).getByRole("switch", { name: names[i] })).toBeEnabled());
   }
-  expect(saved).toEqual({ ...SETTINGS, notices: { down: false, vulnerability: false, certificate: false, domain: false, sign_in: false, backup: false, report: false } });
+  expect(saved).toEqual({ ...SETTINGS, notices: { down: false, vulnerability: false, certificate: false, domain: false, sign_in: false, backup: false, report: false, looks: false } });
   fireEvent.click(within(card).getByRole("button", { name: "Send a test notice" }));
   expect((await screen.findAllByText("Test notice sent.")).length).toBeGreaterThan(0);
   blocked = true;

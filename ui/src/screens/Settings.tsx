@@ -8,6 +8,7 @@ import { api, useAppUpdate, useAutostart, useBackups, useRules, type AppSettings
 import { BeforeUpdates, KeepBackups, MoveBackups, OpenBackupFolder } from "../components/BackupFolder";
 import { Channels } from "../components/Channels";
 import { fileSize } from "../components/MediaPicker";
+import { PictureSettings } from "../components/Pictures";
 import { RecoveryKeySheet } from "../components/RecoveryKey";
 import { AutoNote, autoSites, stopIgnoring } from "../components/Held";
 import type { PlanRow } from "../components/JobSheet";
@@ -310,6 +311,7 @@ const NOTICES: [keyof AppSettings["notices"], string][] = [
   ["sign_in", "A site needs a new sign-in"],
   ["backup", "Backups fail or stop happening"],
   ["report", "A client's report waits for you"],
+  ["looks", "A site looks different after updates that ran by themselves"],
 ];
 
 function Notices({ s, busy, save }: ReportSettings & { s: AppSettings }) {
@@ -645,6 +647,11 @@ export function Settings({ theme, setTheme, density, setDensity, onReports, onCh
         </div>
         <div className="stack">
           {rs.s && <UpdateRules {...rs} s={rs.s} sites={sites} inventory={inventory} onPlan={onPlan} />}
+          {rs.s && (
+            <Card icon="image" title="Pictures of updates" id="set-pictures">
+              <PictureSettings on={rs.s.pictures} busy={rs.busy} onChange={(pictures) => rs.save({ ...rs.s!, pictures })} />
+            </Card>
+          )}
           <Reports onReports={onReports} />
           {rs.s && <DataSources {...rs} s={rs.s} />}
           {rs.s && <Notices {...rs} s={rs.s} />}

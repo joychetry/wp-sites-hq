@@ -8,7 +8,8 @@ import react from "@vitejs/plugin-react";
 export default defineConfig(({ mode }) => ({
   plugins: [react()],
   clearScreen: false,
-  server: { port: 1420, strictPort: true },
+  // The tests' mock core shows pictures of crates/core/tests.
+  server: { port: 1420, strictPort: true, ...(mode === "test" && { fs: { allow: [".."] } }) },
   resolve:
     mode === "mock"
       ? { alias: { "@tauri-apps/api/core": "/e2e/mock-core.ts", "@tauri-apps/api/event": "/e2e/mock-core.ts" } }

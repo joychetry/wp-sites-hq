@@ -25,7 +25,7 @@ const GROUPS: [string, string[]][] = [
   ["Vulnerabilities", ["vulnerability"]],
   ["Certificates and domains", ["certificate", "domain"]],
   ["Sign-in needed", ["sign_in"]],
-  ["Updates", ["broke", "missed"]],
+  ["Updates", ["broke", "missed", "looks"]],
   ["Backups", ["backup"]],
   ["Client reports", ["report"]],
 ];

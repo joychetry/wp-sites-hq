@@ -195,17 +195,19 @@ export type AppSettings = {
   agentedseo: boolean;
   auto_update: boolean;
   /** Which kinds a desktop notice is shown for. Off: listed under Alerts, not told. */
-  notices: { down: boolean; vulnerability: boolean; certificate: boolean; domain: boolean; sign_in: boolean; backup: boolean; report: boolean };
+  notices: { down: boolean; vulnerability: boolean; certificate: boolean; domain: boolean; sign_in: boolean; backup: boolean; report: boolean; looks: boolean };
   /** Days a new version waits before it is run, 0 to 30. */
   update_wait: number;
   /** Fixes for known vulnerabilities wait too. */
   update_wait_fixes: boolean;
   update_window: UpdateWindow;
+  /** Pictures of a site's pages before and after its updates, unless the review says otherwise. */
+  pictures: boolean;
 };
 /** One problem from when it opened to when it was over. The words are the core's own. */
 export type Alert = {
   id: number;
-  /** down, vulnerability, certificate, domain, sign_in, backup or report; a newer core may know more. */
+  /** down, vulnerability, certificate, domain, sign_in, backup, report or looks; a newer core may know more. */
   kind: string;
   site_id: number | null;
   site: string | null;
@@ -216,6 +218,8 @@ export type Alert = {
   resolved_at: number | null;
   hidden: boolean;
   seen: boolean;
+  /** The job it is about (looks). */
+  job?: number | null;
 };
 /** A newer WP Sites HQ; `notes` is plain text from the release's CHANGELOG section. */
 export type AppUpdateFound = { version: string; notes: string; date: number | null };
@@ -578,6 +582,29 @@ export type Job = {
   expired: boolean;
   items: JobItem[];
 };
+
+/** How much of a page changed. Only said when two pictures of it were compared. */
+export type Looks = "same" | "small" | "different";
+type Box = [number, number, number, number];
+/** One page of a site in a job. The boxes are pixels in each picture: left, top, width, height. */
+export type PicturePage = {
+  id: number;
+  path: string;
+  /** Null: not compared, and `note` says why. */
+  looks: Looks | null;
+  note: string;
+  areas: { before: Box; after: Box }[];
+  before: boolean;
+  after: boolean;
+  before_at: number | null;
+  taken_at: number | null;
+  /** The files were deleted: "age", "room" or "person". */
+  gone: string;
+};
+/** A site's pages before and after a job. `looks`: of the page that changed most. */
+export type SitePictures = { site_id: number; site_name: string; step: "before" | "between" | "after" | "done"; looks: Looks | null; pages: PicturePage[] };
+/** The browser that takes the pictures, and the room they use. */
+export type Kept = { browser: { name: string; version: string } | null; bytes: number };
 
 /** Who started something done through WP Sites HQ. */
 export type Actor = "human" | "agent" | "agent_confirmed";
@@ -942,7 +969,15 @@ export const api = {
   openLink: (url: string, site?: number) => invoke<void>("link_open", { url, site }),
   jobs: () => invoke<Job[]>("jobs_list"),
   /** `backup`: before an update; without it as Settings say. */
-  startJob: (title: string, changes: Change[], backup?: BackupFirst) => invoke<Job>("job_start", { title, changes, backup }),
+  startJob: (title: string, changes: Change[], backup?: BackupFirst, pictures?: boolean) => invoke<Job>("job_start", { title, changes, backup, pictures }),
+  picturesOf: (job: number) => invoke<SitePictures[] | null>("pictures_of", { job }),
+  /** A `data:` URL of a PNG, or null when it is gone. */
+  picture: (id: number, after: boolean, small: boolean) => invoke<string | null>("picture", { id, after, small }),
+  picturesBrowser: () => invoke<Kept | null>("pictures_browser"),
+  /** Somebody looked at a site's comparison, so its alert is over. */
+  picturesSeen: async (job: number, site: number) => invoke<void>("pictures_seen", { job, site }),
+  deletePictures: () => invoke<Kept>("pictures_delete"),
+  openPicturePage: (id: number) => invoke<void>("picture_open_page", { id }),
   job: (id: number) => invoke<Job>("job_get", { id }),
   postTypes: (id: number) => read<PostType[]>("content_types", { id }),
   posts: (id: number, query: Query) => invoke<Listing>("content_list", { id, query }),
@@ -1268,6 +1303,18 @@ export function useJob(id: number) {
     };
   }, [load]);
   return job;
+}
+
+/** A job's pictures, kept fresh while it runs. */
+export function usePictures(job: number): SitePictures[] | null {
+  const [list, setList] = useState<SitePictures[] | null>(null);
+  useEffect(() => {
+    const reload = () => void api.picturesOf(job).then(setList, () => {});
+    reload();
+    const off = listen("jobs-changed", reload);
+    return () => void off.then((f) => f()).catch(() => {});
+  }, [job]);
+  return list;
 }
 
 const TOOL: Record<Action["do"], string> = {

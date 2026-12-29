@@ -14,6 +14,7 @@ import { ChangeTile } from "./PkgTile";
 import { heldBy, inWindow, planTitle } from "../fleet";
 import { startsAt } from "../format";
 import { HeldPill } from "./Held";
+import { JobPictures, PicturesLine } from "./Pictures";
 
 /** One change as the plan shows it, before the core has it. Name, icon and note are for the pick list. */
 export type PlanRow = {
@@ -147,7 +148,7 @@ function BackupLine({ on, data, first, setFirst }: First & { on: Site[] }) {
 }
 
 /** Under the review's list: what is checked, and what can't be put back. */
-function Checks({ rows, sites, onShowOld, backup }: { rows: PlanRow[]; sites: Site[]; onShowOld?: () => void; backup: First }) {
+function Checks({ rows, sites, onShowOld, backup, shots }: { rows: PlanRow[]; sites: Site[]; onShowOld?: () => void; backup: First; shots: Parameters<typeof PicturesLine>[0] }) {
   const updates = rows.filter(isUpdate);
   const on = sites.filter((s) => updates.some((r) => r.change.site_id === s.id));
   if (on.length === 0) return null;
@@ -159,6 +160,7 @@ function Checks({ rows, sites, onShowOld, backup }: { rows: PlanRow[]; sites: Si
         <Glyph name="shield" />
         <span>{checksLine(on)}</span>
       </p>
+      <PicturesLine {...shots} />
       {rows.some((r) => r.change.action.do === "update_core") && (
         <p>
           <Glyph name="info" />
@@ -260,6 +262,8 @@ export function JobSheet({ state, inventory, sites = [], onShowOld, onClose, onB
   const [busy, setBusy] = useState(false);
   const { data: backups } = useBackups();
   const [first, setFirst] = useState<BackupFirst | null>(null);
+  // Null: as Settings says.
+  const [shots, setShots] = useState<boolean | null>(null);
   const chosen = rows.filter((_, i) => picked.has(i) && !isHeld(i));
   const bySite = useMemo(() => bySiteOf(rows, (i) => !isHeld(i)), [rows, inventory]);
   // One change of a site that has to wait makes the site's others wait, so their order stays.
@@ -279,11 +283,11 @@ export function JobSheet({ state, inventory, sites = [], onShowOld, onClose, onB
       return next;
     });
 
-  const start = async (changes: Change[], title: string, backup?: BackupFirst) => {
+  const start = async (changes: Change[], title: string, backup?: BackupFirst, pictures?: boolean) => {
     setBusy(true);
     setError(null);
     try {
-      const job = await api.startJob(title, changes, backup);
+      const job = await api.startJob(title, changes, backup, pictures);
       setJobId(job.id);
       setStep("progress");
     } catch (e) {
@@ -310,7 +314,7 @@ export function JobSheet({ state, inventory, sites = [], onShowOld, onClose, onB
 
   if (step === "progress" && jobId != null) {
     // A new job (a retry) mounts a new sheet, so focus moves into it and Esc still works.
-    return <Progress key={jobId} jobId={jobId} title={state.title} pick={pick} onClose={onClose} onRetry={start} />;
+    return <Progress key={jobId} jobId={jobId} title={state.title} pick={pick} sites={sites} inventory={inventory} onClose={onClose} onRetry={start} />;
   }
 
   const back = fromPlan && state.start === "plan" ? "Back" : backLabel;
@@ -373,7 +377,7 @@ export function JobSheet({ state, inventory, sites = [], onShowOld, onClose, onB
               kind={danger ? "danger" : "primary"}
               arrow={!danger}
               disabled={busy || chosen.length === 0}
-              onClick={() => start(chosen.map((r) => r.change), title, first ?? undefined)}
+              onClick={() => start(chosen.map((r) => r.change), title, first ?? undefined, shots ?? undefined)}
             >
               {busy ? "Starting…" : nothing ? "Nothing to run" : confirmLabel}
             </Button>
@@ -458,7 +462,7 @@ export function JobSheet({ state, inventory, sites = [], onShowOld, onClose, onB
             </section>
           ))}
           <OnHold rows={held} />
-          <Checks rows={chosen} sites={sites} onShowOld={onShowOld} backup={{ data: backups, first: first ?? backups?.first ?? "day", setFirst }} />
+          <Checks rows={chosen} sites={sites} onShowOld={onShowOld} backup={{ data: backups, first: first ?? backups?.first ?? "day", setFirst }} shots={{ on: shots, set: setShots }} />
         </div>
       )}
     </Sheet>
@@ -469,11 +473,13 @@ type ProgressProps = {
   jobId: number;
   title: string;
   pick: boolean;
+  sites: Site[];
+  inventory?: Map<number, SiteInventory>;
   onClose: () => void;
   onRetry: (changes: Change[], title: string, backup?: BackupFirst) => void;
 };
 
-function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
+function Progress({ jobId, title, pick, sites, inventory, onClose, onRetry }: ProgressProps) {
   const job = useJob(jobId);
   const items = job?.items ?? [];
   const finished = items.filter((i) => i.state !== "waiting" && i.state !== "running").length;
@@ -657,6 +663,7 @@ function Progress({ jobId, title, pick, onClose, onRetry }: ProgressProps) {
           );
         })}
       </ul>
+      {job && <JobPictures job={job} sites={sites} inventory={inventory} onRun={onRetry} />}
       {without && (
         <Sheet
           dialog
