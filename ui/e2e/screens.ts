@@ -1190,6 +1190,17 @@ export const SCREENS: Screen[] = [
     },
   },
   {
+    name: "publish-many-leave",
+    open: async (page) => {
+      await nav("Content")(page);
+      await page.getByRole("button", { name: "Publish on several sites" }).click();
+      await page.getByRole("textbox", { name: "Title" }).fill("Open on Sunday");
+      await page.getByRole("checkbox", { name: /mc-c/ }).check();
+      await page.getByRole("button", { name: "Review the plan" }).click();
+      await page.getByRole("button", { name: "Close without changes" }).click();
+    },
+  },
+  {
     name: "content-unavailable",
     open: async (page) => {
       await nav("Content")(page);

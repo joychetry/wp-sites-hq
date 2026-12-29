@@ -8,7 +8,7 @@ import { FIRST } from "./BackupFolder";
 import { Select } from "./controls";
 import { toast } from "./feedback";
 import { Button, Details, Glyph, type GlyphName } from "./ui";
-import { Sheet } from "./Sheet";
+import { LeaveAsk, Sheet } from "./Sheet";
 import { SiteTile } from "./SiteTile";
 import { ChangeTile } from "./PkgTile";
 import { heldBy, inWindow, planTitle } from "../fleet";
@@ -260,6 +260,7 @@ export function JobSheet({ state, inventory, sites = [], onShowOld, onClose, onB
   const [jobId, setJobId] = useState<number | null>(fromPlan ? null : state.jobId);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const { data: backups } = useBackups();
   const [first, setFirst] = useState<BackupFirst | null>(null);
   // Null: as Settings says.
@@ -330,6 +331,7 @@ export function JobSheet({ state, inventory, sites = [], onShowOld, onClose, onB
         : `Make these ${chosen.length} changes`;
   const nothing = chosen.length === 0 && held.length > 0 && held.length === asked.length;
   return (
+    <>
     <Sheet
       fit
       title={title}
@@ -368,7 +370,8 @@ export function JobSheet({ state, inventory, sites = [], onShowOld, onClose, onB
           <span className="grow" role="status">
             {step === "plan" && `${chosen.length} selected`}
           </span>
-          <Button onClick={onClose}>Close without changes</Button>
+          {/* The form under this holds what was typed, and closing throws it away. */}
+          <Button onClick={backProp ? () => setLeaving(true) : onClose}>Close without changes</Button>
           {step === "plan" ? (
             <Button kind="primary" arrow disabled={chosen.length === 0} onClick={() => setStep("confirm")}>
               {chosen.length === 0 ? "Review the changes" : chosen.length === 1 ? "Review the change" : `Review ${chosen.length} changes`}
@@ -467,6 +470,8 @@ export function JobSheet({ state, inventory, sites = [], onShowOld, onClose, onB
         </div>
       )}
     </Sheet>
+    {leaving && <LeaveAsk onStay={() => setLeaving(false)} onLeave={onClose} />}
+    </>
   );
 }
 

@@ -219,6 +219,14 @@ test("publishes one entry on several sites as one plan", async () => {
   const again = screen.getByRole("dialog", { name: "Publish on several sites" });
   expect(within(again).getByRole("textbox", { name: "Title" })).toHaveValue("Open on Sunday");
   expect(within(again).getByRole("checkbox", { name: /Beta/ })).toBeChecked();
+  // Closing from the plan would throw the entry away, so it asks.
+  fireEvent.click(within(again).getByRole("button", { name: "Review the plan" }));
+  const close = async () => fireEvent.click(within(await screen.findByRole("dialog", { name: /Open on Sunday/ })).getByRole("button", { name: "Close without changes" }));
+  await close();
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Close without saving?" })).getByRole("button", { name: "Keep editing" }));
+  await close();
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Close without saving?" })).getByRole("button", { name: "Close without saving" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
 test("a publish-many row says the kind, the date, the status and the categories", () => {

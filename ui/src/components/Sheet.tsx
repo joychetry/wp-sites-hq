@@ -133,23 +133,28 @@ export function Sheet({ title, intro, steps, icon, dialog, fit, footer, asks, on
         <div className="content">{children}</div>
         {footer && <footer>{footer}</footer>}
       </aside>
-      {leaving && (
-        <Sheet
-          dialog
-          title="Close without saving?"
-          onClose={() => setLeaving(false)}
-          footer={
-            <>
-              <Button onClick={() => setLeaving(false)}>Keep editing</Button>
-              <Button kind="danger" onClick={onClose}>
-                Close without saving
-              </Button>
-            </>
-          }
-        >
-          <p>What you typed here is not saved yet.</p>
-        </Sheet>
-      )}
+      {leaving && <LeaveAsk onStay={() => setLeaving(false)} onLeave={onClose} />}
     </>
+  );
+}
+
+/** Asked before what somebody typed is thrown away. */
+export function LeaveAsk({ onStay, onLeave }: { onStay: () => void; onLeave: () => void }) {
+  return (
+    <Sheet
+      dialog
+      title="Close without saving?"
+      onClose={onStay}
+      footer={
+        <>
+          <Button onClick={onStay}>Keep editing</Button>
+          <Button kind="danger" onClick={onLeave}>
+            Close without saving
+          </Button>
+        </>
+      }
+    >
+      <p>What you typed here is not saved yet.</p>
+    </Sheet>
   );
 }
