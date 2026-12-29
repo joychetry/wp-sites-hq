@@ -108,6 +108,22 @@ Honest limits of a desktop app, and of this first beta:
 - **Only the pages it loads are checked:** the home page, and up to five more you
   add for each site under Sites. They are loaded as a visitor who isn't signed
   in, so a broken form or a broken wp-admin can go unseen.
+- **Pictures before and after need a browser** on this computer: Chrome, Edge, Chromium or
+  Brave. Without one, the other checks still run. One installed from Flatpak isn't found, and
+  Chromium from Snap may not be able to hand its picture over.
+- **Pictures were tried on Linux with Google Chrome only;** on Windows and macOS not yet.
+- **What a picture shows** is the top 2400 pixels of a page, 1280 pixels wide, as a visitor who
+  isn't signed in sees it. A phone's view, a menu that opens or the rest of a long page isn't in it.
+- **A page that never finishes loading isn't compared.** One image or script that doesn't answer for
+  25 seconds is enough.
+- **The words for a picture are a hint.** Two parts added in different places can count as
+  "Looks different" though only little changed, and a small change can matter. A part that moves
+  by itself, such as a slider, isn't compared.
+- **A firewall's own page can be in the picture.** The app looks first whether a page answers
+  as it should, but a firewall can answer so and still show "Checking your browser".
+- **No pictures behind a folder password.** The browser would have to be given it where other
+  programs on this computer can read it. Sites that aren't on https get none either, unless they
+  run on this computer or in your own network.
 - **Sites with an older plugin get fewer checks.** Before connector 1.1.0 the site
   keeps no earlier copy, so a theme that breaks a page can't be put back, and a
   plugin only with Classic Monks Pro. The review step names those sites.

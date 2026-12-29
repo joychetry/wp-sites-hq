@@ -32,6 +32,12 @@ your content or your passwords.
   site has answered through it. A database password you type in then is never saved.
   A folder used by two computers also has a small file with a random name for each that says
   it is at work there.
+- Pictures of your sites' pages from before and after an update, unless you turn that off. The
+  browser on this computer takes them, with an empty profile that is deleted right after. They are
+  in the app's data folder for 30 days, 500 MB at most, and you can delete them in Settings. They
+  aren't sent anywhere, and AI apps can't see them. The page loads as in any visit: its own statistics,
+  adverts and other services see a visitor from this computer. The app asks the browser not to talk to
+  its maker in the meantime, but what the browser does is up to the browser.
 - The connection check's report. **Copy the report** puts it on your clipboard and
   nowhere else: you decide who gets it. It has the site's address, versions and
   what each step found, and no passwords, user names or sign-ins.

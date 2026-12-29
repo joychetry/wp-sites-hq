@@ -112,6 +112,8 @@ Linux notes: `docs/dev-linux.md`.
   from your computer. A plugin or theme that breaks one is put back and the page is
   loaded again before the job says "Rolled back". WordPress itself can't be put back;
   the job says what broke and stops the other WordPress updates.
+- **Pictures before and after.** Your own Chrome, Edge, Chromium or Brave takes a picture of the same
+  pages around an update, and the app says which sites look different. You compare them and decide.
 - **Security.** Once a day each site's WordPress, plugins and themes are looked up
   in [WPVulnerability](https://www.wpvulnerability.net) (free, no key).
   WordPress counts as one problem on each site, with the full list a click away. The same

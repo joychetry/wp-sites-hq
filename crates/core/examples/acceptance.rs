@@ -19,6 +19,7 @@
 //!   update-plugin <plugin file> <url>...   one job: update the plugin on those sites
 //!   check-pages <url> <path>...            the pages checked around each update
 //!   job <url> <actions JSON>               one job with any actions, as the window sends them
+//!   pictures <job> <folder>              how that job's pages looked before and after, and the pictures as files
 //!   rule <plugin|theme|core> <package> <ignore|no_wait> [version]   an update rule for every site
 //!   rules-clear | update-wait <days> | window <from> <to> | window off
 //!   queue <url> <actions JSON>             start a job and leave; prints when each change is queued for
@@ -479,6 +480,29 @@ async fn main() -> Res<()> {
                 .collect();
             let job = core.start_job("Live job", changes).await?;
             print_job(&wait(&core, job.id).await?);
+            Ok(())
+        }
+        "pictures" => {
+            use base64::Engine;
+            let (job, dir) = (arg(1)?.parse()?, Path::new(arg(2)?));
+            std::fs::create_dir_all(dir)?;
+            for p in core.pictures_of(job)?.into_iter().flat_map(|s| s.pages) {
+                println!(
+                    "  {}  {:?}  {} areas  {} {}",
+                    p.path,
+                    p.looks,
+                    p.areas.len(),
+                    p.note,
+                    p.gone
+                );
+                for (after, which) in [(false, "before"), (true, "after")] {
+                    if let Some(data) = core.picture(p.id, after, false) {
+                        let data = data.rsplit(',').next().unwrap_or_default();
+                        let bytes = base64::engine::general_purpose::STANDARD.decode(data)?;
+                        std::fs::write(dir.join(format!("{job}-{}-{which}.png", p.id)), bytes)?;
+                    }
+                }
+            }
             Ok(())
         }
         "rule" => {

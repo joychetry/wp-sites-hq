@@ -58,6 +58,16 @@ cd ui && npm run build && npm test && npx playwright test
 scripts/licence-audit.sh        # cargo deny check; needs cargo-deny
 ```
 
+Pictures before and after updates are taken by an installed browser. One test uses the real one,
+so it is left out unless you ask for it. Run it on each system you change something for:
+
+```sh
+cargo test -p monks-core --lib -- --ignored --exact pictures::tests::a_real_browser_takes_a_picture --nocapture
+```
+
+It finds the browser as the app does, takes pictures of pages it serves itself on 127.0.0.1, and
+prints the browser, its version and the times. It takes about a minute, and fails when there is no browser.
+
 The core keeps at least 80% test coverage
 (`cargo llvm-cov -p monks-core --summary-only`).
 
