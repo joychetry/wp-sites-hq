@@ -13,7 +13,7 @@ Say what you found, how to reproduce it, and what an attacker could do with it.
 You'll get an answer within 7 days. Once a fix is released, the advisory is
 published with credit to you, unless you'd rather stay anonymous.
 
-Problems in the Classic Monks plugin (the connector on each site) go to the
+Problems in the plugin on your sites (WP Sites HQ, Classic Monks) go to the
 same place; we pass them on.
 
 ## Supported versions
@@ -24,10 +24,10 @@ Updates for WP Sites HQ), so staying current is one click.
 ## How WP Sites HQ protects your sites
 
 - **Alerts elsewhere.** Alerts go only to your own mail server, to an address that
-  begins with hooks.slack.com/services or discord.com/api/webhooks, or through your own
-  bot at api.telegram.org. Redirects aren't followed. A mail password is sent only over an encrypted connection with a valid
+  begins with hooks.slack.com/services, discord.com/api/webhooks or discordapp.com/api/webhooks, or
+  through your own bot at api.telegram.org. Redirects aren't followed. A mail password is sent only over an encrypted connection with a valid
   certificate (a mail tool on this computer may be plain), and only to the server and
-  user name it was typed for. AI apps and scripts can't read or use any of it. Names
+  username it was typed for. AI apps and scripts can't read or use any of it. Names
   from your sites can't add mail headers, mention anyone or become links to follow. A Telegram
   chat is found only by a code used once: other people who write to the bot are never offered.
 - **Secrets.** Every site sign-in, mail password, webhook address and Telegram bot token is
@@ -47,10 +47,10 @@ Updates for WP Sites HQ), so staying current is one click.
   site's name first. The plugin puts one PHP file with a random name on the site, which
   works without WordPress. It answers only to a 256-bit secret made for that one restore.
   The site has only the secret's hash; the app keeps the secret encrypted like a sign-in
-  and sends it to the site's own address over https and nowhere else. To anything else the
+  and sends it to the site's own address over https (http on local addresses) and nowhere else. To anything else the
   file is a page that doesn't exist, and after 20 wrong tries it closes. It writes only
   into a folder and tables of its own until the switch, never follows links, and runs no
-  code or SQL from outside other than the rows of the backup. It and all it made are gone
+  code or SQL from outside other than the tables and rows of the backup. It and all it made are gone
   when the restore is kept, undone or discarded. By itself that happens after 24 hours, but
   only if nothing was switched, or if the app found the site well afterwards. Otherwise the
   file, which still answers only to the secret, and the old copy stay until a person decides.
@@ -67,34 +67,39 @@ Updates for WP Sites HQ), so staying current is one click.
   folder and the folder around it, never into a folder of another WordPress, and only into the
   database a person agreed to. The app shows that database, its server and every folder outside of
   WordPress before anything is sent, because an attacker may have named others. If the site names another
-  database meanwhile, it asks again. A site that can be asked is never restored this way; the app
-  checks that itself when the restore begins.
+  database meanwhile, it asks again. A site in the app that can be asked is never restored this way; the app
+  checks that itself when the restore begins. A site you removed from the app isn't asked: if it still works,
+  add it and sign in first.
 - **The password of a database** you type in for such a restore is only in memory. It goes
   to the site with each request, over https, and is written to one place: the site's new
-  `wp-config.php`. After a restart the app asks for it again.
-- **Sign-ins after a restore.** Everybody is signed out. Login passwords and roles are those of
+  `wp-config.php`. After a restart the app asks for it again. If the login comes from a `wp-config.php`
+  instead, the site keeps it in the restore's folder until the restore ends.
+- **Sign-ins after a restore of the database.** Everybody is logged out of WordPress. Login passwords and roles are those of
   the backup, and the window names the administrators who come back or go before it starts.
-  Revoked Application Passwords stay revoked. Connections of apps keep the rights they have
-  today, not those of the day of the backup. After a restore through a file a person uploaded
+  Revoked Application Passwords stay revoked. Connections of apps never get more rights than they have
+  today. One whose user isn't in the backup, or had more rights then, ends. After a restore through a file a person uploaded
   there are none of those: a site that is down can't say which were still good, and some may
   be an attacker's. The app and your AI apps sign in again.
 - **The window is the only operator.** The app window holds the operator role.
   The `wpshq` command and `wpshq mcp` (AI apps) talk to the core over a local
   socket (a 0700 folder on macOS and Linux, an owner-only named pipe on Windows)
   and are always agents: they can read, change one site only where you turned on
-  agent access and the site approves the change, and propose plans for many
-  sites that run only after you confirm them in the window. An agent's plan
-  expires after 7 days. Tools that other plugins add run with the agents' own
+  agent access, and propose plans that run only after you confirm them in the window. Every
+  update and rollback is such a plan, and it expires after 7 days. On one site, the site asks you first
+  about a change that replaces or deletes something. It doesn't ask about one that only adds: with
+  agent access on, an agent can publish a new post, write a comment, or add media from a link without asking. Tools that other plugins add run with the agents' own
   sign-in, never the app's, also when they only read.
 - **TLS.** Certificates are checked against your operating system's trust store.
-- **On each site.** Classic Monks uses OAuth 2.1 with PKCE, short-lived tokens
-  and refresh-token rotation, logs every change, and can require approval for
-  risky ones.
+- **On each site.** The plugin uses OAuth 2.1 with PKCE, short-lived tokens
+  and refresh-token rotation, logs changes, and asks for approval before an agent
+  replaces or deletes something.
 - **Updates** are signed. The app checks the signature against the public key
   built into it before installing anything.
 
 ## Known limits
 
+- The app's database isn't encrypted, only the secrets in it. Whoever can read your files can read the list of
+  your sites, clients, notes and history. An encrypted disk protects them when the computer is lost.
 - The Linux Secret Service has no per-app access control: any program running
   as you can read the master key while your keyring is unlocked. The same is
   true of every Linux app that uses it.
@@ -106,7 +111,8 @@ Updates for WP Sites HQ), so staying current is one click.
   Security after a restore, and choose an older backup.
 - During a restore, on servers that don't read `.htaccess`, such as nginx, only the random name of the
   folder keeps visitors away from what was sent and from the old copy. The site shows that
-  name nowhere, and no file waits there under a name that servers run as PHP.
+  name nowhere, and no file waits there under a name that servers run as PHP, unless its name would get too long
+  or it is in a folder nobody may write to.
 - A restore file that was uploaded and never used stays on the site until somebody asks for it or
   deletes it. It answers nobody without the secret, and it does nothing after its end time. The app calls
   it once more when that is over, so that it goes, if the site answers and the app runs.
@@ -116,7 +122,8 @@ Updates for WP Sites HQ), so staying current is one click.
   lost computer can't be changed.
 - The installers are not code-signed yet (see [the install guide](https://github.com/joychetry/wp-sites-hq/blob/main/docs/install.md)).
   Download them only from the GitHub releases page.
-- The Windows named-pipe owner check is written but not yet tested on Windows.
+- On Windows the pipe is made for your user only. That it works there is tested; that another user on the same
+  computer is turned away isn't.
 - Dependabot alert 1 (GHSA-wrw7-89jp-8q8g, glib before 0.20: unsound
   `VariantStrIter` iterators) stays open. glib 0.18 comes in through Tauri's
   Linux stack (gtk 0.18, webkit2gtk 2.0, wry, tao, muda, tray-icon), and Tauri
