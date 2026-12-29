@@ -82,6 +82,60 @@ pub struct Hour {
     pub up: bool,
 }
 
+/// The share of checks that found a site up in the last 24 hours and 30 days, and those 24 hours by hour.
+type Shares = (Option<f64>, Option<f64>, Vec<Option<Hour>>);
+
+/// What was counted stays right until the site's next check, and moves on with the clock after this many seconds.
+/// While hundreds of sites are checked the window asks again with every few results.
+const COUNTED_FOR: i64 = 300;
+
+/// Counted shares by site, with the site's newest check and the time they were counted for.
+pub(crate) type Counted = HashMap<i64, ((i64, i64), Shares)>;
+
+fn shares(c: &Connection, site: i64) -> rusqlite::Result<Shares> {
+    // The days that are over are counted already; only the checks before and after them are read
+    // one by one.
+    let month = c
+        .prepare_cached(
+            "WITH cut AS MATERIALIZED (SELECT unixepoch() - 30 * 24 * 3600 AS t),
+             whole AS MATERIALIZED (
+                 SELECT total(checks) AS n, total(up) AS up,
+                     coalesce(min(first_at), 0) AS first_at, coalesce(max(last_at), 0) AS last_at
+                 FROM site_days WHERE site_id = ?1 AND first_at > (SELECT t FROM cut)),
+             part AS (
+                 SELECT up FROM uptime WHERE site_id = ?1
+                     AND at > (SELECT t FROM cut) AND at < (SELECT first_at FROM whole)
+                 UNION ALL
+                 SELECT up FROM uptime WHERE site_id = ?1
+                     AND at > (SELECT max(t, last_at) FROM cut, whole))
+             SELECT 100 * (whole.up + (SELECT total(up) FROM part))
+                 / nullif(whole.n + (SELECT count(*) FROM part), 0) FROM whole",
+        )?
+        .query_row([site], |r| r.get(0))?;
+    let mut day = vec![None; 24];
+    let (mut checks, mut found_up) = (0, 0);
+    let mut hours = c.prepare_cached(
+        "SELECT (unixepoch() - at) / 3600, CAST(avg(CASE WHEN up = 1 THEN ms END) AS INTEGER), count(*), sum(up)
+         FROM uptime WHERE site_id = ?1 AND at > unixepoch() - 24 * 3600 GROUP BY 1",
+    )?;
+    for h in hours.query_map([site], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, i64>(3)?,
+        ))
+    })? {
+        let (ago, ms, n, up) = h?;
+        (checks, found_up) = (checks + n, found_up + up);
+        if let Some(slot) = usize::try_from(23 - ago).ok().and_then(|i| day.get_mut(i)) {
+            *slot = Some(Hour { ms, up: up == n });
+        }
+    }
+    let share = (checks > 0).then(|| found_up as f64 * 100.0 / checks as f64);
+    Ok((share, month, day))
+}
+
 pub(crate) fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -644,6 +698,7 @@ impl Core {
     /// The site is gone: forget what its checks knew.
     pub(crate) fn forget_checks(&self, id: i64) {
         self.check_locks.lock().unwrap().remove(&id);
+        self.shares.lock().unwrap().remove(&id);
         let mut w = self.watch.lock().unwrap();
         w.checking.remove(&id);
         w.offline.remove(&id);
@@ -812,37 +867,30 @@ impl Core {
                     offline: offline.contains(&s.id),
                     ..Default::default()
                 };
-                if let Some((at, up, status, ms, error)) = c
-                    .query_row(
-                        "SELECT at, up, status, ms, error FROM uptime WHERE site_id = ?1 ORDER BY rowid DESC LIMIT 1",
-                        [s.id],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-                    )
+                let mut rowid = 0;
+                if let Some((newest, at, up, status, ms, error)) = c
+                    .prepare_cached(
+                        "SELECT rowid, at, up, status, ms, error FROM uptime WHERE site_id = ?1 ORDER BY rowid DESC LIMIT 1",
+                    )?
+                    .query_row([s.id], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+                    })
                     .optional()?
                 {
+                    rowid = newest;
                     (m.checked_at, m.up, m.status, m.ms) = (Some(at), Some(up), status, ms);
                     *(if up { &mut m.note } else { &mut m.error }) = error;
                 }
-                let share = |secs: i64| -> rusqlite::Result<Option<f64>> {
-                    c.query_row(
-                        "SELECT avg(up) * 100 FROM uptime WHERE site_id = ?1 AND at > unixepoch() - ?2",
-                        params![s.id, secs],
-                        |r| r.get(0),
-                    )
-                };
-                m.uptime_day = share(24 * 3600)?;
-                m.uptime_month = share(30 * 24 * 3600)?;
-                m.day = vec![None; 24];
-                let mut hours = c.prepare_cached(
-                    "SELECT (unixepoch() - at) / 3600, CAST(avg(CASE WHEN up = 1 THEN ms END) AS INTEGER), min(up)
-                     FROM uptime WHERE site_id = ?1 AND at > unixepoch() - 24 * 3600 GROUP BY 1",
-                )?;
-                for h in hours.query_map([s.id], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get::<_, i64>(2)?)))? {
-                    let (ago, ms, up) = h?;
-                    if let Some(slot) = usize::try_from(23 - ago).ok().and_then(|i| m.day.get_mut(i)) {
-                        *slot = Some(Hour { ms, up: up == 1 });
+                let until = (rowid, now() / COUNTED_FOR);
+                let kept = self.shares.lock().unwrap().get(&s.id).cloned();
+                (m.uptime_day, m.uptime_month, m.day) = match kept {
+                    Some((of, shares)) if of == until => shares,
+                    _ => {
+                        let shares = shares(c, s.id)?;
+                        self.shares.lock().unwrap().insert(s.id, (until, shares.clone()));
+                        shares
                     }
-                }
+                };
                 if m.up == Some(false) {
                     m.down_since = c.query_row(
                         "SELECT min(coalesce(failed_at, at)) FROM uptime WHERE site_id = ?1 AND up = 0
@@ -1085,6 +1133,97 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         url
+    }
+
+    /// The month's share is read from the days that are kept in short. It is what counting every
+    /// check of the month says, with days closed or not and the month beginning inside a day.
+    #[tokio::test]
+    async fn the_share_of_a_month_is_the_same_as_from_every_check() {
+        let home = tempfile::tempdir().unwrap();
+        let core = Core::start(home.path(), Options::default()).await.unwrap();
+        core.db(|c| {
+            for id in 1..=4 {
+                c.execute(
+                    "INSERT INTO sites (id, name, url, api_url, mode) VALUES (?1, 'S', 'https://s' || ?1 || '.test', '', 'basic')",
+                    [id],
+                )?;
+            }
+            // Site 1: 40 days. 2: only today. 3: ended 35 days ago. 4: never checked.
+            for (id, from, to) in [(1, 40 * 86400, 0), (2, 1800, 0), (3, 40 * 86400, 35 * 86400)] {
+                c.execute(
+                    "WITH RECURSIVE t (at) AS (SELECT unixepoch() - ?2 UNION ALL SELECT at + 907 FROM t WHERE at + 907 <= unixepoch() - ?3)
+                     INSERT INTO uptime (site_id, at, up, status, ms) SELECT ?1, at, at % 7 <> 0, 200, 90 FROM t",
+                    params![id, from, to],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let same = |when: &str| {
+            let month: Vec<Option<f64>> = core
+                .monitors()
+                .unwrap()
+                .iter()
+                .map(|m| m.uptime_month)
+                .collect();
+            for (i, share) in month.iter().enumerate() {
+                let every: Option<f64> = core
+                    .db(|c| {
+                        c.query_row(
+                            "SELECT avg(up) * 100 FROM uptime WHERE site_id = ?1 AND at > unixepoch() - 30 * 86400",
+                            [i as i64 + 1],
+                            |r| r.get(0),
+                        )
+                    })
+                    .unwrap();
+                assert_eq!(share.is_some(), every.is_some(), "{when}, site {}", i + 1);
+                let (a, b) = (share.unwrap_or(0.0), every.unwrap_or(0.0));
+                assert!((a - b).abs() < 1e-6, "{when}, site {}: {a}, {b}", i + 1);
+            }
+        };
+        same("no day closed");
+        core.db(|c| (1..=4).try_for_each(|id| crate::history::close_days(c, id)))
+            .unwrap();
+        let days = "SELECT count(*) FROM site_days WHERE site_id = 1";
+        assert!(
+            core.db(|c| c.query_row(days, [], |r| r.get::<_, i64>(0)))
+                .unwrap()
+                >= 39
+        );
+        // Counted again: a new check came in.
+        let check = |c: &Connection| {
+            c.execute(
+                "INSERT INTO uptime (site_id, up, status, ms) VALUES (1, 0, 500, 90)",
+                [],
+            )
+        };
+        core.db(check).unwrap();
+        same("the days closed");
+        // It reads them there: the checks inside a closed day aren't needed any more.
+        let count = || core.db(|c| shares(c, 1)).unwrap();
+        let before = count();
+        core.db(|c| {
+            c.execute(
+                "DELETE FROM uptime WHERE site_id = 1 AND at BETWEEN unixepoch() - 20 * 86400 AND unixepoch() - 10 * 86400",
+                [],
+            )
+        })
+        .unwrap();
+        assert_eq!(count(), before);
+        // Between two checks nothing is counted again, until the clock moved on.
+        core.db(|c| {
+            c.execute(
+                "DELETE FROM uptime WHERE site_id = 1 AND up = 0 AND at < unixepoch() - 60",
+                [],
+            )
+        })
+        .unwrap();
+        let day = || core.monitors().unwrap()[0].uptime_day.unwrap();
+        let kept = day();
+        for ((_, at), _) in core.shares.lock().unwrap().values_mut() {
+            *at -= 1;
+        }
+        assert!(day() > kept, "{kept}, {}", day());
     }
 
     #[tokio::test]

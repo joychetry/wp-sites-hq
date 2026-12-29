@@ -35,7 +35,7 @@ export function bySite(sites: Site[], b: Backups, removed: boolean): SiteBackups
 }
 
 /** Bytes a site's backups take on this computer. */
-export const onDisk = (all: Backup[], b: Backups) => [...new Set(all.map((x) => x.folder))].reduce((n, f) => n + (b.used[f] ?? 0), 0);
+export const onDisk = (all: Backup[], b: Pick<Backups, "used">) => [...new Set(all.map((x) => x.folder))].reduce((n, f) => n + (b.used[f] ?? 0), 0);
 
 export const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 export const clock = (hour: number) => `${String(hour).padStart(2, "0")}:00`;

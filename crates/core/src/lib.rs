@@ -180,6 +180,8 @@ pub struct Core {
     watch: Arc<Mutex<monitor::Watch>>,
     /// One check of a site's home page at a time; others wait for its answer.
     check_locks: Mutex<HashMap<i64, RefreshLock>>,
+    /// How much each site was up, counted at its newest check.
+    shares: Mutex<monitor::Counted>,
     /// One question whether this computer is online at a time.
     asking: tokio::sync::Mutex<()>,
     limits: net::Limits,
@@ -245,6 +247,7 @@ impl Core {
             running: Mutex::new(HashMap::new()),
             watch: Default::default(),
             check_locks: Mutex::new(HashMap::new()),
+            shares: Mutex::default(),
             asking: tokio::sync::Mutex::new(()),
             limits: net::Limits::default(),
             refresh_locks: Mutex::new(HashMap::new()),

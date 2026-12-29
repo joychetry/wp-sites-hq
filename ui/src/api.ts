@@ -293,6 +293,8 @@ export type OpenedBackups = {
   /** It is the one WP Sites HQ uses already. */
   mine: boolean;
 };
+/** What one site's panel shows. */
+export type SiteBackups = Pick<Backups, "backups" | "used">;
 export type Backups = {
   folder: string;
   /** False: the folder isn't there (a disk that is away). */
@@ -912,6 +914,7 @@ export const api = {
   remove: (id: number) => invoke<Removed>("site_remove", { id }),
   removeWithBackups: (id: number) => invoke<Removed>("site_remove_with_backups", { id }),
   backups: () => invoke<Backups>("backups_list"),
+  backupsOf: (id: number) => invoke<SiteBackups>("backups_of", { id }),
   backupLook: (id: number) => invoke<BackupLook>("backup_look", { id }),
   /** Starts one, or goes on with the site's unfinished one. */
   backupLookStop: (id: number) => invoke<void>("backup_look_stop", { id }),
@@ -1243,6 +1246,8 @@ function useLive<T>(load: () => Promise<T>, event: string) {
 }
 
 export const useBackups = () => useLive(api.backups, "backups-changed");
+/** One site's: with hundreds of sites every site's are thousands. */
+export const useBackupsOf = (id: number) => useLive(useCallback(() => api.backupsOf(id), [id]), "backups-changed");
 export const useRestores = () => useLive(api.allRestores, "backups-changed");
 export const useRuns = () => useLive(api.runs, "reports-changed");
 export const useSchedules = () => useLive(api.schedules, "reports-changed");

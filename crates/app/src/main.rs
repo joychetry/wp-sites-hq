@@ -586,8 +586,9 @@ fn job_get(state: State<'_, AppCore>, id: i64) -> Res<Job> {
 }
 
 #[tauri::command]
-fn jobs_list(state: State<'_, AppCore>) -> Res<Vec<Job>> {
-    core(&state)?.jobs(20).map_err(|e| e.to_string())
+async fn jobs_list(state: State<'_, AppCore>) -> Res<Vec<Job>> {
+    let core = core(&state)?;
+    blocking(move || core.jobs(20).map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
@@ -1360,8 +1361,9 @@ fn zip_stage(state: State<'_, AppCore>, name: String, data: String) -> Res<Stage
 }
 
 #[tauri::command]
-fn monitors_list(state: State<'_, AppCore>) -> Res<Vec<Monitor>> {
-    core(&state)?.monitors().map_err(|e| e.to_string())
+async fn monitors_list(state: State<'_, AppCore>) -> Res<Vec<Monitor>> {
+    let core = core(&state)?;
+    blocking(move || core.monitors().map_err(|e| e.to_string())).await
 }
 
 /// Check every home page and look up every domain now; with `id`, only that site's.
@@ -2086,6 +2088,7 @@ fn main() {
             site_remove,
             site_remove_with_backups,
             backups::backups_list,
+            backups::backups_of,
             backups::backup_look,
             backups::backup_look_stop,
             backups::backup_start,

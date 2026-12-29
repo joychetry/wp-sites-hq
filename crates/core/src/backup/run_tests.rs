@@ -1300,3 +1300,40 @@ async fn a_folder_with_a_persons_files_gets_one_of_its_own() {
     assert_eq!(made(&core, s.id).await.state, "complete");
     assert_eq!(core.backups().unwrap().backups.len(), 2);
 }
+
+/// A site's panel gets its own backups and their size, not those of every site.
+#[tokio::test]
+async fn one_sites_backups_are_only_its_own() {
+    let (s, core) = Setup::new().await;
+    let mine = made(&core, s.id).await;
+    core.db(|c| {
+        c.execute(
+            "INSERT INTO sites (id, name, url, api_url, mode) VALUES (77, 'Other', 'https://other.test', '', 'basic')",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO backups (site_id, site_name, site_url, folder, list, why, state, started_at)
+             VALUES (77, 'Other', 'https://other.test', '/nowhere/other', 'l', 'you', 'complete', 1)",
+            [],
+        )
+    })
+    .unwrap();
+    *core.backups.used.lock().unwrap() = None;
+    let of = core.backups_of(s.id).unwrap();
+    assert_eq!(
+        of.backups.iter().map(|b| b.id).collect::<Vec<_>>(),
+        [mine.id]
+    );
+    assert!(
+        of.used[&mine.folder] > 0 && of.used.len() == 1,
+        "{:?}",
+        of.used
+    );
+    // What it counted for one site isn't taken for every site's.
+    let all = core.backups().unwrap();
+    assert!(
+        all.backups.len() == 2 && all.used.len() == 2,
+        "{:?}",
+        all.used
+    );
+}

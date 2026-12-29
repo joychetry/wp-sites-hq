@@ -208,6 +208,13 @@ pub struct Busy {
 }
 
 #[derive(Debug, Serialize)]
+pub struct SiteBackups {
+    pub backups: Vec<Backup>,
+    /// Bytes on the disk by site folder.
+    pub used: HashMap<String, u64>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct Overview {
     pub folder: String,
     /// The folder is there. False: nothing can be made, checked or deleted.
@@ -334,6 +341,15 @@ fn select(c: &Connection, which: &str, p: impl rusqlite::Params) -> rusqlite::Re
     .collect()
 }
 
+fn used_by(backups: &[Backup]) -> HashMap<String, u64> {
+    let mut used = HashMap::new();
+    for b in backups.iter().filter(|b| !b.folder.is_empty()) {
+        used.entry(b.folder.clone())
+            .or_insert_with(|| store::used(Path::new(&b.folder)));
+    }
+    used
+}
+
 fn settings(c: &Connection) -> rusqlite::Result<Settings> {
     let json: Option<String> = c
         .query_row(
@@ -434,19 +450,11 @@ impl Core {
                 settings(c)?.key_saved_at,
             ))
         })?;
-        let kept = self.backups.used.lock().unwrap().clone();
-        let used = match kept.filter(|(at, _)| at.elapsed().as_secs() < 30) {
-            Some((_, used)) => used,
-            None => {
-                let mut used = HashMap::new();
-                for b in backups.iter().filter(|b| !b.folder.is_empty()) {
-                    used.entry(b.folder.clone())
-                        .or_insert_with(|| store::used(Path::new(&b.folder)));
-                }
-                *self.backups.used.lock().unwrap() = Some((Instant::now(), used.clone()));
-                used
-            }
-        };
+        let used = self.used_now().unwrap_or_else(|| {
+            let used = used_by(&backups);
+            *self.backups.used.lock().unwrap() = Some((Instant::now(), used.clone()));
+            used
+        });
         let mut busy: Vec<Busy> = self
             .backups
             .busy
@@ -477,6 +485,20 @@ impl Core {
             message: self.backups.said.lock().unwrap().clone(),
             used,
         })
+    }
+
+    /// One site's backups: with hundreds of sites every site's are thousands.
+    pub fn backups_of(&self, site: i64) -> Result<SiteBackups, SiteError> {
+        let backups = self.db(|c| select(c, "site_id = ?1", [site]))?;
+        let used = self.used_now().unwrap_or_else(|| used_by(&backups));
+        Ok(SiteBackups { backups, used })
+    }
+
+    /// Bytes on the disk by site folder, when they were counted a moment ago.
+    fn used_now(&self) -> Option<HashMap<String, u64>> {
+        let kept = self.backups.used.lock().unwrap();
+        let (at, used) = kept.as_ref()?;
+        (at.elapsed().as_secs() < 30).then(|| used.clone())
     }
 
     /// Use another folder for backups. The ones there are move to it, unless their folder is gone.

@@ -75,6 +75,7 @@ All notable changes to WP Sites HQ. The format follows
 - If WP Sites HQ closes during a job, the next start says which changes were never sent, and looks at the site to say what a half-finished one left behind.
 
 ### Changes
+- With hundreds of sites the app no longer stands still while sites are checked. The monitoring list of 300 sites took 3.5 seconds to read and now takes a fraction of a second, a site's panel reads only its own backups, and Clients opens faster.
 - When WP Sites HQ can't start, the window says first what is wrong and what helps.
 - Searching the settings of Classic Monks says "1 setting matches".
 - A site from a list that was never signed in says "Sign in", not "Sign in again".

@@ -1028,7 +1028,7 @@ const BK_ALERTS = (): Alert[] =>
     { id: 814, site_id: null, site: null, severity: "warning" as const, title: "Backups are catching up", body: "This computer was off, asleep or offline, or WP Sites HQ wasn't running. 3 sites wait for a backup, and they are made now, one after another." },
   ].map((a, i) => ({ ...a, kind: "backup", opened_at: now - 1800 * (i + 1), resolved_at: null, hidden: false, seen: false }));
 let ALERTS: Alert[] = fixture === "bk-alerts" ? BK_ALERTS() : none || ["first", "alerts-none"].includes(fixture) ? [] : alertsOf().map((a, i) => (fixture === "alerts-hidden" ? { ...a, seen: true, hidden: i > 3 } : a));
-const PAST_ALERTS: Alert[] = !ALERTS.length
+let PAST_ALERTS: Alert[] = !ALERTS.length
   ? []
   : [
       { id: 901, kind: "down", site_id: 6, site: "Portfolio", severity: "danger", title: "Portfolio is back up", body: "It was down for 25 minutes.", opened_at: now - 7 * 3600, resolved_at: now - 6 * 3600, hidden: false, seen: true },
@@ -1471,6 +1471,28 @@ let RUNS: ReportRun[] =
         : fixture === "rep-again"
           ? [runOf(1, "ready", { sent_at: now - 5 * 86400, sent_to: "rosa@corner-bakery.test" })]
           : [];
+// ?fixture=fleet300, continued: a year behind it, as crates/core/examples/fleet.rs makes for the core.
+if (fixture === "fleet300") {
+  CLIENTS = Array.from({ length: 60 }, (_, i) => ({ id: i + 1, name: `${REP_CLIENTS[i % 7]} ${i + 1}`, email: `client${i + 1}@example.test`, notes: "" }));
+  sites = sites.map((s, i) => ({ ...s, client_id: (i % 60) + 1 }));
+  COSTS = sites.flatMap((s, i) => [cost(i * 2 + 1, { site_id: s.id }, "cost", "Hosting", 24000, "EUR", "year", "2027-03-01"), cost(i * 2 + 2, { site_id: s.id }, "charge", "Care plan", 9900, "EUR", "month")]);
+  BACKUPS = Array.from({ length: 30 }, (_, day) =>
+    sites.map((s, i) => {
+      const at = now - day * 86400 - i * 60;
+      return backup({ id: 9000 - day * 300 - i, site_id: s.id, site_name: s.name, site_url: s.url, folder: `site-${s.id}`, why: "schedule", started_at: at, ended_at: at + 50, checked_at: at + 50 });
+    }),
+  ).flat();
+  BK_PLANS = sites.map((s) => ({ site_id: s.id, every: "day", hour: 2, weekday: 1, next: atHour(2) }));
+  PAST_REPORTS = Array.from({ length: 720 }, (_, i) => pastOf(720 - i, (i % 60) + 1, Math.floor(i / 60) + 1, Math.floor(i / 60) * 30 + 2));
+  RUNS = CLIENTS.map((c) => runOf(c.id, "ready", c.id % 9 === 0 ? { holes: ["The shop is down."] } : {}));
+  SCHEDULES = new Map(CLIENTS.map((c) => [c.id, { saved: true, on: true, reviewed: true, channel_id: 1, last_sent: now - 31 * 86400 }]));
+  PAST_ALERTS = Array.from({ length: 100 }, (_, i) => ({ ...PAST_ALERTS[0], id: 9000 - i, title: `${sites[i].name} is back up`, site_id: sites[i].id, site: sites[i].name }));
+  for (let id = 1; id <= 20; id++)
+    jobs.push({
+      id, title: "Update Yoast SEO on 300 sites", created_at: now - 86400 * (21 - id), finished_at: now - 86400 * (21 - id) + 900, proposed_by: "human", agent_app: null, confirmed_at: now - 86400 * (21 - id), declined_at: null, expired: false,
+      items: sites.map((s, i) => ({ id: id * 1000 + i, site_id: s.id, site_name: s.name, action: { do: "update_plugin", plugin: "x/x.php" }, label: "Update Yoast SEO", from_version: "26.1", to_version: "26.2", state: i % 9 ? "done" : "failed", message: i % 9 ? "Updated. The home page works." : "The update could not be installed." })),
+    });
+}
 const mailOf = (r: ReportRun): ReportMail => {
   const s = scheduleOf(CLIENTS.find((c) => c.id === r.client_id)!);
   const [y, m] = r.month.split("-").map(Number);
@@ -1484,7 +1506,13 @@ const runTo = (id: number, over: Partial<ReportRun>) => {
   return RUNS.find((r) => r.id === id)!;
 };
 
+/** The real core answers in text: every answer is new, so a page that draws all of it again shows here too. */
 export async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  const v = await answer<T>(cmd, args);
+  return fixture === "fleet300" && v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v;
+}
+
+async function answer<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
   const id = args.id as number;
   const r = (v: unknown) => v as T;
   const pro = siteTools(cmd, args, sites, fixture);
@@ -1571,6 +1599,12 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       if (BK === "loading") return new Promise<T>(() => {});
       if (BK === "error") throw "The database is busy.";
       return r(JSON.parse(JSON.stringify(backupsNow())));
+    case "backups_of": {
+      if (BK === "loading") return new Promise<T>(() => {});
+      if (BK === "error") throw "The database is busy.";
+      const all = backupsNow();
+      return r({ backups: all.backups.filter((b) => b.site_id === id), used: all.used });
+    }
     case "backup_look_stop":
       return r(null);
     case "backup_look":
@@ -2265,6 +2299,8 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
 }
 
 export async function listen(event: string, f: (e: { payload: unknown }) => void) {
+  // A test says that one kind of thing changed: window.dispatchEvent(new Event("core:monitors-changed")).
+  window.addEventListener(`core:${event}`, () => f({ payload: null }));
   const to = event === "media-progress" ? progress : event === "report-reading" ? readers : event === "check-step" ? checkers : listeners;
   to.push(f as () => void);
   return () => to.splice(to.indexOf(f as () => void), 1);

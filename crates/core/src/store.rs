@@ -34,6 +34,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0022_restores_by_hand.sql"),
     include_str!("../migrations/0023_report_schedules.sql"),
     include_str!("../migrations/0024_pictures.sql"),
+    include_str!("../migrations/0025_uptime_index.sql"),
 ];
 
 /// Schema version this build writes.

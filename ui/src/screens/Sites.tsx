@@ -5,7 +5,7 @@ import { dismiss, Empty, toast } from "../components/feedback";
 import { useConnectPlugin } from "../components/blocked";
 import { Combobox, SearchInput, Select, TagInput } from "../components/controls";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ago, api, useBackups, basicPluginNote, connectionLabel, connectorInfo, connectorOf, hasTool, NO_TOOLS, oldPlugin, noteOf, neverSignedIn, noTools, signInWord, siteStatus, useInventory, type AppSettings, type Folder, type Item, type PluginZip, type Site } from "../api";
+import { ago, api, useBackupsOf, basicPluginNote, connectionLabel, connectorInfo, connectorOf, hasTool, NO_TOOLS, oldPlugin, noteOf, neverSignedIn, noTools, signInWord, siteStatus, useInventory, type AppSettings, type Folder, type Item, type PluginZip, type Site } from "../api";
 import { finished, onDisk, said, when } from "../backups";
 import { fileSize } from "../components/MediaPicker";
 import { AddSiteButton, Button, Glyph, HeadActions, Kbd, Logo, Status } from "../components/ui";
@@ -543,8 +543,8 @@ function Inspector({ site: s, woo, groups, allTags, updates, connector, onCheck,
   const [note, setNote] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
-  const backups = useBackups().data;
-  const kept = backups?.backups.filter((b) => b.site_id === s.id) ?? [];
+  const backups = useBackupsOf(s.id).data;
+  const kept = backups?.backups ?? [];
   const last = kept.find(finished);
   const [withBackups, setWithBackups] = useState(false);
   // Errors float as toasts, so the sections below don't move under the pointer.

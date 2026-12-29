@@ -55,7 +55,7 @@ test("Sites with 300 sites: moving, ticking and filtering stay quick", async ({ 
 
 test("Updates, Plugins, Monitoring, Overview and the palette with 300 sites stay quick", async ({ page }) => {
   await watch(page);
-  for (const s of ["Updates", "Plugins", "Themes", "Monitoring", "Site tools", "Security", "Overview"]) await open(page, s);
+  for (const s of ["Updates", "Plugins", "Themes", "Content", "Media", "Users", "Comments", "Classic Monks", "Monitoring", "Site tools", "Security", "Overview"]) await open(page, s);
   expect(await longest(page)).toBeLessThan(OPEN);
   await watch(page);
   await page.keyboard.press("Control+k");
@@ -63,6 +63,55 @@ test("Updates, Plugins, Monitoring, Overview and the palette with 300 sites stay
   await expect(page.getByRole("dialog", { name: "Search or run a command" }).getByRole("option").first()).toBeVisible();
   await page.keyboard.press("Escape");
   expect(await longest(page)).toBeLessThan(ACT);
+});
+
+/** What a screen opens to besides its first list. */
+const PARTS: [string, (page: Page) => Promise<unknown>][] = [
+  ["Reports, To review", (page) => page.getByRole("tab", { name: "To review" }).click()],
+  ["Reports, Past reports", (page) => page.getByRole("tab", { name: "Past reports" }).click()],
+  ["Backups of a site", (page) => page.getByRole("button", { name: /^Open the backups of / }).first().click()],
+  ["Alerts", (page) => page.getByRole("button", { name: /^Alerts/ }).first().click()],
+];
+
+test("every main screen opens with 300 sites and a year behind them", async ({ page }) => {
+  test.setTimeout(90_000);
+  const took: [string, number, number][] = [];
+  const time = async (name: string, go: () => Promise<unknown>) => {
+    // Until it is really drawn, not only in the page.
+    const drawn = () => page.evaluate(() => new Promise<number>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(performance.now())))));
+    await watch(page);
+    const from = await drawn();
+    await go();
+    took.push([name, Math.round((await drawn()) - from), Math.round(await longest(page))]);
+  };
+  for (const s of ["Sites", "Updates", "Plugins", "Themes", "Monitoring", "Site tools", "Security", "Backups", "Clients", "Store", "Reports", "AI", "Settings", "Overview"])
+    await time(s, () => open(page, s));
+  for (const [name, go] of PARTS) {
+    await page.keyboard.press("Escape");
+    if (name !== "Alerts") await open(page, name.split(/,| of/)[0]);
+    await time(name, async () => (await go(page), await settled(page)));
+  }
+  console.log(took.map(([n, ms, freeze]) => `${n}: drawn after ${ms} ms, longest freeze ${freeze} ms`).join("\n"));
+  for (const [name, , freeze] of took) expect.soft(freeze, name).toBeLessThan(OPEN);
+});
+
+// While the core checks 300 sites it says up to four times a second that something changed. Every answer is new to the page.
+test("a check that comes in doesn't stop the page with 300 sites", async ({ page }) => {
+  test.setTimeout(60_000);
+  const took: [string, number][] = [];
+  for (const s of ["Overview", "Sites", "Updates", "Plugins", "Monitoring", "Security", "Backups", "Clients", "Reports"]) {
+    await open(page, s);
+    // What the page still reads after it opened isn't the check's.
+    await page.waitForTimeout(300);
+    await watch(page);
+    for (const what of ["monitors", "sites", "alerts"]) {
+      await page.evaluate((w) => window.dispatchEvent(new Event(`core:${w}-changed`)), what);
+      await page.waitForTimeout(100);
+    }
+    took.push([s, Math.round(await longest(page))]);
+  }
+  console.log(took.map(([n, ms]) => `${n}: longest freeze after a check ${ms} ms`).join("\n"));
+  for (const [name, freeze] of took) expect.soft(freeze, name).toBeLessThan(ACT);
 });
 
 test("the rail's Sites to show list and the Clients site picker with 300 sites stay quick", async ({ page }) => {
