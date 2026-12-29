@@ -455,8 +455,9 @@ pub fn take(
             "the page hadn't finished loading after {s} seconds"
         ));
     }
-    // The browser's own page about an address it won't open: the same picture each time.
-    if ["neterror", "main-frame-error"]
+    // The browser's own page about an address it won't open: the same picture each time. As a tag, which a page
+    // that only writes about it can't have in its text.
+    if ["neterror", "<div id=\"main-frame-error\""]
         .iter()
         .all(|w| ran.printed.contains(w))
     {

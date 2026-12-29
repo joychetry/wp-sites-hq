@@ -126,6 +126,8 @@ Honest limits of a desktop app, and of this first beta:
 - **Pictures were tried on Linux with Google Chrome and Chromium only;** on Windows and macOS not yet.
 - **What a picture shows** is the top 2400 pixels of a page, 1280 pixels wide, as a visitor who
   isn't signed in sees it. A phone's view, a menu that opens or the rest of a long page isn't in it.
+- **If the app itself crashes on Windows while a picture is taken,** the hidden browser stays until its
+  own time limit ends it, about half a minute. On Linux and macOS the next start ends it at once.
 - **A page that never finishes loading isn't compared.** One image or script that doesn't answer for
   25 seconds is enough.
 - **The words for a picture are a hint.** Two parts added in different places can count as

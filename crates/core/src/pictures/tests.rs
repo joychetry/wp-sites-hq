@@ -315,6 +315,7 @@ case "$does" in
   nothing) echo "net::ERR_FAILED" >&2;;
   late) yes "<p>a long page" | head -c 3000000; cp "$D/shot" "$OUT"; echo "Page load timed out." >&2;;
   left) cp "$D/shot" "$OUT"; echo '<body class="neterror"><div id="main-frame-error">';;
+  tells) cp "$D/shot" "$OUT"; echo '<p>class="neterror" &lt;div id="main-frame-error"&gt;';;
   rubbish) echo "not a picture" > "$OUT";;
   link) ln -s "$D/shot" "$OUT";;
   chatty) yes "<p>a long page" | head -c 3000000; yes "a long complaint about nothing" | head -c 3000000 >&2; cp "$D/shot" "$OUT";;
@@ -519,6 +520,8 @@ echo out >> "$D/moves"
                 "The before picture didn't work: Chromium made no picture",
             ),
             ("", "chatty", Some(Looks::Same), ""),
+            // A page about browsers, not the browser's own.
+            ("", "tells", Some(Looks::Same), ""),
         ] {
             let (w, f) = world(1).await;
             match does {
