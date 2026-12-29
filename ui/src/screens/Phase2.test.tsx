@@ -600,6 +600,16 @@ describe("the matrix grouped views", () => {
     expect(screen.getByText("Pick a plugin to manage it on that site")).toBeInTheDocument();
   });
 
+  test("with nothing in the list the inspector doesn't ask to pick a cell", () => {
+    matrix({ sites: [site({ ...A, sign_in_again: true })] });
+    expect(screen.queryByText(/^Pick a/)).toBeNull();
+    expect(screen.getByText("What you pick in the list shows here")).toBeInTheDocument();
+    cleanup();
+    matrix();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "no such plugin" } });
+    expect(screen.queryByText(/^Pick a/)).toBeNull();
+  });
+
   test("tells the page which view it shows", () => {
     const onView = vi.fn();
     matrix({ onView });

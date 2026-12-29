@@ -257,7 +257,7 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
       reading={themesAside && !(selSite && selCol)}
       label={selSite && selCol ? `${itemAt(selSite.id, selCol.id)?.name || selCol.name} on ${selSite.name}` : themesAside ? "Active theme on each site" : `${Noun} details`}
       empty={
-        view === "item" ? `Pick a site to manage this ${noun} there.` : view === "site" ? `Pick a ${noun} to manage it on that site.` : `Pick a cell to manage that ${noun} on that site.`
+        ready.length === 0 || rows.length === 0 ? `What you pick in the list shows here.` : view === "item" ? `Pick a site to manage this ${noun} there.` : view === "site" ? `Pick a ${noun} to manage it on that site.` : `Pick a cell to manage that ${noun} on that site.`
       }
     >
       {selSite && selCol ? (
