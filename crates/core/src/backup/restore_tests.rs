@@ -667,6 +667,12 @@ async fn nothing_else_runs_on_a_site_until_its_restore_is_finished() {
         .core
         .start_restore(t.backup, What::Everything, false, &t.name());
     assert_eq!(again.unwrap_err().to_string(), IN_THE_WAY);
+    // One that was looked at before the other began, as with two clicks at once.
+    let b = t.core.backup_row(t.backup).unwrap();
+    let again = t
+        .core
+        .begin_restore(&b, &t.core.site(t.s.id).unwrap(), What::Everything, false);
+    assert_eq!(again.unwrap_err().to_string(), IN_THE_WAY);
     // Updates a person starts say why they don't run.
     let action = crate::fleet::Action::UpdatePlugin {
         plugin: "akismet/akismet.php".into(),

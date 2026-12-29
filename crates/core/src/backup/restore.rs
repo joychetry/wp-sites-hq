@@ -464,7 +464,21 @@ impl Core {
             return Err(plain("That isn't the name of the site."));
         }
         self.restorable(&b)?;
+        self.begin_restore(&b, &site, what, config)
+    }
+
+    pub(super) fn begin_restore(
+        self: &Arc<Self>,
+        b: &Backup,
+        site: &Site,
+        what: What,
+        config: bool,
+    ) -> Result<i64, SiteError> {
         let mut busy = self.backups.busy.lock().unwrap();
+        // Another one may have begun while the list of this backup was read.
+        if self.restore_open(site.id) {
+            return Err(plain(IN_THE_WAY));
+        }
         self.nothing_else(&busy, site.id)?;
         let now = self.now();
         let id = self.db(|c| {
@@ -474,7 +488,7 @@ impl Core {
             )?;
             Ok(c.last_insert_rowid())
         })?;
-        self.run_restore(&mut busy, id, site.id, b.folder);
+        self.run_restore(&mut busy, id, site.id, b.folder.clone());
         Ok(id)
     }
 

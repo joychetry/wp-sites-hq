@@ -731,6 +731,21 @@ async fn only_the_database_brings_the_wp_config_it_needs() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn of_two_clicks_at_once_one_restore_begins() {
+    let t = shop().await;
+    let name = t.name();
+    let start = || {
+        t.core
+            .start_restore_by_hand(t.backup, What::Files, false, &name)
+    };
+    // Both ask the site before either of them begins.
+    let (one, two) = tokio::join!(start(), start());
+    assert!(one.is_ok() != two.is_ok());
+    let e = one.err().or(two.err()).unwrap().to_string();
+    assert_eq!(e, IN_THE_WAY);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_backup_whose_site_is_gone_from_the_app_adds_it() {
     let t = shop().await;
     t.core.remove_site(t.s.id).await.unwrap();
