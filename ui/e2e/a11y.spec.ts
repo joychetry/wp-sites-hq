@@ -650,7 +650,7 @@ test.describe("first steps", () => {
   test.describe("at 200% zoom", () => {
     test.use({ viewport: { width: 640, height: 400 }, deviceScaleFactor: 2 });
     test("nothing is lost sideways, and every step's buttons can be reached", async ({ page }) => {
-      test.setTimeout(process.env.SLOW_REACT ? 600_000 : 180_000);
+      test.setTimeout(180_000);
       for (const s of FIRST) {
         await show(page, s, "light");
         expect(await page.evaluate(() => document.documentElement.scrollWidth), s.name).toBeLessThanOrEqual(640);

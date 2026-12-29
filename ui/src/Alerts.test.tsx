@@ -169,6 +169,22 @@ test("each kind goes where it is fixed, past the group shown", async () => {
   expect(await screen.findByRole("dialog", { name: "Book Club: sign-in expired" })).toBeInTheDocument();
 });
 
+test("another site's sign-in takes the place of the one that waits, which ends", async () => {
+  const begun: unknown[] = [];
+  serve([], { sites_list: () => [...SITES, site({ id: 5, name: "Choir", sign_in_again: true })], site_sign_in_again: (a) => (begun.push(a.id), new Promise(() => {})) });
+  render(<App />);
+  await screen.findByRole("button", { name: /^Alerts/ });
+  const ask = (id: number) => act(async () => void window.dispatchEvent(new CustomEvent("wpshq:sign-in-again", { detail: id })));
+  await waitFor(async () => {
+    await ask(4);
+    expect(screen.getByRole("dialog", { name: "Book Club: sign-in expired" })).toBeInTheDocument();
+  });
+  expect([begun, calls("sign_in_cancel").length]).toEqual([[4], 0]);
+  await ask(5);
+  expect(await screen.findByRole("dialog", { name: "Choir: sign-in expired" })).toBeInTheDocument();
+  expect([begun, calls("sign_in_cancel").length]).toEqual([[4, 5], 1]);
+});
+
 test("the one about pictures opens the job they belong to, or says why not", async () => {
   const looks = alert(8, "looks", 1, "warning", "Corner Bakery looks different after its updates", "They ran by themselves. Look at the pictures and decide.", { site_id: null, site: null, job: 12 });
   let gone = false;

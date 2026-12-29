@@ -501,6 +501,22 @@ export const SCREENS: Screen[] = [
       await page.getByText("Did your site show another page").waitFor();
     },
   })),
+  {
+    // Left while the browser waits, and opened again.
+    name: "agents-back",
+    fixture: "lost-page",
+    open: async (page) => {
+      const tab = async () => {
+        await nav("AI")(page);
+        await page.getByRole("tab", { name: "Agent access", exact: true }).click();
+      };
+      await tab();
+      await page.getByRole("switch", { name: "Access for MC A" }).click();
+      await nav("Sites")(page);
+      await tab();
+      await page.getByRole("button", { name: "Open the page again" }).waitFor();
+    },
+  },
   { name: "palette", open: palette },
   { name: "settings", open: nav("Settings") },
   { name: "alerts", open: alerts },
@@ -1562,11 +1578,14 @@ export const SCREENS: Screen[] = [
 
 /** SLOW_REACT=100 npx playwright test: React's queue is this many ms late, as on a busy computer, so a step that runs ahead of the page's listeners fails. */
 const slowReact = (ms: number) => {
+  // Once in a page, however many screens a test opens in it.
+  if (Object.hasOwn(MessagePort.prototype.postMessage, "late")) return;
   const later = window.setTimeout.bind(window);
   const post = MessagePort.prototype.postMessage;
-  MessagePort.prototype.postMessage = function (this: MessagePort, ...a: unknown[]) {
+  const slow = function (this: MessagePort, ...a: unknown[]) {
     later(() => post.apply(this, a as Parameters<typeof post>), ms);
-  } as typeof post;
+  };
+  MessagePort.prototype.postMessage = Object.assign(slow, { late: true }) as typeof post;
 };
 
 /** Load the app with a theme and density already chosen, then open the screen. */
