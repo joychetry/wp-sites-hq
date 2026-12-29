@@ -209,7 +209,6 @@ function List<R extends { id?: number }, L extends SiteList<R>>(p: TableProps<R,
   const act = (site: Site, id: number): Act => ({
     busy: busy.has(id),
     run: async (work) => {
-      if (busy.has(id)) return;
       setBusy((b) => new Set(b).add(id));
       const at = [...(body.current?.rows ?? [])].findIndex((tr) => tr.dataset.id === String(id));
       const say = async (w: () => Promise<Said>) => {

@@ -320,13 +320,85 @@ test("a page's links are checked again", async () => {
   expect(await screen.findByText("No broken links on /shop/ now.")).toBeInTheDocument();
 });
 
-test("an answer to the list shown before doesn't land in the one shown now", async () => {
-  let late: (l: unknown) => void = () => {};
-  core({ links_list: (a) => (a.warnings ? list([link(2, { url: "https://maybe.test/" })]) : new Promise((ok) => (late = ok))) });
+test.each(["list", "error"])("an answer to the list shown before doesn't land in the one shown now: %s", async (kind) => {
+  let late = () => {};
+  core({ links_list: (a) => (a.warnings ? list([link(2, { url: "https://maybe.test/" })]) : new Promise((ok, no) => (late = () => (kind === "list" ? ok(list([link(1)])) : no("Too slow."))))) });
   show([A]);
   await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("links_list", expect.anything()));
   press("Maybe");
   await row("https://maybe.test/");
-  await act(async () => late(list([link(1)])));
+  await act(async () => late());
   expect(screen.queryByText("https://gone.test/1")).toBeNull();
+  expect(screen.queryByText(/Too slow/)).toBeNull();
+});
+
+test("a row at work can't be used again until its answer came", async () => {
+  let answer: (v: unknown) => void = () => {};
+  const wait = () => new Promise((ok) => (answer = ok));
+  core({ links_list: () => list([link(1)]), link_replace: wait, tasks_list: () => list([task(1)]), task_run: wait });
+  show([A]);
+  press(/^Replace: /, await row("https://gone.test/1"));
+  const d = screen.getByRole("dialog");
+  fireEvent.change(within(d).getByRole("textbox"), { target: { value: "https://new.test/" } });
+  press("Replace the link", d);
+  const link1 = await row("https://gone.test/1");
+  expect(within(link1).getByRole("button", { name: /^Working…: / })).toBeDisabled();
+  expect(within(link1).getByRole("button", { name: /^Check / })).toBeDisabled();
+  await act(async () => answer({ places: 1, undo: null }));
+  // Without a sure undo a link offers none either.
+  expect(await screen.findByText("Replaced in 1 place on Alpha.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  tab("Scheduled tasks");
+  press(/^Run now: /, await row("hook_1"));
+  press("Run now", screen.getByRole("dialog"));
+  const task1 = await row("hook_1");
+  expect(within(task1).getByRole("button", { name: /^Working…: / })).toBeDisabled();
+  expect(within(task1).getByRole("button", { name: /^Delete / })).toBeDisabled();
+  await act(async () => answer(null));
+});
+
+test("what a site doesn't allow can't be pressed", async () => {
+  core({ links_list: () => list([link(1)]), emails_list: () => list([email(1)]), tasks_list: () => list([task(1)]) });
+  show([pro(1, "Alpha", { capabilities: { abilities: ["get-broken-links", "get-email-logs", "list-cron-events"], plugin: { name: "Classic Monks Pro", version: "2.6.0" } } })]);
+  expect(within(await row("https://gone.test/1")).getByRole("button", { name: /^Check / })).toBeDisabled();
+  tab("Emails");
+  expect(within(await row("Order 1")).queryByRole("button", { name: /^Send again/ })).toBeNull();
+  tab("Scheduled tasks");
+  const r = await row("hook_1");
+  expect(within(r).getByRole("button", { name: /^Run now/ })).toBeDisabled();
+  expect(within(r).getByRole("button", { name: /^Delete/ })).toBeDisabled();
+});
+
+test("rows stay when a later read fails, and offline is said once", async () => {
+  let ok = true;
+  core({ links_list: () => (ok ? list([link(1)]) : Promise.reject("No answer.")), links_rescan: () => ((ok = false), 1) });
+  const { rerender } = render(<SiteTools sites={[A]} offline={false} onSettings={() => {}} />);
+  press(/^Check /, await row("https://gone.test/1"));
+  expect(await screen.findByText(/^Alpha didn't answer\. No answer\. Its rows are from \d\d:\d\d\./)).toBeInTheDocument();
+  expect(screen.getByText("https://gone.test/1")).toBeInTheDocument();
+  rerender(<SiteTools sites={[A]} offline onSettings={() => {}} />);
+  expect(screen.getByText("https://gone.test/1")).toBeInTheDocument();
+  expect(screen.queryByText(/didn't answer/)).toBeNull();
+  // Nothing was read yet: the page says it is this computer, not the site.
+  rerender(<SiteTools key="new" sites={[A]} offline onSettings={() => {}} />);
+  expect(await screen.findByText("This computer is offline. Nothing was changed.")).toBeInTheDocument();
+});
+
+test("a search asks only the sites whose list didn't fit, and 100 rows are drawn at a time", async () => {
+  const calls = core({ tasks_list: (a) => (a.site === 2 ? list(Array.from({ length: 100 }, (_, i) => task(i + 100)), { total: 240 }) : list([task(1), task(2)])) });
+  const { rerender } = render(<SiteTools sites={[A, B]} offline={false} onSettings={() => {}} />);
+  tab("Scheduled tasks");
+  await screen.findByText("100 shown");
+  expect(screen.getAllByRole("row")).toHaveLength(101);
+  press("Show 100 more");
+  expect(screen.getAllByRole("row")).toHaveLength(103);
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search the list" }), { target: { value: "hook" } });
+  await waitFor(() => expect(calls).toContainEqual(["tasks_list", { site: 2, search: "hook" }]), { timeout: 3000 });
+  expect(calls).not.toContainEqual(["tasks_list", { site: 1, search: "hook" }]);
+  // The site picked is gone from the list: the others show again.
+  press("Site: Any");
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Beta" }));
+  await waitFor(() => expect(screen.queryByText("hook_1")).toBeNull());
+  rerender(<SiteTools sites={[A]} offline={false} onSettings={() => {}} />);
+  await row("hook_1");
 });
