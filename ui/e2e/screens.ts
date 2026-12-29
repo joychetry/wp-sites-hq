@@ -445,8 +445,13 @@ export const SCREENS: Screen[] = [
     open: async (page) => {
       await page.clock.install();
       await open(page);
-      await page.clock.runFor(31_000);
-      await page.getByText("Did your site show another page").waitFor();
+      // The hint's own timer may start a moment after the click, so once isn't always enough.
+      const hint = page.getByText("Did your site show another page");
+      for (let i = 0; i < 20 && !(await hint.count()); i++) {
+        await page.clock.runFor(31_000);
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      await hint.waitFor();
     },
   })),
   { name: "palette", open: (page) => page.keyboard.press("Control+k") },
