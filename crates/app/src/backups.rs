@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use monks_core::backup::{
-    First, Keep, Look, Opened, Overview, Plan, Restore, RestoreLook, UndoLook, What,
+    First, HandLook, Keep, Look, Opened, Overview, Plan, Restore, RestoreLook, Typed, UndoLook,
+    What,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -24,6 +25,13 @@ pub async fn backup_look(state: State<'_, AppCore>, id: i64) -> Res<Look> {
         .look_at_backup(id)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Closed, stopped, or another site was chosen.
+#[tauri::command]
+pub fn backup_look_stop(state: State<'_, AppCore>, id: i64) -> Res<()> {
+    core(&state)?.stop_backup_look(id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -175,7 +183,8 @@ pub async fn restore_look(state: State<'_, AppCore>, id: i64) -> Res<RestoreLook
         .map_err(|e| e.to_string())
 }
 
-/// `name`: what the person typed. The core compares it with the site's.
+/// `name`: what the person typed. The core compares it with the site's. `by_hand`: they were told that the site can't be
+/// asked. The core asks it once more, and says no if it can.
 #[tauri::command]
 pub async fn restore_start(
     state: State<'_, AppCore>,
@@ -183,9 +192,95 @@ pub async fn restore_start(
     what: What,
     config: bool,
     name: String,
+    by_hand: bool,
 ) -> Res<i64> {
+    let core = core(&state)?;
+    match by_hand {
+        true => core.start_restore_by_hand(id, what, config, &name).await,
+        false => core.start_restore(id, what, config, &name),
+    }
+    .map_err(|e| e.to_string())
+}
+
+/// Ask where the restore file goes on this computer, and save it there under its own name. False: closed without choosing.
+#[tauri::command]
+pub async fn restore_save_file(app: AppHandle, state: State<'_, AppCore>, id: i64) -> Res<bool> {
+    let core = core(&state)?;
+    let file = core.new_restore_file(id).map_err(|e| e.to_string())?;
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title("Save the restore file")
+        .set_file_name(&file.name)
+        .add_filter("PHP file", &["php"]);
+    if let Ok(downloads) = app.path().download_dir() {
+        dialog = dialog.set_directory(downloads);
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
+    blocking(move || {
+        let Some(picked) = dialog.blocking_save_file() else {
+            return Ok(false);
+        };
+        let path = picked.into_path().map_err(|e| e.to_string())?;
+        // Its name is part of the address the app asks, so another one that was typed here isn't used.
+        let folder = path.parent().ok_or("This isn't a folder.")?;
+        core.save_restore_file(id, &file, folder)
+            .map_err(|e| e.to_string())?;
+        Ok(true)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn restore_uploaded(state: State<'_, AppCore>, id: i64) -> Res<()> {
     core(&state)?
-        .start_restore(id, what, config, &name)
+        .restore_uploaded(id)
+        .map_err(|e| e.to_string())
+}
+
+/// The login of a database as the page sends it. It isn't kept in this form.
+#[derive(serde::Deserialize)]
+pub struct Login {
+    name: String,
+    user: String,
+    password: String,
+    host: String,
+}
+
+/// What the restore file found: the databases and what is in them.
+#[tauri::command]
+pub async fn restore_hand_look(
+    state: State<'_, AppCore>,
+    id: i64,
+    which: Option<String>,
+    typed: Option<Login>,
+) -> Res<HandLook> {
+    let typed = typed.map(|t| Typed::new(t.name, t.user, t.password, t.host));
+    core(&state)?
+        .look_at_hand(id, which, typed)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// `database` and `host`: what the person saw.
+#[tauri::command]
+pub async fn restore_confirm(
+    state: State<'_, AppCore>,
+    id: i64,
+    database: String,
+    host: String,
+) -> Res<()> {
+    core(&state)?
+        .confirm_restore(id, &database, &host)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn restore_password(state: State<'_, AppCore>, id: i64, password: String) -> Res<()> {
+    core(&state)?
+        .restore_password(id, password)
         .map_err(|e| e.to_string())
 }
 
@@ -216,13 +311,33 @@ pub async fn restore_discard(state: State<'_, AppCore>, id: i64) -> Res<()> {
     core(&state)?.discard_restore(id).map_err(|e| e.to_string())
 }
 
-/// What the site got since the switch, which Undo loses, and what Undo leaves as it is.
+/// What the site got since the switch, which Undo loses.
 #[tauri::command]
 pub async fn restore_undo_look(state: State<'_, AppCore>, id: i64) -> Res<UndoLook> {
     core(&state)?
         .look_at_undo(id)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// What changed since the switch, which Undo leaves as it is. `since`: as `restore_undo_look` said.
+#[tauri::command]
+pub async fn restore_undo_files(
+    state: State<'_, AppCore>,
+    id: i64,
+    since: i64,
+) -> Res<Vec<String>> {
+    core(&state)?
+        .look_at_undo_files(id, since)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// End either of the two.
+#[tauri::command]
+pub fn restore_undo_look_stop(state: State<'_, AppCore>, id: i64) -> Res<()> {
+    core(&state)?.stop_undo_look(id);
+    Ok(())
 }
 
 #[cfg(test)]

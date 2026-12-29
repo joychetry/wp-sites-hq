@@ -221,6 +221,8 @@ pub struct List {
     pub roots: serde_json::Value,
     /// The site's `people` when the backup began: its administrators and the last user id.
     pub people: serde_json::Value,
+    /// The site's `layout`: what a restore has to know when the site is down. Null in a backup of an older plugin.
+    pub layout: serde_json::Value,
     pub packs: Vec<String>,
     pub files: Vec<FileEntry>,
     pub folders: Vec<FolderEntry>,
@@ -590,6 +592,14 @@ pub struct Lists {
     pub gone: HashSet<String>,
 }
 
+/// Each piece of a list once, as they lie on the disk.
+fn in_order(list: &List) -> Vec<(Kind, &Piece)> {
+    let mut all: Vec<(Kind, &Piece)> = list.pieces().collect();
+    all.sort_by_key(|(_, p)| (p.pack, p.at));
+    all.dedup_by_key(|(_, p)| (p.pack, p.at));
+    all
+}
+
 impl SiteStore {
     /// `me` is `place::name_of` this app.
     pub fn open(dir: &Path, key: Arc<BackupKey>, me: &str) -> Res<Self> {
@@ -721,9 +731,7 @@ impl SiteStore {
         only: Option<&HashSet<String>>,
         go: &dyn Fn(u64) -> bool,
     ) -> Res<HashSet<[u8; 32]>> {
-        let mut all: Vec<(Kind, &Piece)> = list.pieces().collect();
-        all.sort_by_key(|(_, p)| (p.pack, p.at));
-        all.dedup_by_key(|(_, p)| (p.pack, p.at));
+        let all = in_order(list);
         let mut bad = HashSet::new();
         let mut sizes = HashMap::new();
         for (kind, p) in all {
@@ -1380,6 +1388,16 @@ impl Writer {
             since = since.min(k.read);
         }
         Some(since)
+    }
+
+    /// How many bytes `finish` reads back.
+    pub fn to_read(&self, list: &List, full: bool) -> u64 {
+        let own = |p: &Piece| {
+            let pack = self.packs.get(p.pack as usize);
+            full || pack.is_none_or(|p| self.own.contains(p))
+        };
+        let all = in_order(list).into_iter().filter(|(_, p)| own(p));
+        all.map(|(_, p)| u64::from(p.size)).sum()
     }
 
     /// Read back what this backup wrote, or with `full` everything it uses, and only then write its list. `Damaged`:

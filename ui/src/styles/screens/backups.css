@@ -6,6 +6,12 @@
 .bk .site > span { min-width: 0; }
 .bk .t col.c-wide { width: 18rem; }
 .bk .t col.c-act-lg { width: 14.5rem; }
+/* A small window has no room for every column. How big a backup is, its site says. */
+@media (min-width: 901px) and (max-width: 1100px) {
+  .bk .t:has(col.c-num) :is(col, th, td):nth-child(3) { display: none; }
+  .bk .t col.c-text { width: 8.5rem; }
+  .bk .t col.c-wide { width: 11rem; }
+}
 .bk .sub { display: block; margin-top: 2px; }
 .bk .sub.cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bk .sub.reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: normal; }
@@ -22,6 +28,8 @@
 .bk-one, .bk-first, .bk-key { display: grid; gap: var(--sp-4); }
 .bk-one p, .bk-first p, .bk-key p { margin: 0; }
 .bk-one .dim-2, .bk-first .dim-2, .bk-key .dim-2 { color: var(--text-2); }
+.bk-first:focus { outline: none; }
+.bk-look { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); min-height: var(--control-sm); }
 .bk-now .progress { margin: 0; }
 .bk-now { display: grid; gap: var(--sp-2); padding: var(--sp-4); border: 1px solid var(--line); border-radius: var(--radius); }
 .bk-now > div:first-child { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--control-sm); }

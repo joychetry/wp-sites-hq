@@ -90,12 +90,42 @@ export function said(b: Backup, all: Backup[]): Said {
   return { tone: "ok", word: "Complete", detail: `Its new part was read back ${when(b.ended_at)}, the older parts ${when(b.checked_at)}.` };
 }
 
+const MIN = 60;
+const HOUR = 3600;
+const DAY = 24 * HOUR;
+const ROUND = [1, 2, 3, 5, 10, 15, 20, 30, 45].map((x) => x * MIN).concat([1, 2, 3, 4, 6, 8, 12, 18].map((x) => x * HOUR), [1, 2, 3, 5, 7, 10, 14].map((x) => x * DAY));
+/** The nearest round time, and its number and unit. */
+function round(s: number): [number, string] {
+  const r = ROUND.reduce((a, b) => (Math.abs(Math.log(b / s)) < Math.abs(Math.log(a / s)) ? b : a));
+  return r < HOUR ? [r / MIN, "minute"] : r < DAY ? [r / HOUR, "hour"] : [r / DAY, "day"];
+}
+/** A guess as wide as it is: "About 1 to 3 hours", "About 45 minutes to 2 hours", "Up to 5 minutes". */
+export function between(least: number, most: number): string {
+  const [b, unit] = round(Math.max(most, MIN));
+  if (least < MIN) return `Up to ${n(b, unit)}`;
+  const [a, small] = round(least);
+  if (small !== unit) return `About ${n(a, small)} to ${n(b, unit)}`;
+  return a === b ? `About ${n(b, unit)}` : `About ${a} to ${n(b, unit)}`;
+}
+
+/** "about 40 minutes left", in steps coarse enough not to jump. */
+export function leftWords(s: number): string {
+  if (s < MIN) return "less than a minute left";
+  if (s < 4.5 * MIN) return "a few minutes left";
+  if (s < 52 * MIN) return `about ${n(Math.max(5, Math.round(s / MIN / 5) * 5), "minute")} left`;
+  if (s < 75 * MIN) return "about 1 hour left";
+  if (s < 105 * MIN) return "about an hour and a half left";
+  return `about ${n(Math.round(s / HOUR), "hour")} left`;
+}
+
+const BIG = 20 * 1024 ** 3;
 /** What runs now: the word for the pill, a line more, and how far in percent when that is known. */
 export function running(b: BackupBusy): { word: string; detail: string; pct: number | null } {
   const pct = b.total > 0 ? Math.min(99, Math.floor((b.done / b.total) * 100)) : null;
-  const n = pct == null ? "" : ` ${pct}%`;
+  const at = pct == null ? "" : ` ${pct}%`;
   if (b.stopping) return { word: "Stopping", detail: "", pct };
   if (b.message) return { word: "Waiting", detail: b.message, pct };
+  const left = b.left == null ? "" : `, ${leftWords(b.left)}`;
   switch (b.doing) {
     case "waiting":
     case "start":
@@ -103,17 +133,18 @@ export function running(b: BackupBusy): { word: string; detail: string; pct: num
     case "list":
       return { word: "Running", detail: b.done ? `Listing the files: ${b.done.toLocaleString("en")} so far` : "Listing the files", pct: null };
     case "files":
-      return { word: `Running${n}`, detail: "Copying files", pct };
+      return { word: `Running${at}`, detail: `Copying files${left || (b.total > BIG ? ". This is a big site." : "")}`, pct };
     case "rows":
-      return { word: `Running${n}`, detail: "Copying the database", pct };
+      return { word: `Running${at}`, detail: `Copying the database${left}`, pct };
     case "again":
-      return { word: "Running", detail: "Copying files that changed meanwhile", pct: null };
+      return { word: "Running", detail: `Copying files that changed meanwhile${left}`, pct: null };
     case "save":
-      return { word: `Running${n}`, detail: "Reading it back from the disk", pct };
+      // The percentage starts over here.
+      return { word: `Reading back${at}`, detail: `The last part: reading it back from the disk${left}`, pct };
     case "check":
-      return { word: `Checking${n}`, detail: "Reading it back from the disk", pct };
+      return { word: `Checking${at}`, detail: "Reading it back from the disk", pct };
     case "move":
-      return { word: `Moving${n}`, detail: "Copying the backups to the other folder and reading them back", pct };
+      return { word: `Moving${at}`, detail: "Copying the backups to the other folder and reading them back", pct };
   }
 }
 
@@ -143,7 +174,7 @@ export function restoreSaid(r: Restore): { tone: Tone | "info"; title: string; d
   if (b || r.state === "running") {
     const back = r.step === "undo" || (r.step === "discard" && r.switched_at != null);
     const title = back ? `Putting ${name} back as it was.` : r.step === "keep" ? `Keeping the restored ${name}.` : r.step === "discard" ? `Discarding the restore of ${name}.` : `Restoring ${name}.`;
-    const detail = b?.message || (untouched(r) ? "Your site is still running normally." : r.step === "switch" || r.step === "undo" ? "Visitors see a short maintenance page." : r.step === "check" ? "The site is back. Its home page is being checked." : "What isn't needed any more is deleted from the site.");
+    const detail = b?.message || (untouched(r) ? (r.hand ? "Nothing on the site is changed yet." : "Your site is still running normally.") : r.step === "switch" || r.step === "undo" ? "Visitors see a short maintenance page." : r.step === "check" ? "The site is back. Its home page is being checked." : "What isn't needed any more is deleted from the site.");
     return { tone: "info", title, detail, pct };
   }
   switch (r.state) {
@@ -153,10 +184,19 @@ export function restoreSaid(r: Restore): { tone: Tone | "info"; title: string; d
     }
     case "stopped": {
       const why = r.message ? `${r.message} ` : "";
-      if (untouched(r)) return { tone: "warning", title: `The restore of ${name} stopped.`, detail: `${why}The site is as it was, and visitors noticed nothing.`, pct: null };
+      if (untouched(r)) return { tone: "warning", title: `The restore of ${name} stopped.`, detail: `${why}The site is as it was${r.hand ? "" : ", and visitors noticed nothing"}.`, pct: null };
       if (r.step === "switch") return { tone: "danger", title: `The restore of ${name} stopped halfway.`, detail: `${why}Visitors may see a maintenance page. Finish it, or put everything back.`, pct: null };
       if (r.step === "undo") return { tone: "danger", title: `Putting ${name} back stopped halfway.`, detail: `${why}Visitors may see a maintenance page. Continue, and it goes on where it was.`, pct: null };
       return { tone: "warning", title: `The restore of ${name} isn't finished.`, detail: why + (r.step === "check" ? "The site is restored, but it wasn't checked yet." : "The site itself is done. Continue, to delete what isn't needed any more."), pct: null };
+    }
+    case "waiting": {
+      const [title, detail] = {
+        "": [`The restore of ${name} waits for you.`, ""],
+        upload: [`The restore of ${name} waits for its file.`, "Save it, put it into the site's folder and say so."],
+        confirm: [`The restore of ${name} waits for you.`, "Look at what it found on the site, and say whether to go on. Nothing is changed yet."],
+        login: [`The restore of ${name} needs the password of the database.`, "Type it again to go on."],
+      }[r.waits];
+      return { tone: "warning", title, detail: r.message || detail, pct: null };
     }
     case "kept":
       return { tone: "ok", title: `${name} stays as it was restored.`, detail: r.message, pct: null };

@@ -55,10 +55,29 @@ Updates for WP Sites HQ), so staying current is one click.
   only if nothing was switched, or if the app found the site well afterwards. Otherwise the
   file, which still answers only to the secret, and the old copy stay until a person decides.
   The address and the secret are in no log, no export and nothing an AI app can ask for.
+- **The restore file a person uploads.** A site that is down has no plugin to ask who is
+  there. So the app makes the same PHP file itself, and a person puts it on the site. Whoever
+  can put a file on the server owns the site already, and that stands in for the sign-in. The
+  file is for one site and one restore. It has the SHA-256 of a new 256-bit secret, an end
+  time a day away, and what the backup knows of the site: address, table prefix and folders. It has
+  no password, and nothing that opens the backup. It answers only over https (http on local
+  addresses), only at the site's own host name, and only to the secret. After 20 wrong tries, or
+  one it can't count, it deletes itself. What comes out of the backup goes into it as
+  data, never as code, because the backup may be of a site that was broken into. It writes only into the WordPress
+  folder and the folder around it, never into a folder of another WordPress, and only into the
+  database a person agreed to. The app shows that database, its server and every folder outside of
+  WordPress before anything is sent, because an attacker may have named others. If the site names another
+  database meanwhile, it asks again. A site that can be asked is never restored this way; the app
+  checks that itself when the restore begins.
+- **The password of a database** you type in for such a restore is only in memory. It goes
+  to the site with each request, over https, and is written to one place: the site's new
+  `wp-config.php`. After a restart the app asks for it again.
 - **Sign-ins after a restore.** Everybody is signed out. Login passwords and roles are those of
   the backup, and the window names the administrators who come back or go before it starts.
   Revoked Application Passwords stay revoked. Connections of apps keep the rights they have
-  today, not those of the day of the backup.
+  today, not those of the day of the backup. After a restore through a file a person uploaded
+  there are none of those: a site that is down can't say which were still good, and some may
+  be an attacker's. The app and your AI apps sign in again.
 - **The window is the only operator.** The app window holds the operator role.
   The `wpshq` command and `wpshq mcp` (AI apps) talk to the core over a local
   socket (a 0700 folder on macOS and Linux, an owner-only named pipe on Windows)
@@ -85,9 +104,12 @@ Updates for WP Sites HQ), so staying current is one click.
   made. Someone who can write there can delete them or put an older one back.
 - A backup of a site that was already broken into brings the attacker's files back. Look at
   Security after a restore, and choose an older backup.
-- During a restore, on servers that don't read `.htaccess`, only the random name of the
+- During a restore, on servers that don't read `.htaccess`, such as nginx, only the random name of the
   folder keeps visitors away from what was sent and from the old copy. The site shows that
   name nowhere, and no file waits there under a name that servers run as PHP.
+- A restore file that was uploaded and never used stays on the site until somebody asks for it or
+  deletes it. It answers nobody without the secret, and it does nothing after its end time. The app calls
+  it once more when that is over, so that it goes, if the site answers and the app runs.
 - What an old `.user.ini` has PHP load stays in its place until a restore is kept, because PHP
   remembers that setting for some minutes. If an attacker put it there, it runs until then.
 - Opening another computer's folder and using it here gives this computer that folder's key. The key of the

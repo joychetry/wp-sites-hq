@@ -62,7 +62,7 @@ test("money sums by month and currency", () => {
 
 test("lists clients with their sites and what is left each month", async () => {
   core();
-  render(<Clients sites={[A, B]} />);
+  render(<Clients sites={[A, B]} onSettings={() => {}} />);
   const table = await screen.findByRole("table", { name: "Clients" });
   const rosa = within(table).getByRole("button", { name: "Rosa" }).closest("tr")!;
   expect(within(rosa).getByText("Alpha")).toBeInTheDocument();
@@ -85,7 +85,7 @@ test("lists clients with their sites and what is left each month", async () => {
 
 test("adds a client with their sites, and a cost on a site", async () => {
   const calls = core();
-  render(<Clients sites={[A, B]} />);
+  render(<Clients sites={[A, B]} onSettings={() => {}} />);
   fireEvent.click(await screen.findByRole("button", { name: "Add a client" }));
   let sheet = screen.getByRole("dialog", { name: "Add a client" });
   fireEvent.change(within(sheet).getByRole("textbox", { name: "Name" }), { target: { value: "Studio North" } });
@@ -118,7 +118,7 @@ test("adds a client with their sites, and a cost on a site", async () => {
 
 test("deleting a client asks first; site errors show in the sheet", async () => {
   const calls = core({ client_save: () => Promise.reject("There is already a client called Rosa.") });
-  render(<Clients sites={[A, B]} />);
+  render(<Clients sites={[A, B]} onSettings={() => {}} />);
   fireEvent.click(await screen.findByRole("button", { name: "Rosa" }));
   const sheet = screen.getByRole("dialog", { name: "Edit Rosa" });
   expect(within(sheet).getByRole("list", { name: "Their sites: chosen" })).toHaveTextContent("Alpha");
@@ -132,7 +132,7 @@ test("deleting a client asks first; site errors show in the sheet", async () => 
 
 test("an empty list explains what clients are for", async () => {
   core({ clients_list: () => [], costs_list: () => [] });
-  render(<Clients sites={[]} />);
+  render(<Clients sites={[]} onSettings={() => {}} />);
   expect(await screen.findByText("No clients yet")).toBeInTheDocument();
 });
 
@@ -169,7 +169,7 @@ test("WP Sites HQ checks for a new version on request and installs only on a cli
   const status = (found: object | null) => ({ current: "0.1.0", checked_at: 1761696000, found, ready: false, progress: null as number[] | null });
   let now = status(null);
   const calls = core({
-    app_settings_get: () => ({ report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true }, ...NO_RULES }),
+    app_settings_get: () => ({ report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true }, ...NO_RULES }),
     app_update_status: () => now,
     app_update_check: () => now,
     app_update_install: () => Promise.reject("Couldn't install the new version: offline. This version keeps working."),
@@ -200,7 +200,7 @@ test("WP Sites HQ checks for a new version on request and installs only on a cli
 test("installing updates automatically is off until switched on, then saved and the download starts", async () => {
   let saved: Record<string, unknown> | null = null;
   const calls = core({
-    app_settings_get: () => ({ report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true }, ...NO_RULES }),
+    app_settings_get: () => ({ report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true }, ...NO_RULES }),
     app_settings_save: (a) => (saved = a.settings as Record<string, unknown>),
     app_update_status: () => ({ current: "0.1.0", checked_at: null, found: null, ready: false, progress: null }),
     app_update_check: () => ({ current: "0.1.0", checked_at: 1, found: null, ready: false, progress: null }),
@@ -218,7 +218,7 @@ test("installing updates automatically is off until switched on, then saved and 
 
 test("deleting a cost asks first, and Keep it leaves it", async () => {
   const calls = core();
-  render(<Clients sites={[A, B]} />);
+  render(<Clients sites={[A, B]} onSettings={() => {}} />);
   fireEvent.click(await screen.findByRole("button", { name: "Domain" }));
   const sheet = screen.getByRole("dialog", { name: "Edit Domain" });
   fireEvent.click(within(sheet).getByRole("button", { name: "Delete the cost" }));

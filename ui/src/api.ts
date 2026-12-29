@@ -195,7 +195,7 @@ export type AppSettings = {
   agentedseo: boolean;
   auto_update: boolean;
   /** Which kinds a desktop notice is shown for. Off: listed under Alerts, not told. */
-  notices: { down: boolean; vulnerability: boolean; certificate: boolean; domain: boolean; sign_in: boolean; backup: boolean };
+  notices: { down: boolean; vulnerability: boolean; certificate: boolean; domain: boolean; sign_in: boolean; backup: boolean; report: boolean };
   /** Days a new version waits before it is run, 0 to 30. */
   update_wait: number;
   /** Fixes for known vulnerabilities wait too. */
@@ -205,7 +205,7 @@ export type AppSettings = {
 /** One problem from when it opened to when it was over. The words are the core's own. */
 export type Alert = {
   id: number;
-  /** down, vulnerability, certificate, domain, sign_in or backup; a newer core may know more. */
+  /** down, vulnerability, certificate, domain, sign_in, backup or report; a newer core may know more. */
   kind: string;
   site_id: number | null;
   site: string | null;
@@ -270,6 +270,8 @@ export type BackupBusy = {
   /** Why it waits. */
   message: string;
   stopping: boolean;
+  /** About so many seconds more; null while there isn't enough to tell. */
+  left: number | null;
   scheduled: boolean;
 };
 /** When a site is backed up by itself. weekday: 1 is Monday, only for "week". */
@@ -300,6 +302,8 @@ export type Backups = {
   /** Newest first. */
   backups: Backup[];
   busy: BackupBusy[];
+  /** How many files a look before a backup has listed so far, by site. */
+  looks: Record<string, number>;
   plans: (BackupPlan & { site_id: number; next: number | null })[];
   keep: BackupKeep;
   first: BackupFirst;
@@ -312,9 +316,27 @@ export type RestoreWhat = "everything" | "files" | "database";
 /** What a site got since a moment. orders is null without a shop. */
 export type Gained = { /** New ones, pages too. */ posts: number; /** New files. */ media: number; /** Posts, pages and media files that were there before. */ changed: number; comments: number; orders: number | null; users: number; /** Administrators among the users. */ admins: string[] };
 /** gained is null when the site couldn't count it. returning: who is an administrator again; null when the backup doesn't say. files_only: why only the files can be restored, or "". */
-export type RestoreLook = { backup_id: number; site_name: string; at: number; files: number; tables: number; gained: Gained | null; returning: string[] | null; files_only: string };
-/** changed: what an undo leaves as it is by now. null: not known. */
-export type UndoLook = { gained: Gained | null; changed: string[] | null };
+export type RestoreLook = { backup_id: number; site_name: string; at: number; files: number; tables: number; gained: Gained | null; returning: string[] | null; files_only: string;
+  /** So many sites of a network, or 0. */
+  network: number;
+  /** The site can't be asked, so a person puts a file there. reason: why. sign_in: the site works, so signing in may be all it needs. */
+  by_hand: boolean; reason: string; sign_in: boolean;
+  /** The backup is from a plugin that didn't note what such a file has to know. */
+  older: boolean;
+  /** Seconds the site's clock is off, if by more than an hour. */
+  clock: number };
+/** One login of a database, as the site tried it. why: it doesn't open. */
+export type DbLogin = { name: string; host: string; user: string; opens: boolean; tables: number; why: string };
+/** The database a restore by hand goes into. config: what becomes of wp-config.php. */
+export type DbChosen = { which: "site" | "backup" | "typed"; name: string; host: string; user: string; config: "keep" | "backup" | "changed" | "elsewhere"; agreed: boolean };
+/** What a person agrees to before a restore by hand sends anything. database null: none opens, or two different ones do. */
+export type HandLook = {
+  site: DbLogin | null; backup: DbLogin | null; typed: DbLogin | null; database: DbChosen | null; error: string;
+  tables: number; gained: Gained | null; admins: string[] | null; outside: string[]; others: string[]; files_only: string;
+};
+export type DbTyped = { name: string; user: string; password: string; host: string };
+/** What an undo loses. gained null: the site couldn't count it. since: when it was switched, by the site's clock; 0 when not known. */
+export type UndoLook = { gained: Gained | null; since: number };
 export type Restore = {
   id: number;
   backup_id: number | null;
@@ -325,8 +347,8 @@ export type Restore = {
   what: RestoreWhat;
   /** How far it is. Up to load the site is as it was; undo, keep and discard are the ways out. */
   step: "begin" | "look" | "compare" | "send" | "load" | "switch" | "check" | "undo" | "keep" | "discard";
-  /** ready: restored, and a person has a look. The last four are its ends. */
-  state: "running" | "stopped" | "ready" | "kept" | "undone" | "discarded" | "failed";
+  /** ready: restored, and a person has a look. waiting: for what `waits` says. The last four are its ends. */
+  state: "running" | "stopped" | "waiting" | "ready" | "kept" | "undone" | "discarded" | "failed";
   /** The site was fine after the switch, so it is kept by itself at `until`. Otherwise it stays open. */
   well: boolean;
   /** Undo can be reached. */
@@ -336,11 +358,17 @@ export type Restore = {
   switched_at: number | null;
   ended_at: number | null;
   message: string;
+  /** upload: the restore file. confirm: what it found. login: the password of a database that was typed in. */
+  waits: "" | "upload" | "confirm" | "login";
+  /** It goes through a file a person puts into `base`. config_up: wp-config.php is one folder further up. path: its copy here. */
+  hand: { base: string; config_up: boolean; file: string; path: string; database: DbChosen | null } | null;
+  /** WP Sites HQ has to sign in to the site again. */
+  signed_out: boolean;
   /** While it runs; doing is its step. */
   busy: { doing: string; done: number; total: number; message: string; stopping: boolean } | null;
 };
-/** What a site's backup would hold. */
-export type BackupLook = { files: number; bytes: number; tables: number; seconds: number; slow: boolean; big: boolean; left_out: BackupNote[]; free: number | null };
+/** What a site's backup would hold. least, most: seconds the first one may take. */
+export type BackupLook = { files: number; bytes: number; tables: number; least: number; most: number; slow: boolean; big: boolean; left_out: BackupNote[]; free: number | null };
 export type BundlePlugin = { source: string; name: string };
 export type Bundle = { id: number; name: string; plugins: BundlePlugin[] };
 /** A zip kept in WP Sites HQ for an install job. */
@@ -414,7 +442,47 @@ export type DrawnReport = { pages: string[]; missing: string; darker: string | n
 export type ReportEdits = { choices: ReportChoices; branding: ReportBranding };
 export type SavedReport = { id: number; pdf: string; html: string };
 /** `here`: the PDF is still where it was saved. */
-export type PastReport = { id: number; client_id: number | null; client: string; month: string; sites: number; made_at: number; pdf: string; html: string; here: boolean };
+export type PastReport = { id: number; client_id: number | null; client: string; month: string; sites: number; made_at: number; pdf: string; html: string; here: boolean; sent_at: number | null; sent_to: string };
+/** `copy`: also to the address it is sent from, which the client doesn't see. */
+export type ReportMail = { to: string[]; copy: boolean; subject: string; message: string };
+export type ScheduleEdit = { client_id: number; on: boolean; day: number; hour: number; /** Without a person. */ send: boolean; channel_id: number | null; mail: ReportMail };
+/** When a client's report is made, or for a client without one what a new schedule starts from. */
+export type ReportSchedule = ScheduleEdit & {
+  client: string;
+  email: string;
+  sites: number;
+  saved: boolean;
+  /** A report was looked at and sent to these people from this account, so the next may go by itself. */
+  reviewed: boolean;
+  business: string;
+  next: { month: string; at: number } | null;
+  /** Months nothing was made for, newest first. */
+  missed: string[];
+  /** The month before this one, when nothing was made for it. */
+  last_month: string | null;
+  last_sent: number | null;
+};
+/** A client's report for a month that isn't settled yet. */
+export type ReportRun = {
+  id: number;
+  client_id: number;
+  client: string;
+  month: string;
+  state: "making" | "ready" | "sending" | "sent" | "unsure" | "failed" | "dismissed";
+  /** It goes out, or is tried again, without anybody pressing. */
+  goes: boolean;
+  report_id: number | null;
+  holes: string[];
+  message: string;
+  next_at: number | null;
+  made_at: number | null;
+  sent_at: number | null;
+  sent_to: string;
+  /** It may have been sent then: nobody knows. */
+  maybe_at: number | null;
+};
+/** The file that will be sent, page by page, and the email it goes with. `stops`: why it can't go now. */
+export type RunLook = { run: ReportRun; pages: string[]; summary: string[]; sha: string; mail: ReportMail; from: string | null; stops: string | null };
 export type GscStatus = { on: boolean; client: boolean; connected: boolean };
 export type Imported = { sites: number; clients: number; costs: number; update_rules?: number; not_connected: string[] };
 
@@ -807,6 +875,7 @@ export const api = {
   backups: () => invoke<Backups>("backups_list"),
   backupLook: (id: number) => invoke<BackupLook>("backup_look", { id }),
   /** Starts one, or goes on with the site's unfinished one. */
+  backupLookStop: (id: number) => invoke<void>("backup_look_stop", { id }),
   backupStart: (id: number) => invoke<number>("backup_start", { id }),
   /** Stops a backup or a check. What a backup has stays. */
   backupStop: (id: number) => invoke<void>("backup_stop", { id }),
@@ -822,14 +891,25 @@ export const api = {
   allRestores: () => invoke<Restore[]>("restore_list"),
   restoreLook: (backup: number) => invoke<RestoreLook>("restore_look", { id: backup }),
   /** `config`: also wp-config.php. `name`: what the person typed; the core compares it with the site's name. */
-  restoreStart: (backup: number, what: RestoreWhat, config: boolean, name: string) => invoke<number>("restore_start", { id: backup, what, config, name }),
+  restoreStart: (backup: number, what: RestoreWhat, config: boolean, name: string, byHand: boolean) => invoke<number>("restore_start", { id: backup, what, config, name, byHand }),
+  /** Opens the system's save dialog; false when it was closed. */
+  restoreSaveFile: (id: number) => invoke<boolean>("restore_save_file", { id }),
+  restoreUploaded: (id: number) => invoke<void>("restore_uploaded", { id }),
+  restoreHandLook: (id: number, which: DbChosen["which"] | null, typed: DbTyped | null) => invoke<HandLook>("restore_hand_look", { id, which, typed }),
+  /** `database` and `host`: what the person saw and agreed to. */
+  restoreConfirm: (id: number, database: string, host: string) => invoke<void>("restore_confirm", { id, database, host }),
+  restorePassword: (id: number, password: string) => invoke<void>("restore_password", { id, password }),
   restoreStop: (id: number) => invoke<void>("restore_stop", { id }),
   restoreContinue: (id: number) => invoke<void>("restore_continue", { id }),
   restoreUndo: (id: number) => invoke<void>("restore_undo", { id }),
   restoreKeep: (id: number) => invoke<void>("restore_keep", { id }),
   restoreDiscard: (id: number) => invoke<void>("restore_discard", { id }),
-  /** What the site got since the switch, which Undo loses, and what Undo leaves as it is. */
+  /** What the site got since the switch, which Undo loses. */
   restoreUndoLook: (id: number) => invoke<UndoLook>("restore_undo_look", { id }),
+  /** What changed since then and Undo leaves as it is. Lists every file of the site: minutes on a big one. */
+  restoreUndoFiles: (id: number, since: number) => invoke<string[]>("restore_undo_files", { id, since }),
+  /** Ends either of the two. */
+  restoreUndoLookStop: (id: number) => invoke<void>("restore_undo_look_stop", { id }),
   backupKeep: (id: number, on: boolean) => invoke<void>("backup_keep", { id, on }),
   /** How many would be deleted with these numbers, or if this site had a schedule. */
   backupsToGo: (what: { keep?: BackupKeep; id?: number }) => invoke<number>("backups_to_go", what),
@@ -983,6 +1063,20 @@ export const api = {
   reportPage: (id: number, page: string) => invoke<string>("report_page", { id, page }),
   saveReport: (id: number, edits: ReportEdits, documents: boolean) => invoke<SavedReport>("report_save", { id, edits, documents }),
   pastReports: () => invoke<PastReport[]>("reports_list"),
+  schedules: () => invoke<ReportSchedule[]>("schedules_list"),
+  saveSchedule: (edit: ScheduleEdit) => invoke<ReportSchedule>("schedule_save", { edit }),
+  /** The reports that aren't settled: being made, to look at, or not sent. */
+  runs: () => invoke<ReportRun[]>("runs_list"),
+  lookAtRun: (id: number) => invoke<RunLook>("run_look", { id }),
+  /** `sha` names the file that was looked at. `again`: they know it was sent before, or may have been. */
+  sendRun: (id: number, press: { mail: ReportMail; sha: string; again: boolean }) => invoke<ReportRun>("run_send", { id, press }),
+  makeRun: (client: number, month: string) => invoke<void>("run_make", { client, month }),
+  makeRunAgain: (id: number) => invoke<void>("run_make_again", { id }),
+  /** The open report `id`, with these edits, becomes the file of `run`. */
+  useForRun: (run: number, id: number, edits: ReportEdits) => invoke<void>("run_use", { run, id, edits }),
+  dismissRun: (id: number, undo: boolean) => invoke<ReportRun>("run_dismiss", { id, undo }),
+  markRunSent: (id: number) => invoke<void>("run_mark_sent", { id }),
+  saveRun: (id: number) => invoke<string>("run_save", { id }),
   setReportBranding: (client: number, own: boolean) => invoke<ReportBranding>("report_own_branding", { client, own }),
   setReportLogo: (client: number | null, data: string | null) => invoke<ReportLogo | null>("report_logo", { client, data }),
   /** The first page of a made-up report, with this branding when given. */
@@ -1088,6 +1182,8 @@ function useLive<T>(load: () => Promise<T>, event: string) {
 
 export const useBackups = () => useLive(api.backups, "backups-changed");
 export const useRestores = () => useLive(api.allRestores, "backups-changed");
+export const useRuns = () => useLive(api.runs, "reports-changed");
+export const useSchedules = () => useLive(api.schedules, "reports-changed");
 export const useChannels = () => useLive(api.channels, "channels-changed");
 
 const openAlerts = () => api.alerts(false);

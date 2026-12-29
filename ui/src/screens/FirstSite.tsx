@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, useSites, type Check, type CheckAsk, type CheckStep, type Folder, type PluginZip, type Site } from "../api";
 import { Button, Glyph, Status } from "../components/ui";
+import { LostPage } from "../components/blocked";
 import { toast } from "../components/feedback";
 import { useStart } from "../start";
 import { addressProblem, FolderFields } from "./AddSite";
@@ -390,6 +391,7 @@ export function FirstSite({ site: earlier, onConnected }: Props) {
           <p className="waiting" role="status">
             Waiting for you in the browser
           </p>
+          <LostPage key={attempt.current} />
           <div className="go-row">
             <Button onClick={reopen}>
               Open the page again

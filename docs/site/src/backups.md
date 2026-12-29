@@ -8,12 +8,19 @@ Nothing goes to us, and no site gets a password to your disk.
 Open **Backups** and choose **Back up a site**.
 
 1. **What to copy.** The app asks the site how many files and tables it has, how big
-   it is, and what won't be in the backup and why. It measures how fast the site
-   answers and says about how long the first backup takes.
+   it is, and what won't be in the backup and why. It also measures how long the site
+   needs for an answer, for small files, for large ones and for the database, and says
+   between which times the first backup may take. Many small files take longer than a
+   few large ones of the same size. On a large site this look takes minutes. You can stop
+   it, or go on without waiting: the backup itself checks that there is enough room.
 2. **Where.** All backups go to one folder. The app suggests one of its own; choose
    another, for example on a disk you can take away. If the folder you pick has files
    in it, the app makes a folder called "WP Sites HQ backups" inside.
 3. **Recovery key.** See below. The backup already runs while you save it.
+
+While a backup runs, the app says how far it is and, once there is enough to tell, about
+how much time is left. At the end it reads back what it wrote. That is a part of its own,
+and its percentage starts over.
 
 You can close the window: a backup goes on in the tray. The next backup of the same
 site copies only what changed. Two sites are backed up at a time, and never while a
@@ -76,9 +83,11 @@ Open a site under **Backups** and choose **Restore** beside a complete backup.
    - **Keep it** deletes what was there before the restore. What was new or changed
      since the backup is lost for good.
    - **Undo the restore** puts back what the restore replaced, as it was right before.
-     The app first says what is new or changed since the restore, because that goes, and
+     The app says what is new or changed since the restore, because that goes, and
      what else changed, because that stays: a plugin that was updated since keeps its
-     new version. Files that were deleted since aren't noticed.
+     new version. Files that were deleted since aren't noticed. Counting that takes a
+     large or slow site minutes. You don't have to wait for it: the button works at once,
+     also while the app is still checking the restored site.
    - If you do nothing and the site was fine, the restore is kept after 24 hours. The app
      asks the site first, and says so if it doesn't confirm it.
 
@@ -109,6 +118,45 @@ nothing about sign-ins.
 - **The app and your AI apps** stay connected and get nothing they didn't have before. A
   connection you ended since the backup stays ended.
 
+### A site that is down or empty
+
+**Restore** works here too, also for a site you removed from the app, and from a backup
+folder you opened from a lost computer. When the site can't be asked, the app says why and
+goes on with a file that you put on it. If the site works and only the sign-in is lost, sign
+in again first: then it needs no file.
+
+1. **What to restore, and the site's name**, as above.
+2. **One file from you.** The app makes a restore file and saves it where you choose. Upload it
+   into the site's folder with the file manager of your hosting or an FTP program. It is the folder where
+   `wp-config.php` is, or was, often called `public_html`. If yours is another one, the app says
+   which. The name of the file must not change. Then choose **I uploaded it**. If the
+   app doesn't find the file, it says what the site answered and what to look at, and nothing
+   is lost.
+3. **What is there now.** The app shows the database the restore goes into, by name and
+   server, what is new in it since the backup, folders outside WordPress that it writes to,
+   and the administrators the backup brings. Make sure that this is your database: a site that was broken into may
+   name another. If the site and the backup name different ones, you choose. If none opens,
+   type the login in; your hosting shows it under Databases.
+4. **The restore**, and Keep or Undo, as above.
+
+The file is no use to anybody without this app. It deletes itself when the restore is
+finished. If nobody finishes it within a day and nothing was switched, the restore ends.
+
+After a restore of the database this way nobody is signed in: no user, no Application Password, no app.
+WP Sites HQ has to sign in again too. You can keep or undo the restore without that.
+
+If you typed in the password of a database, the app keeps it only until it is closed, and asks
+again after that.
+
+Neither works? [Restore by hand](https://github.com/joychetry/wp-sites-hq/blob/main/docs/restore-by-hand.md)
+gets a site back from the backup folder and the recovery key without the app.
+
+### A network of sites
+
+A network is restored as a whole, from its main site: every site in it goes back to the day of
+the backup. A site made since goes, one deleted since comes back. The app says how many
+sites the backup has, and counts what is new on all of them.
+
 ### If it stops
 
 The app reminds you at the top of the window until the restore is finished, also after a
@@ -138,9 +186,10 @@ already, and when the restore is cut off right at the last of these files. **Con
 
 ### What a restore needs
 
-- A complete backup, and a site that works, at the address the backup is from. Sites that
-  are down or empty, and networks of sites, can't be restored yet.
-- The WP Sites HQ plugin on the site, in a version that can restore. If it is older, the app says so.
+- A complete backup, and a site at the address the backup is from.
+- The WP Sites HQ plugin on the site, in a version that can restore. If it is older, the app
+  says so. A site that is down needs none, but its server has to run PHP 8, and you need a way to
+  put a file on it. The backup has to be from a plugin that notes where things are; the app says if it isn't.
 - An address that begins with https.
 - Free space on the site's disk for a second copy of what changes, and of the database
   twice. The app measures it first.

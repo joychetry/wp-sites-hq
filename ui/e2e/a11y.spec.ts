@@ -764,3 +764,27 @@ test("a restore by keyboard: Enter does nothing before the site's name is there,
   await expect(dialog.getByRole("list", { name: "Steps" })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Stop" })).toBeFocused();
 });
+
+test("a restore by hand by keyboard: the file, the login, and nothing is restored before a person saw where it goes", async ({ page }) => {
+  await show(page, SCREENS.find((s) => s.name === "restore-hand-new")!, "light");
+  const dialog = page.getByRole("dialog", { name: "Restore Corner Bakery" });
+  await expect(dialog.getByRole("button", { name: "I uploaded it" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Save the file" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Save the file again" })).toBeFocused();
+  await dialog.getByRole("button", { name: "I uploaded it" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("heading", { name: "The database it goes into" })).toBeVisible();
+  // The focus stays in the dialog, and not on the button that restores.
+  expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+  await expect(dialog.getByRole("button", { name: "Restore Corner Bakery" })).not.toBeFocused();
+
+  await show(page, SCREENS.find((s) => s.name === "restore-found-none")!, "light");
+  await expect(dialog.getByRole("alert")).toContainText("There is no database bakery_wp1");
+  await expect(dialog.getByRole("button", { name: "Restore Corner Bakery" })).toBeDisabled();
+  await dialog.getByLabel("Password").focus();
+  await page.keyboard.type("not a real one");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByText("You typed its login in.")).toBeVisible();
+  expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+});

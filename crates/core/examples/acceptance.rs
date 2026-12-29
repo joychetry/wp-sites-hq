@@ -68,6 +68,10 @@
 //!   search <words>     posts and pages on every site
 //!   client <name> <url>...                 make the client (or find it) and give it the sites
 //!   report <month> <out dir> <client name> a client's monthly report as HTML and PDF
+//!   monthly <client name> set-up <port> <to> | auto | make <month> | round | show | send [again]
+//!                       the report made each month, sent to a mail server on this computer's <port>: its schedule on
+//!                       the 1st, sending by itself, making one, what the app does every 15 minutes (MONKS_CLOCK_AHEAD),
+//!                       what waits, and a person's Review and send
 //!   cm-reports <url> | store <url>         Classic Monks' reports; the store and its products
 //!   zip <url> <zip file> <plugin|theme>    stage a zip and install it (off) as a job
 //!   plugins            which plugin runs each site's connector, and the connector's version
@@ -83,6 +87,10 @@
 //!   open-folder <folder> <recovery key file> [take]  look at another computer's backup folder, or take it over
 //!   restore <url> look | start <everything|files|database> | continue | undo | keep | discard | gained | show
 //!                       the newest backup back onto the site, one step of it at a time; prints what the app says of it
+//!   restore <url> by-hand <everything|files|database|continue|undo|keep|discard> <site folder> [site|backup|<login file>]
+//!                       the same for a site that can't be asked. Puts the restore file into that folder instead of a
+//!                       person, agrees to what it finds, and names that database; the login file is JSON with name,
+//!                       user, password and host
 //! These are for scripts/backup-proof.sh and scripts/restore-proof.sh; those that take a url refuse a site that isn't on 127.0.0.1.
 //!
 //! This one needs no core and no site, only the backup and its recovery key:
@@ -168,8 +176,10 @@ async fn main() -> Res<()> {
     let core = Core::start(
         &home,
         Options {
-            // Only the app itself backs up on a schedule.
-            headless: args.first().is_none_or(|a| a != "run-schedule"),
+            // Only the app itself backs up or makes reports on a schedule.
+            headless: args
+                .first()
+                .is_none_or(|a| a != "run-schedule" && a != "monthly"),
             clock: match std::env::var("MONKS_CLOCK_AHEAD") {
                 Ok(hours) => monks_core::rules::Clock::ahead(hours.parse()?),
                 Err(_) => Default::default(),
@@ -294,6 +304,7 @@ async fn main() -> Res<()> {
             core.check_backup(newest)?;
             wait_for_backup(&core, newest, began).await
         }
+        "restore" if arg(2)? == "by-hand" => by_hand(&core, &home, &args).await,
         "restore" => {
             use monks_core::backup::{Restore, What};
             let id = site_id(&core, local(arg(1)?)?)?;
@@ -309,7 +320,12 @@ async fn main() -> Res<()> {
             let began = std::time::Instant::now();
             match arg(2)? {
                 "look" => return line(json!(core.look_at_restore(backup()?).await?)),
-                "undo-look" => return line(json!(core.look_at_undo(newest()?.id).await?)),
+                "undo-look" => {
+                    let id = newest()?.id;
+                    let look = core.look_at_undo(id).await?;
+                    let changed = core.look_at_undo_files(id, look.since).await.ok();
+                    return line(json!({ "gained": look.gained, "changed": changed }));
+                }
                 "show" => return line(json!(newest()?)),
                 "start" => {
                     let what: What = serde_json::from_value(json!(arg(3)?))?;
@@ -992,6 +1008,7 @@ async fn main() -> Res<()> {
             );
             Ok(())
         }
+        "monthly" => monthly(&core, &args[1..]).await,
         "cm-reports" => show(&core.cm_reports(site_id(&core, arg(1)?)?, 30).await?),
         "store" => {
             let id = site_id(&core, arg(1)?)?;
@@ -1517,6 +1534,107 @@ async fn wait_for_backup(core: &Arc<Core>, id: i64, began: std::time::Instant) -
     }
 }
 
+/// A restore through a file. This plays the person: it uploads the file, agrees, and types the password.
+async fn by_hand(core: &Arc<Core>, home: &Path, args: &[String]) -> Res<()> {
+    use monks_core::backup::Typed;
+    let arg = |i: usize| args.get(i).map(String::as_str).ok_or("missing argument");
+    let (url, what, folder) = (local(arg(1)?)?, arg(3)?, Path::new(arg(4)?));
+    let which = args.get(5).filter(|w| matches!(&***w, "site" | "backup"));
+    let login = args.get(5).filter(|_| which.is_none());
+    let login: Option<serde_json::Value> = login
+        .map(|f| -> Res<_> { Ok(serde_json::from_slice(&std::fs::read(f)?)?) })
+        .transpose()?;
+    let of = |k: &str| {
+        login
+            .as_ref()
+            .and_then(|l| l[k].as_str())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let typed = || {
+        login
+            .is_some()
+            .then(|| Typed::new(of("name"), of("user"), of("password"), of("host")))
+    };
+    let same = |other: &str| other.trim_end_matches('/') == url.trim_end_matches('/');
+    let newest = || -> Res<_> {
+        let mut all = core.restores()?.into_iter();
+        Ok(all.find(|r| same(&r.site_url)).ok_or("no restore")?)
+    };
+    let began = std::time::Instant::now();
+    match what {
+        "continue" | "undo" | "keep" | "discard" => {
+            let r = newest()?;
+            // One that waits is gone on with by answering it.
+            match what {
+                "continue" if r.state == "waiting" => {}
+                "continue" => core.continue_restore(r.id)?,
+                "undo" => core.undo_restore(r.id)?,
+                "keep" => core.keep_restore(r.id)?,
+                _ => core.discard_restore(r.id)?,
+            }
+        }
+        _ => {
+            let all = core.backups()?.backups.into_iter();
+            let b = all
+                .filter(|b| b.state == "complete" && same(&b.site_url))
+                .max_by_key(|b| b.id);
+            let b = b.ok_or("no backup")?;
+            let look = json!(core.look_at_restore(b.id).await?);
+            println!(
+                "{}",
+                json!({ "by_hand": look["by_hand"], "reason": look["reason"], "network": look["network"] })
+            );
+            let what = serde_json::from_value(json!(what))?;
+            core.start_restore_by_hand(b.id, what, false, &b.site_name)
+                .await?;
+        }
+    }
+    // The proof kills it from here on.
+    println!("began");
+    let (mut steps, mut uploads, mut logins) = (vec![], 0, 0);
+    let r = loop {
+        let r = newest()?;
+        if steps.last() != Some(&r.step) {
+            steps.push(r.step.clone());
+        }
+        if r.busy.is_some() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            continue;
+        }
+        match (&*r.state, &*r.waits) {
+            ("waiting", "upload") if uploads < 2 => {
+                uploads += 1;
+                // Saved here and uploaded from here: the app deletes the copy it saved.
+                let saved = home.join("saved");
+                std::fs::create_dir_all(&saved)?;
+                let file = core.new_restore_file(r.id)?;
+                core.save_restore_file(r.id, &file, &saved)?;
+                std::fs::copy(saved.join(&file.name), folder.join(&file.name))?;
+                core.restore_uploaded(r.id)?;
+            }
+            ("waiting", "confirm") => {
+                let look = core.look_at_hand(r.id, which.cloned(), typed()).await?;
+                println!("{}", json!(look));
+                let Some(d) = look.database else { break r };
+                core.confirm_restore(r.id, &d.name, &d.host)?;
+            }
+            ("waiting", "login") if login.is_some() && logins < 2 => {
+                logins += 1;
+                core.restore_password(r.id, of("password"))?;
+            }
+            _ => break r,
+        }
+    };
+    let mut out = json!(r);
+    out["seconds"] = json!((began.elapsed().as_secs_f64() * 10.0).round() / 10.0);
+    out["peak_mb"] = json!(peak_mb());
+    out["steps"] = json!(steps);
+    out["uploads"] = json!(uploads);
+    println!("{out}");
+    Ok(())
+}
+
 /// Files and database of the newest backup in a folder, from the folder and the recovery key alone.
 fn rebuild(folder: &str, key: &str, out: &Path) -> Res<()> {
     use monks_core::backup::{keys::BackupKey, keys::Kind, store::SiteStore};
@@ -1597,6 +1715,92 @@ fn rebuild(folder: &str, key: &str, out: &Path) -> Res<()> {
     println!(
         "{}",
         json!({ "files": list.files.len(), "folders": list.folders.len(), "tables": list.tables.len(), "rows": list.tables.iter().map(|t| t.rows).sum::<u64>() })
+    );
+    Ok(())
+}
+
+/// Reports made each month, as the window drives them.
+async fn monthly(core: &Arc<Core>, args: &[String]) -> Res<()> {
+    use monks_core::{channels, report_schedule as rs};
+    let arg = |i: usize| args.get(i).map(String::as_str).ok_or("missing argument");
+    let find = || -> Res<rs::Schedule> {
+        let name = arg(0)?;
+        let all = core.schedules()?;
+        let found = all
+            .into_iter()
+            .find(|s| s.client.eq_ignore_ascii_case(name));
+        Ok(found.ok_or("no such client")?)
+    };
+    let s = find()?;
+    let save = |s: rs::Schedule, send: bool| {
+        core.schedule_save(&rs::Edit {
+            client_id: s.client_id,
+            on: true,
+            day: 1,
+            hour: 9,
+            send,
+            channel_id: s.channel_id,
+            mail: s.mail,
+        })
+    };
+    match arg(1)? {
+        "set-up" => {
+            let me = "studio@example.test";
+            let edit = channels::Edit {
+                id: None,
+                kind: "email".into(),
+                name: String::new(),
+                settings: channels::Settings {
+                    host: "127.0.0.1".into(),
+                    port: arg(2)?.parse()?,
+                    from: me.into(),
+                    to: vec![me.into()],
+                    ..Default::default()
+                },
+                kinds: vec!["report".into()],
+            };
+            core.channel_save(edit, None, false).await?;
+            let mail = rs::Mail {
+                to: vec![arg(3)?.into()],
+                ..s.mail.clone()
+            };
+            let channel_id = core.channels_list()?.last().map(|c| c.id);
+            let s = rs::Schedule {
+                channel_id,
+                mail,
+                ..s
+            };
+            save(s, false)?;
+        }
+        "auto" => println!("by itself: {}", save(s, true)?.send),
+        "make" => core.run_make(s.client_id, arg(2)?)?,
+        "round" => {
+            core.reports_at_start();
+            core.report_round().await;
+        }
+        "show" => {}
+        "send" => {
+            let runs = core.report_runs()?;
+            let run = runs
+                .iter()
+                .find(|r| r.client_id == s.client_id)
+                .ok_or("nothing to send")?;
+            let look = core.run_look(run.id)?;
+            println!("looked at {} pages of {}", look.pages.len(), look.sha);
+            let press = rs::Press {
+                mail: look.mail,
+                sha: look.sha,
+                again: args.get(2).is_some(),
+            };
+            show(&core.send_run(run.id, Some(press)).await?)?;
+        }
+        _ => return Err("unknown command".into()),
+    }
+    let s = find()?;
+    let (next, last) = (&s.next, s.last_sent);
+    println!(
+        "{}",
+        json!({ "runs": core.report_runs()?, "next": next, "last_sent": last, "missed": s.missed })
     );
     Ok(())
 }

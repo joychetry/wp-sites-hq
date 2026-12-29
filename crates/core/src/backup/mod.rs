@@ -7,6 +7,9 @@
 pub(crate) mod fake;
 #[cfg(test)]
 mod folder_tests;
+mod guess;
+#[cfg(test)]
+mod hand_tests;
 pub mod keys;
 mod moved;
 pub mod notes;
@@ -45,6 +48,7 @@ use store::{SiteStore, StoreError};
 
 pub use opened::Opened;
 pub use plan::{Every, Keep, Plan, SitePlan};
+pub use restore::hand::{Chosen, Hand, HandLook, NewFile, Typed};
 pub use restore::{Gained, Restore, RestoreLook, UndoLook, What};
 pub use run::Look;
 
@@ -190,12 +194,17 @@ pub struct Busy {
     /// Why it waits.
     pub message: String,
     pub stopping: bool,
+    /// About so many seconds more, once there is enough to tell.
+    pub left: Option<u64>,
     /// It runs because it was time.
     pub scheduled: bool,
     #[serde(skip)]
     folder: String,
     #[serde(skip)]
     stop: watch::Sender<bool>,
+    /// A restore that looks at the site after the switch: a person doesn't want to wait for that and undoes it.
+    #[serde(skip)]
+    undo: watch::Sender<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -211,6 +220,8 @@ pub struct Overview {
     pub key_saved_at: Option<i64>,
     pub backups: Vec<Backup>,
     pub busy: Vec<Busy>,
+    /// How many files a look before a backup has listed so far, by site.
+    pub looks: HashMap<i64, u64>,
     /// The sites that are backed up by themselves.
     pub plans: Vec<SitePlan>,
     pub keep: Keep,
@@ -237,8 +248,20 @@ pub(crate) struct Backups {
     said: Mutex<String>,
     /// A folder of another computer a person looks at.
     opened: Mutex<Option<opened::Found>>,
+    /// Looks at a site that a person waits for: by the site, or by the place its restore has among what is busy.
+    looks: Mutex<HashMap<i64, Looking>>,
+    /// The files the last look before a backup found.
+    listed: Mutex<Option<run::Listed>>,
+    /// Logins of databases that were typed in, by restore. Nowhere else.
+    typed: Mutex<HashMap<i64, restore::hand::Typed>>,
     #[cfg(test)]
     test: Mutex<Hooks>,
+}
+
+/// What ends a look, and how many files it listed.
+struct Looking {
+    stop: watch::Sender<bool>,
+    files: u64,
 }
 
 /// How tests break things.
@@ -247,6 +270,8 @@ pub(crate) struct Backups {
 struct Hooks {
     /// The app is killed when this many more notes are saved.
     die_after: Option<u32>,
+    /// How long a person waits for a site that may be broken.
+    asked_for: Option<std::time::Duration>,
     /// The disk is full after so many more bytes.
     room: Option<u64>,
 }
@@ -262,6 +287,9 @@ impl Default for Backups {
             choosing: Default::default(),
             said: Default::default(),
             opened: Default::default(),
+            looks: Default::default(),
+            listed: Default::default(),
+            typed: Default::default(),
             #[cfg(test)]
             test: Default::default(),
         }
@@ -430,7 +458,11 @@ impl Core {
             .cloned()
             .collect();
         busy.sort_by_key(|b| b.id);
+        let looks = self.backups.looks.lock().unwrap();
+        let looks = looks.iter().filter(|l| *l.0 > 0 && !l.1.stop.is_closed());
+        let looks = looks.map(|(site, l)| (*site, l.files)).collect();
         Ok(Overview {
+            looks,
             ready,
             can_choose: !ready || backups.is_empty(),
             free: store::free(if root.exists() { &root } else { &self.home }),
@@ -610,12 +642,18 @@ impl Core {
         entry.scheduled = self.backup_row(id)?.why == "schedule";
         busy.insert(id, entry);
         drop(busy);
+        // It must not ask the site beside the backup, which can use what it found.
+        self.end_look(site_id);
+        let listed = {
+            let mut listed = self.backups.listed.lock().unwrap();
+            listed.take_if(|l| l.site_id == site_id)
+        };
         self.backups_changed();
         let core = self.clone();
         self.on_its_own_thread(id, async move {
-            run::Run::new(core, id, site_id, name, key, root, stopped)
-                .go()
-                .await;
+            let mut run = run::Run::new(core, id, site_id, name, key, root, stopped);
+            run.listed = listed;
+            run.go().await;
         });
         Ok(id)
     }
@@ -633,11 +671,16 @@ impl Core {
             struct Over(Arc<Core>, i64);
             impl Drop for Over {
                 fn drop(&mut self) {
-                    self.0.backups.busy.lock().unwrap().remove(&self.1);
+                    let was = self.0.backups.busy.lock().unwrap().remove(&self.1);
                     *self.0.backups.used.lock().unwrap() = None;
                     self.0.backups_changed();
+                    // Pressed in the moment the check was over.
+                    if was.is_some_and(|b| *b.undo.borrow()) {
+                        let _ = self.0.undo_restore(-self.1);
+                    }
                 }
             }
+            let _in = runtime.enter();
             let _over = Over(core, id);
             runtime.block_on(work);
         });
@@ -656,6 +699,31 @@ impl Core {
             *told = Some(Instant::now());
             self.backups_changed();
         }
+    }
+
+    /// Begin to look at something. A look at the same that still goes on ends.
+    fn begin_look(&self, id: i64) -> watch::Receiver<bool> {
+        let (stop, stopped) = watch::channel(false);
+        let mut looks = self.backups.looks.lock().unwrap();
+        looks.retain(|_, l| !l.stop.is_closed());
+        if let Some(old) = looks.insert(id, Looking { stop, files: 0 }) {
+            old.stop.send_replace(true);
+        }
+        stopped
+    }
+
+    /// Nobody waits for this look any more.
+    fn end_look(&self, id: i64) {
+        if let Some(l) = self.backups.looks.lock().unwrap().remove(&id) {
+            l.stop.send_replace(true);
+        }
+    }
+
+    /// Nobody waits for the look before a backup of this site any more, nor needs what it found.
+    pub fn stop_backup_look(&self, site_id: i64) {
+        self.end_look(site_id);
+        let mut listed = self.backups.listed.lock().unwrap();
+        listed.take_if(|l| l.site_id == site_id);
     }
 
     /// Stop a backup or a check. What a backup has stays, and the next one goes on with it.
@@ -758,7 +826,7 @@ impl Core {
         })
     }
 
-    fn backup_runs(&self, site_id: i64) -> bool {
+    pub(crate) fn backup_runs(&self, site_id: i64) -> bool {
         let busy = self.backups.busy.lock().unwrap();
         busy.values().any(|b| b.site_id == Some(site_id))
     }
@@ -996,8 +1064,10 @@ fn new_busy(
         total: 0,
         message: String::new(),
         stopping: false,
+        left: None,
         scheduled: false,
         folder,
         stop,
+        undo: watch::channel(false).0,
     }
 }

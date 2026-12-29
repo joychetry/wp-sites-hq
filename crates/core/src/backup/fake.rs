@@ -60,6 +60,8 @@ pub struct Site {
     pub left_out: Vec<Value>,
     pub problems: Vec<Value>,
     pub chunk: usize,
+    /// So many bytes more it says each table has.
+    pub claims: usize,
     pub now: i64,
     pub calls: Vec<(String, Value)>,
     pub before: Option<Before>,
@@ -79,6 +81,19 @@ pub struct Site {
     pub waits: u32,
     /// Where `restore-begin` says its file is, if not at the site's own address.
     pub other_address: Option<&'static str>,
+    /// The databases its wp-config.php and the backup's name, and those whose server takes the login. A typed one needs "right".
+    pub names: [&'static str; 2],
+    pub opens: Vec<&'static str>,
+    /// What it says of folders outside the WordPress folder.
+    pub outside: Vec<&'static str>,
+    /// What `use` says of wp-config.php, if not what it would.
+    pub config: Option<&'static str>,
+    /// A restore file can't delete itself.
+    pub stuck: bool,
+    /// Every body that got to a restore file, as it came.
+    pub bodies: Vec<String>,
+    /// What a backup notes for a day on which the site is down. Null: an older plugin.
+    pub layout: Value,
 }
 
 fn noise(seed: u64, len: usize) -> Vec<u8> {
@@ -103,6 +118,7 @@ impl Default for Site {
             ],
             problems: vec![],
             chunk: 4000,
+            claims: 0,
             now: NOW,
             calls: vec![],
             before: None,
@@ -116,6 +132,13 @@ impl Default for Site {
             ties: json!({ "tables": [], "triggers": [] }),
             waits: 0,
             other_address: None,
+            names: ["wp", "wp"],
+            opens: vec!["wp"],
+            outside: vec![],
+            config: None,
+            stuck: false,
+            bodies: vec![],
+            layout: Value::Null,
         };
         s.put("wp-config.php", b"<?php // DB_PASSWORD".to_vec());
         s.put("wp-content/themes/x/style.css", b"/* Theme */".to_vec());
@@ -229,7 +252,7 @@ impl Site {
             .tables
             .iter()
             .map(|(n, t)| {
-                let bytes: usize = t.rows.iter().map(String::len).sum();
+                let bytes = t.rows.iter().map(String::len).sum::<usize>() + self.claims;
                 json!({ "name": n, "rows": t.rows.len(), "bytes": bytes, "key": "id", "paged": t.paged, "engine": "InnoDB",
                         "snapshot": t.snapshot })
             })
@@ -241,7 +264,7 @@ impl Site {
             "tables": tables,
             "limits": { "seconds": 15, "memory": 1 << 27, "chunk": self.chunk },
             "left_out": self.left_out,
-            "people": self.people,
+            "people": self.people, "layout": self.layout,
             "ties": args["since"].as_i64().map(|_| self.ties.clone()),
             "gained": args["since"].as_i64().map(|_| json!({ "posts": 0, "media": 2, "changed": 4, "comments": 12, "orders": 3, "users": 1, "admins": ["new"] })),
         })
@@ -361,6 +384,8 @@ pub struct Door {
     pub name: String,
     secret_sha256: String,
     pub expires_at: i64,
+    /// A person put it there: what the app wrote into it, and the name of its working folder.
+    pub hand: Option<(Value, String)>,
 }
 
 /// The files and tables a site had.
@@ -381,6 +406,8 @@ pub struct Work {
     half: bool,
     /// When it was switched.
     since: i64,
+    /// Which database was chosen, and whether wp-config.php has to come with the plan.
+    chosen: Option<(String, bool)>,
 }
 
 /// What a request to the door gets instead of its answer.
@@ -397,6 +424,77 @@ pub enum Knock {
 pub type OnKnock = Box<dyn FnMut(&mut Site, &Value) -> Knock + Send>;
 
 impl Site {
+    /// A person uploads a restore file. Everything the site knows of it is what is in it, as PHP would read it.
+    pub fn upload(&mut self, name: &str, text: &str) {
+        assert!(!text.contains(super::restore::hand::GUARD) && !text.contains('\r'));
+        let of = |what: &str| {
+            let line = text
+                .lines()
+                .find(|l| l.starts_with(&format!("const WPSHQ_RESTORE_{what}")));
+            let value = line.unwrap().split_once("= ").unwrap().1;
+            value
+                .split(';')
+                .next()
+                .unwrap()
+                .trim_matches('\'')
+                .to_owned()
+        };
+        let known = B64.decode(of("HAND")).unwrap();
+        self.door = Some(Door {
+            name: name.into(),
+            secret_sha256: of("SECRET"),
+            expires_at: of("EXPIRES").parse().unwrap(),
+            hand: Some((serde_json::from_slice(&known).unwrap(), of("WORK"))),
+        });
+    }
+
+    /// What only a file that a person put there does.
+    fn by_hand(&mut self, what: &str, ask: &Value) -> Result<Value, &'static str> {
+        let login = |i: usize, there: bool| {
+            let name = self.names[i];
+            there.then(|| {
+                let opens = self.opens.contains(&name);
+                json!({ "name": name, "host": "localhost", "user": "wp", "prefix": "wp_", "opens": opens,
+                        "number": if opens { 0 } else { 1049 }, "tables": self.tables.len() })
+            })
+        };
+        let typed = ask["typed"]["DB_NAME"].as_str().map(|name| {
+            let opens = self.opens.contains(&name) && ask["typed"]["DB_PASSWORD"] == "right";
+            json!({ "name": name, "host": ask["typed"]["DB_HOST"], "user": ask["typed"]["DB_USER"], "prefix": "wp_",
+                    "opens": opens, "number": if opens { 0 } else { 1045 }, "tables": 0 })
+        });
+        let all = json!({
+            "site": login(0, self.files.contains_key("wp-config.php")),
+            "backup": login(1, ask["config"].is_object()),
+            "typed": typed,
+        });
+        Ok(match what {
+            "login" => all,
+            "use" => {
+                let which = ask["which"].as_str().unwrap();
+                if all[which]["opens"] != true {
+                    return Err("no_database");
+                }
+                let is = self.config.unwrap_or(match which {
+                    "site" if ask["replace"] != true => "keep",
+                    "typed" => "changed",
+                    _ => "backup",
+                });
+                self.work.as_mut().unwrap().chosen = Some((which.into(), is != "keep"));
+                json!({ "config": is })
+            }
+            "files" => self.list(ask),
+            "tables" => {
+                let said = self.start(&Value::Null);
+                json!({ "tables": said["tables"], "left_out": [{ "what": "table", "path": "new_posts", "why": "other_prefix" }] })
+            }
+            _ => {
+                let said = self.start(ask);
+                json!({ "gained": said["gained"], "ties": said["ties"], "people": said["people"] })
+            }
+        })
+    }
+
     pub fn restore_begin(&mut self, args: &Value, base: &str) -> Value {
         let text = |k: &str| args[k].as_str().unwrap().to_owned();
         if self.work.as_ref().is_some_and(|w| w.name != text("work")) {
@@ -412,6 +510,7 @@ impl Site {
             name: text("name"),
             secret_sha256: text("secret_sha256"),
             expires_at: args["expires_at"].as_i64().unwrap(),
+            hand: None,
         });
         let base = self.other_address.unwrap_or(base);
         json!({ "url": format!("{base}/{}", text("name")), "work_ready": ready, "free_bytes": self.free })
@@ -421,7 +520,10 @@ impl Site {
     pub fn knock(&mut self, name: &str, secret: &str, body: &[u8], base: &str) -> (u16, Value) {
         let sha = super::keys::hex(&Sha256::digest(secret));
         let may_end = |w: &Work| w.phase == '0' || w.phase == 'S' && w.good;
-        if self.door.as_ref().is_some_and(|d| self.now >= d.expires_at)
+        let day = |w: &Work| if w.phase == 'S' { w.since + 86_400 } else { 0 };
+        let day = self.work.as_ref().map_or(0, day);
+        let ends = |d: &Door| d.expires_at.max(if d.hand.is_some() { day } else { 0 });
+        if self.door.as_ref().is_some_and(|d| self.now >= ends(d))
             && self.work.as_ref().is_none_or(may_end)
         {
             self.door = None;
@@ -434,6 +536,7 @@ impl Site {
             return (404, Value::Null);
         }
         let ask: Value = serde_json::from_slice(body).unwrap();
+        self.bodies.push(String::from_utf8_lossy(body).into());
         let mut on = self.on_knock.take();
         let knock = on.as_mut().map_or(Knock::None, |f| f(self, &ask));
         if self.on_knock.is_none() {
@@ -454,6 +557,20 @@ impl Site {
 
     fn restore(&mut self, what: &str, ask: &Value, base: &str) -> Result<Value, &'static str> {
         let now = self.now;
+        let hand = self.door.as_ref().and_then(|d| d.hand.clone());
+        if let ("open", Some((_, name))) = (what, &hand) {
+            if self.work.as_ref().is_some_and(|w| w.name != *name) {
+                return Err("other_restore");
+            }
+            self.work.get_or_insert_with(|| Work {
+                name: name.clone(),
+                phase: '0',
+                ..Default::default()
+            });
+            return Ok(
+                json!({ "outside": self.outside, "here": { "wordpress": true, "config": true }, "php": "8.4.1" }),
+            );
+        }
         let phase = self.work.as_ref().map(|w| w.phase);
         let Some(phase) = phase else {
             return match what {
@@ -466,6 +583,25 @@ impl Site {
         };
         if matches!(what, "put" | "rows") && phase != '0' {
             return Err("switched");
+        }
+        if hand.is_some() {
+            if matches!(what, "login" | "use") {
+                return self.by_hand(what, ask);
+            }
+            let chosen = self.work.as_ref().unwrap().chosen.clone();
+            let typed = chosen.as_ref().is_some_and(|c| c.0 == "typed");
+            let needs = !matches!(what, "put" | "compare" | "files" | "state" | "good");
+            if needs && typed && ask["typed"].is_null()
+                || matches!(what, "look" | "tables") && chosen.is_none()
+            {
+                return Err("need_login");
+            }
+            if needs && typed && ask["typed"]["DB_PASSWORD"] != "right" {
+                return Err("no_database");
+            }
+            if matches!(what, "files" | "tables" | "gained") {
+                return self.by_hand(what, ask);
+            }
         }
         Ok(match what {
             "look" => json!({
@@ -570,8 +706,10 @@ impl Site {
                     return Ok(json!({ "done": false, "wait": 300 }));
                 }
                 self.work = None;
-                self.door = None;
-                json!({ "done": true })
+                if !self.stuck {
+                    self.door = None;
+                }
+                json!({ "done": true, "file_left": self.stuck })
             }
             _ => return Err("unknown"),
         })
@@ -636,6 +774,14 @@ impl Site {
             .collect();
         let names: Vec<Value> =
             serde_json::from_slice(work.parts.get("tables").ok_or("missing_part")?).unwrap();
+        if let Some((_, comes)) = &work.chosen
+            && *comes
+                != lines
+                    .iter()
+                    .any(|l| l["k"] == "file" && l["p"] == "wp-config.php")
+        {
+            return Err("other_config");
+        }
         for (i, l) in lines.iter().enumerate().filter(|(_, l)| l["k"] == "file") {
             let part = work.parts.get(&(i + 1).to_string()).ok_or("missing_part")?;
             if part.len() as u64 != l["s"].as_u64().unwrap() {

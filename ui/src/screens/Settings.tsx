@@ -309,6 +309,7 @@ const NOTICES: [keyof AppSettings["notices"], string][] = [
   ["domain", "A domain is about to end"],
   ["sign_in", "A site needs a new sign-in"],
   ["backup", "Backups fail or stop happening"],
+  ["report", "A client's report waits for you"],
 ];
 
 function Notices({ s, busy, save }: ReportSettings & { s: AppSettings }) {

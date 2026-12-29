@@ -64,6 +64,9 @@ pub struct Past {
     pub html: String,
     /// The PDF is still where it was saved.
     pub here: bool,
+    /// Sent to the client from here, and to whom.
+    pub sent_at: Option<i64>,
+    pub sent_to: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -73,6 +76,15 @@ pub struct Saved {
     pub html: String,
 }
 
+/// A report saved, with the PDF as it was written and pictures of its pages.
+pub(crate) struct Made {
+    pub saved: Saved,
+    pub bytes: Vec<u8>,
+    pub pages: Vec<String>,
+    /// The summary, for a screen reader: the pages are pictures.
+    pub summary: Vec<String>,
+}
+
 /// What is kept for a client's next report (`clients.report`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -80,6 +92,8 @@ struct Kept {
     /// The note of each month ("2026-10"): another month starts without one.
     notes: BTreeMap<String, String>,
     choices: Choices,
+    /// The month the suggestions in `choices` were written for.
+    next_for: String,
     /// Their own branding, where it differs from everyone's.
     own: Option<Branding>,
 }
@@ -123,7 +137,7 @@ pub fn system_zone() -> Option<String> {
 
 /// "Asia/Kolkata" from that, ":Asia/Kolkata" or "../usr/share/zoneinfo/Asia/Kolkata".
 /// "IST-5:30" and "Etc/GMT-5" name no place, and the last one means UTC+5.
-fn zone_in(s: &str) -> Option<String> {
+pub(crate) fn zone_in(s: &str) -> Option<String> {
     let s = s.strip_prefix(':').unwrap_or(s);
     let s = s.rsplit_once("zoneinfo/").map_or(s, |x| x.1);
     let fits = |c: char| c.is_ascii_alphanumeric() || "/_+-".contains(c);
@@ -480,6 +494,10 @@ impl Core {
                 n.title = short(&n.title, 300);
                 n.why = short(&n.why, LONGEST);
             }
+            // Last month's words, kept as they were, are still last month's.
+            if k.choices.next != c.next {
+                k.next_for = ask.month.clone();
+            }
             k.choices = c;
             if is_own {
                 k.own = Some(Branding {
@@ -540,7 +558,7 @@ impl Core {
                 "No sites to report on. Give the client a site on Clients, or pick sites.",
             ));
         }
-        let now = crate::monitor::now();
+        let now = self.clock.now().timestamp().as_second();
         let (span, made, zone) = self.db(|c| {
             Ok((
                 history::month_span(c, &ask.month)?,
@@ -797,6 +815,11 @@ impl Core {
         Ok(out)
     }
 
+    /// The suggestions are a person's words for this month, not left from another.
+    pub(crate) fn report_next_is_for(&self, client: i64, month: &str) -> Result<bool, SiteError> {
+        Ok(self.kept(client)?.next_for == month)
+    }
+
     /// Save an opened report as a PDF and a web page in `dir`, and remember it.
     pub fn report_save(
         &self,
@@ -805,11 +828,20 @@ impl Core {
         branding: &Branding,
         dir: &Path,
     ) -> Result<Saved, SiteError> {
+        Ok(self.report_make(o, choices, branding, dir)?.saved)
+    }
+
+    pub(crate) fn report_make(
+        &self,
+        o: &Opened,
+        choices: &Choices,
+        branding: &Branding,
+        dir: &Path,
+    ) -> Result<Made, SiteError> {
         let doc = words::write(&o.facts, choices, branding);
         let failed = |e: String| plain(format!("The report couldn't be laid out: {e}"));
-        let pdf = monks_report::lay_out(&doc)
-            .and_then(|p| p.pdf())
-            .map_err(failed)?;
+        let laid = monks_report::lay_out(&doc).map_err(failed)?;
+        let bytes = laid.pdf().map_err(failed)?;
         let stem = stem(&doc.client, o.facts.month);
         let put = |ext: &str, bytes: &[u8]| paths::save_new(dir, &format!("{stem}.{ext}"), bytes);
         let place = |e: std::io::Error| {
@@ -824,7 +856,7 @@ impl Core {
                 _ => format!("Couldn't save the report in {name}: {e}"),
             })
         };
-        let pdf = put("pdf", &pdf).map_err(place)?;
+        let pdf = put("pdf", &bytes).map_err(place)?;
         let html = put("html", monks_report::html(&doc).as_bytes()).map_err(|e| {
             // Half a report is not a report.
             let _ = std::fs::remove_file(&pdf);
@@ -850,14 +882,19 @@ impl Core {
             )?;
             Ok(c.last_insert_rowid())
         })?;
-        Ok(Saved { id, pdf, html })
+        Ok(Made {
+            saved: Saved { id, pdf, html },
+            bytes,
+            pages: laid.svgs(),
+            summary: doc.summary_lines(),
+        })
     }
 
     /// Every report made, newest first.
     pub fn reports(&self) -> Result<Vec<Past>, SiteError> {
         self.db(|c| {
             c.prepare_cached(
-                "SELECT id, client_id, client_name, month, coalesce(ask ->> 'sites', 0), made_at, pdf, html
+                "SELECT id, client_id, client_name, month, coalesce(ask ->> 'sites', 0), made_at, pdf, html, sent_at, sent_to
                  FROM reports ORDER BY id DESC",
             )?
             .query_map([], |r| {
@@ -872,6 +909,8 @@ impl Core {
                     here: Path::new(&pdf).is_file(),
                     pdf,
                     html: r.get(7)?,
+                    sent_at: r.get(8)?,
+                    sent_to: r.get(9)?,
                 })
             })?
             .collect()
@@ -889,7 +928,7 @@ impl Core {
 }
 
 /// "corner-bakery-november-2026": the client in their own letters.
-fn stem(client: &str, m: Month) -> String {
+pub(crate) fn stem(client: &str, m: Month) -> String {
     let words: Vec<String> = client
         .split(|c: char| !c.is_alphanumeric() && !is_mark(c))
         .filter(|w| !w.is_empty())

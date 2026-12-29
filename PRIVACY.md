@@ -8,7 +8,7 @@ your content or your passwords.
 
 - Your site list, groups, tags, notes, clients, costs, jobs and the activity log,
   daily uptime and security history for reports (25 months), alerts (90 days after
-  they are over), the reports you made
+  they are over), the reports you made, when and to whom each was sent,
   and your report logos, in one SQLite file in the app's data folder (see [the install guide](https://github.com/joychetry/wp-sites-hq/blob/main/docs/install.md#uninstall)).
 - Each site's sign-in (OAuth tokens or an application password), encrypted with
   XChaCha20-Poly1305. The key for that encryption is kept in your system keychain
@@ -27,6 +27,9 @@ your content or your passwords.
   When you restore one, its files and tables go from this computer straight to that site and
   nowhere else. What was there before stays on the site's own server until you keep or undo
   the restore. If the site was fine after it, that is after 24 hours at the latest.
+  For a site that is down the app saves a file on this computer for you to upload. It has the
+  site's address, table prefix and folder names, and no password. The app deletes its copy when the
+  site has answered through it. A database password you type in then is never saved.
   A folder used by two computers also has a small file with a random name for each that says
   it is at work there.
 - The connection check's report. **Copy the report** puts it on your clipboard and
@@ -42,7 +45,11 @@ your content or your passwords.
 - Reports and exports you save, in your Downloads folder (a report goes to
   Documents if you choose that when Downloads can't take it). Reports are made on
   this computer; nothing is sent or downloaded to make one. Exports never contain
-  passwords or tokens.
+  passwords or tokens. Reports made each month are kept in the app's data folder, with the
+  words of the email they go with. They go from this computer through your own mail server
+  to the people you name, and to you if you want a copy: when you press Send, or by itself if
+  you chose that. There is no tracking and no link in them. AI apps can't make a schedule or
+  send a report.
 
 ## Who WP Sites HQ talks to
 
@@ -53,12 +60,12 @@ Only these, and only for the reason given:
 | Your own WordPress sites | Everything the app does with them | When you act, and on a schedule while the app runs (checks every 15 minutes, uptime every 5) |
 | api.wordpress.org | Plugin search | When you search |
 | api.wordpress.org | What changed in a plugin's new version (sends the name of the plugin's folder, nothing else, also for a plugin that isn't on WordPress.org) | When you open "What's new" for it; the answer is kept a day |
-| api.wordpress.org, then wordpress.org | Whether this computer is online, so its own lost connection isn't recorded as your site being down (one small request with no data about you or your sites) | When a site doesn't answer and no other site has just answered, when an alert can't reach your mail server, Slack, Discord or Telegram, when a Telegram bot can't be checked, and when you run a connection check |
+| api.wordpress.org, then wordpress.org | Whether this computer is online, so its own lost connection isn't recorded as your site being down (one small request with no data about you or your sites) | When a site doesn't answer and no other site has just answered, when an alert can't reach your mail server, Slack, Discord or Telegram, when a report can't, when a Telegram bot can't be checked, and when you run a connection check |
 | wpvulnerability.net | Known vulnerabilities in your WordPress, plugins and themes, and plugins WordPress.org closed (sends names and versions, nothing else, including the WordPress version your site is offered) | Once a day, when you scan, and when you open the list for a WordPress version |
 | rdap.org and your domain's registry | When each domain expires | Once a day |
 | Google PageSpeed | Speed of a public page you picked | Only when you click |
 | Google Search Console | Search numbers for your reports, through your own Google OAuth client | Only if you turn it on in Settings |
-| Your own mail server | Alerts by email: site names, what is wrong with them, and this computer's name if you leave that on. Also sends your user name and password for it | Only if you add it in Settings: when an alert goes out or you send a test |
+| Your own mail server | Alerts by email: site names, what is wrong with them, and this computer's name if you leave that on. A client's report as a PDF, with the words you wrote, for the people you name. Also sends your user name and password for it | Only if you add it in Settings: when an alert goes out, you send a test, you send a report, or a report goes out on its schedule |
 | hooks.slack.com | Alerts in Slack: site names, what is wrong with them, and this computer's name if you leave that on | Only if you add it in Settings: when an alert goes out or you send a test |
 | discord.com | Alerts in Discord: the same | Only if you add it in Settings: when an alert goes out or you send a test |
 | api.telegram.org | Alerts in Telegram: the same, with your bot's token and the chat's ID. While you add it, the bot's name and its waiting messages are read to find the chat you picked; nothing from them is kept but that chat's ID and name | Only if you add it in Settings: while you check the bot and choose the chat, when an alert goes out or you send a test |

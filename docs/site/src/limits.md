@@ -26,6 +26,18 @@ Honest limits of a desktop app, and of this first beta:
 - **A notice about a site going down comes about a minute after the first failed
   check.** A failed check is tried again twice first, so one lost connection is
   never called downtime.
+- **Monthly reports are made and sent only while the app runs** on this computer. If it was off
+  that day, the newest one is made the next time it runs; older ones are named as missed and
+  you can make them yourself.
+- **"Not sure it was sent" needs you.** If the app or the connection ends in the middle of
+  sending a report, nobody here can know whether it arrived. It is never sent again by
+  itself: look in your Sent folder or ask the client, then mark it as sent or send it again.
+- **Don't use a copy of the app's data folder on two computers.** Each copy knows only what it
+  sent itself, so a client could get the same report from both.
+- **A report is mailed up to 10 MB.** Many mailboxes refuse more. Save a larger one and share
+  it another way.
+- **"Sent" means that your mail server took it.** A mailbox that doesn't exist, or a spam filter,
+  shows only in your own inbox, as a message from the mail server.
 - **A report can only say what was measured.** Uptime and speed come from this
   computer's checks, so a month it was mostly off has gaps, and the report shows
   them. Months from before this version have what was still kept: at most the last
@@ -53,8 +65,11 @@ Honest limits of a desktop app, and of this first beta:
   list (Settings) to move it; sign in to each site again on the new computer.
 - **No phone or network access.** WP Sites HQ listens only on your own
   computer. Read-only access from other devices may come later.
-- **Restoring needs a site that works.** A site that is down or empty, and a network of
-  sites, can't be restored yet. Keep your host's backups too.
+- **Restoring a site that is down needs a hand.** You put one file on it, at your hosting. A
+  backup made by an older plugin doesn't say enough for that; see
+  [restore by hand](https://github.com/joychetry/wp-sites-hq/blob/main/docs/restore-by-hand.md).
+  Keep your host's backups too.
+- **A network of sites goes back as a whole.** One of its sites can't be restored alone.
 - **A restore goes back to the same address only.** Moving a site to another domain isn't
   part of it.
 - **A restore changes files and tables, not everything around them.** The rights of folders

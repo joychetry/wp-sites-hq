@@ -22,7 +22,7 @@ All notable changes to WP Sites HQ. The format follows
 - The app says when WordPress itself automatically updates a plugin or theme you hold back, and can turn that off for a plugin.
 - AI apps keep to the same rules and can't change them. `held` in their answers says which rule stops a change.
 - **AI apps can never back up or restore a site.** WP Sites HQ refuses every site tool called backup or restore when an AI app asks, and doesn't show them to it, whatever the site says about them. Bringing back an earlier version of a post still works as before.
-- **Backups.** Copy a site's files and database to this computer, encrypted. Start one under **Backups**; the next one copies only what changed. It goes on after a stop, a lost connection or a crash. Needs the WP Sites HQ plugin on the site.
+- **Backups.** Copy a site's files and database to this computer, encrypted. Start one under **Backups**; the next one copies only what changed. It goes on after a stop, a lost connection or a crash. The app says how long the first one may take, from what the site needs for small files, large ones and the database, and while one runs, about how much time is left. You can start without waiting for that look at the site. Needs the WP Sites HQ plugin on the site.
 - What is new in a backup is read back from the disk before it is called complete, and older parts again after 30 days. **Checked** means everything in it was read back. Each names what isn't in it and why. A backup something is missing from says **Not complete**.
 - **Recovery key.** The first backup makes one. Save it outside this computer: if the computer is lost, only that key opens your backups.
 - Choose the backup folder, also on another disk. The app leaves 100 MB free. Without a schedule it deletes nothing by itself. Removing a site asks whether its backups go too.
@@ -33,8 +33,11 @@ All notable changes to WP Sites HQ. The format follows
 - **Open the backup folder of another computer** with its recovery key: look at what is in it, then use it on this one.
 - Alerts tells you when backups fail or stop happening, also by email, Slack or Discord. The kind is called **Backups**.
 - **Restore a backup.** Put a whole site back as it was, or only its files, or only its database. The app first says what is new on the site since, such as orders and comments, and how many older posts, pages and media files were changed. It starts only after you type the site's name. It also names the administrators who come back or go. The site goes on running until everything is there; then visitors see a maintenance page while it is switched.
-- **Undo a restore** within 24 hours, also when it didn't help. The app first names what is lost with it and what stays as it is. If the home page didn't load after the restore, or Undo can't be reached, the app says so and the restore stays open until you decide. If one stops on the way, the app reminds you at every start: go on, or put everything back. Updates and backups of that site wait until it is finished.
+- **Undo a restore** within 24 hours, also when it didn't help. The app names what is lost with it and what stays as it is, as soon as the site has counted it, and you can undo without waiting for that, also while the restored site is still being checked. If the home page didn't load after the restore, or Undo can't be reached, the app says so and the restore stays open until you decide. If one stops on the way, the app reminds you at every start: go on, or put everything back. Updates and backups of that site wait until it is finished.
 - After a restore of the database everybody signs in again, with the passwords of the backup. The app and your AI apps stay connected, and a connection or an Application Password you ended since the backup stays ended.
+- **Restore a site that is down or empty.** When a site can't be asked, the app makes one file for you to put on it, says where it goes, and shows which database and folders it would write to before anything is sent. This works for a site without a file or a table, for a fresh WordPress in its place, with another database, and for a site that isn't in the app any more. Undo is there too. Everybody signs in again after it, WP Sites HQ as well.
+- **Networks of sites** can be restored, as a whole.
+- **Get a site back without the app.** [Restore by hand](docs/restore-by-hand.md) says how, with a small program that unpacks a backup with its recovery key.
 - If another program's tables point into the site's, or its tables have triggers, the app names them and restores only the files.
 - **Alerts.** The bell at the top lists what needs you until it is fixed: a site that is down, a known vulnerability, a certificate or domain close to its end, a site that needs a new sign-in. Each has one button to the place that fixes it.
 - Each problem is told once with a desktop notice, and new ones found together share one. A site that keeps going down and up is told as that, not each time. A certificate is told at 14 days, 3 days and when it has ended; a domain at 30 days, 7 days and when it has ended. The first start after this update tells everything already open in one notice.
@@ -50,6 +53,11 @@ All notable changes to WP Sites HQ. The format follows
 - Report branding is on the report itself, with each change shown on the pages: a PNG, JPG or SVG logo, name, colour and contact line, for every report or for one client. A colour too light to read is darkened for words only.
 - A report on many sites begins with one table of all of them. You can also pick sites from different clients, or from none.
 - **Past reports** lists every report you saved. Make one again and it says which numbers have changed since.
+- **A report every month.** Choose a day for a client under **Reports**, and last month's report is made then and waits under **To review**. See the very file that will be sent, change the email if you like, and send it from your own mail account. A copy can go to you; the client doesn't see that.
+- After you have reviewed and sent one report to a client, the next ones can go by themselves. One with something missing, such as a site that is down or wasn't checked, waits for you and says what. So does the first one to other people or from another account.
+- A client gets a month's report once. If the app is closed in the middle of sending, it says "Not sure it was sent" and leaves it to you. Sending one again takes your press, and the app says when it was sent before.
+- Alerts, Overview and the sidebar say when a report waits for you. The kind of alert is called **Client reports**. Clients shows when each one's report is made and was last sent.
+- AI apps can't see, schedule or send reports.
 - Reports are PDFs people can search, copy from and use with a screen reader, on A4 or US Letter. Names in any writing show as they are: before, letters outside Western European ones became question marks.
 - Every plugin, theme and WordPress update is now checked, on more than the home page. Under Sites, add up to five pages to check on each site, such as the shop and checkout. They are loaded before and after each update. If one breaks, the plugin or theme is put back, and it is called rolled back only after the page was loaded again and works. Putting a version back needs connector 1.1.0 on the site (or, for plugins, Classic Monks Pro); update the plugin on your sites first.
 - Put a theme back to the version from before its last update, under Themes.
@@ -76,6 +84,8 @@ All notable changes to WP Sites HQ. The format follows
 - "Check again" and "Check all sites" stay busy until the answer is settled.
 
 ### Fixes
+- A report on a shop is made when the month before can't be compared. It failed with "The report couldn't be laid out".
+- When a site shows another page after you signed in, the app says so after half a minute, and **Open the page again** goes back to the one that connects it.
 - A site with an older WP Sites HQ plugin (0.2.0 or before) whose connection is switched off was told it has no plugin. It now says where the switch is.
 - On Security, the row for WordPress itself opens to the full list of its known vulnerabilities, with a link for each, and says what to do: the version your site is offered, and how many known vulnerabilities that one still has.
 - Reports for months scanned by an earlier version don't say WordPress was compared. Make a saved report again if WordPress matters in it.

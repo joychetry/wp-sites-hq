@@ -28,6 +28,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0019_backups.sql"),
     include_str!("../migrations/0020_backup_plans.sql"),
     include_str!("../migrations/0021_restores.sql"),
+    include_str!("../migrations/0022_restores_by_hand.sql"),
+    include_str!("../migrations/0023_report_schedules.sql"),
 ];
 
 /// Schema version this build writes.
@@ -428,5 +430,91 @@ mod tests {
         assert!(err.to_string().contains("Update the app"));
         let conn = Connection::open(&path).unwrap();
         assert_eq!(user_version(&conn).unwrap(), SCHEMA_VERSION + 1);
+    }
+
+    #[test]
+    fn version_22_keeps_its_reports_and_has_no_schedule() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("monks.db");
+        old_version(&path, 22, |c| {
+            c.execute_batch(
+                "INSERT INTO clients (id, name, email) VALUES (1, 'Corner Bakery', 'a@b.test');
+                 INSERT INTO sites (id, url, name, mode, api_url, client_id) VALUES (1, 'https://a.test', 'A', 'basic', 'x', 1);
+                 INSERT INTO reports (id, client_id, client_name, month, made_at, pdf, html, ask, figures)
+                 VALUES (5, 1, 'Corner Bakery', '2026-10', 77, '/r.pdf', '/r.html', '{}', '[]');",
+            )
+            .unwrap();
+        });
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        let c = store.conn();
+        let row: String = c
+            .query_row(
+                "SELECT concat_ws('|', id, client_name, month, pdf, made_at, ifnull(sent_at, '-'), sent_to) FROM reports",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(row, "5|Corner Bakery|2026-10|/r.pdf|77|-|");
+        let count = |sql: &str| -> i64 { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(count("SELECT count(*) FROM report_schedules"), 0);
+        // One row for a client and month, whoever writes it.
+        let add = "INSERT INTO report_runs (client_id, month, state, report_id) VALUES (1, '2026-10', 'ready', 5)";
+        c.execute(add, []).unwrap();
+        assert!(c.execute(add, []).is_err());
+        c.execute("DELETE FROM clients", []).unwrap();
+        assert_eq!(count("SELECT count(*) FROM report_runs"), 0);
+        assert_eq!(count("SELECT count(*) FROM reports"), 1);
+    }
+
+    #[test]
+    fn restores_of_an_older_app_stay_as_they_were() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("monks.db");
+        old_version(&path, 21, |c| {
+            c.execute_batch(
+                "INSERT INTO sites (id, url, name, mode, api_url) VALUES (1, 'https://a.test', 'A', 'basic', 'x'),
+                     (2, 'https://b.test', 'B', 'basic', 'x');
+                 INSERT INTO restores (id, backup_at, site_id, what, config, work, step, state, address, expires_at, started_at,
+                                       switched_at, ended_at, well, reach, message)
+                 VALUES (4, 10, 1, 'files', 1, 'w', 'check', 'ready', 'https://a.test/x.php', 99, 20, 30, NULL, 1, 0, 'said'),
+                        (7, 11, 1, 'database', 0, 'v', 'discard', 'undone', '', 0, 21, 31, 41, 0, 1, '');",
+            )
+            .unwrap();
+        });
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        let c = store.conn();
+        let row = |id: i64| -> String {
+            let sql = "SELECT concat_ws('|', backup_at, site_id, what, config, work, step, state, address, expires_at, started_at,
+                              switched_at, ifnull(ended_at, '-'), well, reach, message, waits, hand) FROM restores WHERE id = ?1";
+            c.query_row(sql, [id], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(
+            row(4),
+            "10|1|files|1|w|check|ready|https://a.test/x.php|99|20|30|-|1|0|said||"
+        );
+        assert_eq!(
+            row(7),
+            "11|1|database|0|v|discard|undone||0|21|31|41|0|1|||"
+        );
+        let add = |site: i64, state: &str, waits: &str| {
+            c.execute(
+                "INSERT INTO restores (backup_at, site_id, what, work, started_at, state, waits) VALUES (1, ?1, 'files', 'x', 1, ?2, ?3)",
+                rusqlite::params![site, state, waits],
+            )
+        };
+        assert!(
+            add(1, "waiting", "upload").is_err(),
+            "one open one for a site"
+        );
+        assert!(add(2, "waiting", "else").is_err());
+        add(2, "waiting", "upload").unwrap();
+        assert_eq!(c.last_insert_rowid(), 8, "no number is used twice");
+        c.execute("DELETE FROM sites WHERE id = 2", []).unwrap();
+        let left: i64 = c
+            .query_row("SELECT count(*) FROM restores", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 2, "they go with their site");
     }
 }

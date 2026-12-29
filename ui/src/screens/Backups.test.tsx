@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { render as draw, screen, fireEvent, within, waitFor } from "@testing-library/react";
+import { act, render as draw, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Backup, BackupBusy, Backups as All } from "../api";
-import { backedUpFirst, bySite, keepWords, onDisk, planWords, running, said, when } from "../backups";
+import { backedUpFirst, between, bySite, keepWords, leftWords, onDisk, planWords, running, said, when } from "../backups";
 import { JobSheet } from "../components/JobSheet";
 import { HeadSlot } from "../components/ui";
 import { choose, site } from "../test-fixtures";
@@ -27,8 +27,8 @@ const backup = (over: Partial<Backup> = {}): Backup => ({
   id: 1, site_id: 1, site_name: "Shop", site_url: "https://shop.test", folder: "shop", why: "you", state: "complete", files: 10, tables: 3, rows: 40, bytes: 2048, new_bytes: 1024,
   started_at: NOW - 60, ended_at: NOW - 30, checked_at: NOW - 30, damaged: false, keep: false, odd_clock: false, notes: [], message: "", ...over,
 });
-const busy = (over: Partial<BackupBusy> = {}): BackupBusy => ({ id: 9, site_id: 1, doing: "files", done: 42, total: 100, message: "", stopping: false, scheduled: false, ...over });
-const base: All = { folder: "/home/anna/Backups", ready: true, can_choose: false, free: 5e9, has_key: true, key_saved_at: 1, backups: [], busy: [], plans: [], keep: { days: 7, weeks: 4, months: 3, updates: 7 }, first: "day", message: "", used: {} };
+const busy = (over: Partial<BackupBusy> = {}): BackupBusy => ({ id: 9, site_id: 1, doing: "files", done: 42, total: 100, message: "", stopping: false, left: null, scheduled: false, ...over });
+const base: All = { folder: "/home/anna/Backups", ready: true, can_choose: false, free: 5e9, has_key: true, key_saved_at: 1, backups: [], busy: [], looks: {}, plans: [], keep: { days: 7, weeks: 4, months: 3, updates: 7 }, first: "day", message: "", used: {} };
 
 let data: All;
 let refuse: Record<string, string>;
@@ -42,7 +42,7 @@ beforeEach(() => {
     if (refuse[cmd]) throw refuse[cmd];
     if (cmd in answers) return answers[cmd];
     if (cmd === "backups_list") return data;
-    if (cmd === "backup_look") return { files: 10, bytes: 2048, tables: 3, seconds: 200, slow: false, big: false, left_out: [{ level: "info", title: "Caches", why: "Made again.", names: ["wp-content/cache"], more: 0 }], free: 5e9 };
+    if (cmd === "backup_look") return { files: 10, bytes: 2048, tables: 3, least: 120, most: 700, slow: false, big: false, left_out: [{ level: "info", title: "Caches", why: "Made again.", names: ["wp-content/cache"], more: 0 }], free: 5e9 };
     if (cmd === "backup_recovery_key") return KEY;
     if (cmd === "site_remove" || cmd === "site_remove_with_backups") return { signed_out: true, message: "Removed." };
     if (cmd === "inventory_list" || cmd === "rules_list") return [];
@@ -97,6 +97,55 @@ test("what runs says how far it is, and why it waits", () => {
   expect(running(busy({ message: "Another job runs on this site." }))).toMatchObject({ word: "Waiting", detail: "Another job runs on this site." });
   expect(running(busy({ stopping: true })).word).toBe("Stopping");
   expect(running(busy({ doing: "list", done: 1200, total: 0 }))).toMatchObject({ word: "Running", detail: "Listing the files: 1,200 so far", pct: null });
+});
+
+test("a guess is a range, and never promises less than was measured", () => {
+  const H = 3600;
+  // The site that was said to take 50 minutes and took 2 h 7 min.
+  expect(between(1.28 * H, 3.3 * H)).toBe("About 1 to 3 hours");
+  expect(between(40 * 60, 2.2 * H)).toBe("About 45 minutes to 2 hours");
+  expect(between(4 * 60, 11 * 60)).toBe("About 5 to 10 minutes");
+  expect(between(1100, 1250)).toBe("About 20 minutes");
+  expect(between(3, 40)).toBe("Up to 1 minute");
+  expect(between(0, 290)).toBe("Up to 5 minutes");
+  expect(between(12 * H, 40 * H)).toBe("About 12 hours to 2 days");
+});
+
+test("what is still to do, in time, and which part it is", () => {
+  expect([30, 200, 2350, 3700, 5400, 7500].map(leftWords)).toEqual(["less than a minute left", "a few minutes left", "about 40 minutes left", "about 1 hour left", "about an hour and a half left", "about 2 hours left"]);
+  expect(running(busy({ left: 2350 })).detail).toBe("Copying files, about 40 minutes left");
+  expect(running(busy({ doing: "again", total: 0, left: 200 })).detail).toBe("Copying files that changed meanwhile, a few minutes left");
+  // The percentage starts over at the end, so it says so.
+  expect(running(busy({ doing: "save", left: 200 }))).toEqual({ word: "Reading back 42%", detail: "The last part: reading it back from the disk, a few minutes left", pct: 42 });
+  expect(running(busy({ total: 30 * 1024 ** 3 })).detail).toBe("Copying files. This is a big site.");
+  // While it waits the time stands still.
+  expect(running(busy({ left: 2350, message: "This computer is offline." })).detail).toBe("This computer is offline.");
+});
+
+test("a first backup doesn't wait for the look at the site", async () => {
+  let found: (l: unknown) => void = () => {};
+  const usual = mockInvoke.getMockImplementation()!;
+  mockInvoke.mockImplementation(async (cmd, args) => (cmd === "backup_look" ? new Promise((ok) => (found = ok)) : usual(cmd, args)));
+  data = { ...base, backups: [backup({ id: 2, site_id: 2, site_name: "Blog", site_url: "https://blog.test", folder: "blog" })], looks: { 1: 10_151 } };
+  page();
+  fireEvent.click(within(await row("Shop")).getByRole("button", { name: "Back up now: Shop" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByText("Listing the files: 10,151 so far")).toBeInTheDocument();
+  expect(within(dialog).getByRole("button", { name: "Start the backup" })).toBeEnabled();
+  const stop = within(dialog).getByRole("button", { name: "Stop looking" });
+  stop.focus();
+  fireEvent.click(stop);
+  expect(calls("backup_look_stop")).toEqual([{ id: 1 }]);
+  expect(within(dialog).getByText("You stopped the look at this site.")).toBeInTheDocument();
+  // The same button, so the focus is where it was.
+  expect(within(dialog).getByRole("button", { name: "Look again" })).toHaveFocus();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Look again" }));
+  await waitFor(() => expect(calls("backup_look")).toHaveLength(2));
+  await act(async () => found({ files: 10, bytes: 2048, tables: 3, least: 120, most: 700, slow: false, big: false, left_out: [], free: 5e9 }));
+  expect(within(dialog).getByText("About 2 to 10 minutes")).toBeInTheDocument();
+  expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Start the backup" }));
+  await waitFor(() => expect(calls("backup_start")).toEqual([{ id: 1 }]));
 });
 
 test("dates and times in words", () => {

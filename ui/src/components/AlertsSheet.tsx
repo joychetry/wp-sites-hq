@@ -21,6 +21,7 @@ const ACT: Record<string, string> = {
   broke: "Open in Sites",
   missed: "Open Updates",
   backup: "Open Backups",
+  report: "Open Reports",
   channel: "Open Settings",
 };
 /** 300 sites can have more alerts than anyone reads at once. */

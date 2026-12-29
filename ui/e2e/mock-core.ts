@@ -9,7 +9,7 @@ import { version } from "../package.json";
 import { ACF_FIELDS } from "./acf-fixture";
 import { vulnTitle } from "../src/format";
 import { inWindow } from "../src/fleet";
-import type { Action, Backup, BackupBusy, BackupNote, Backups, ActivityRow, Alert, AppSettings, BackupFirst, BackupKeep, BackupPlan, Channel, ChannelEdit, OpenedBackups, Restore, Held, Rule, UpdateWindow, ReportAsk, ReportBranding, ReportEdits, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
+import type { Action, Backup, BackupBusy, BackupNote, Backups, ActivityRow, Alert, AppSettings, BackupFirst, BackupKeep, BackupPlan, Channel, ChannelEdit, OpenedBackups, HandLook, Restore, Held, Rule, UpdateWindow, ReportAsk, ReportBranding, ReportEdits, ReportMail, ReportRun, ReportSchedule, ScheduleEdit, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
 
 const now = Math.floor(Date.now() / 1000);
 // Real tool names first, so the screens offer the actions a Classic Monks site has.
@@ -555,7 +555,7 @@ const post = (id: number, post_type: string, title: string, status: string, over
   },
   ...over,
 });
-let APP: AppSettings = { report_name: "Studio North", report_footer: "hello@studio-north.test", report_accent: "#1f6feb", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true }, ...NO_RULES };
+let APP: AppSettings = { report_name: "Studio North", report_footer: "hello@studio-north.test", report_accent: "#1f6feb", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true }, ...NO_RULES };
 let GSC = { on: false, client: false, connected: false };
 const product = (id: number, name: string, regular_price: string, sale_price: string, stock_status: string, stock_quantity: number | null, sku = "", type = "simple"): Product => ({
   id, name, type, status: "publish", sku, price: sale_price || regular_price, regular_price, sale_price, stock_status, manage_stock: stock_quantity != null, stock_quantity, permalink: `https://mc-a.local/product/${id}`,
@@ -821,6 +821,7 @@ const windowed = fixture === "window" || fixture === "missed";
 const NIGHT: UpdateWindow = { on: true, days: [1, 2, 3, 4, 5, 6, 7], from: "02:00", to: "05:00" };
 if (windowed) APP = { ...APP, update_window: NIGHT };
 if (ruled || windowed) sites = sites.map((s) => (s.id === 2 ? { ...s, health: "ok", health_detail: "Answered in 0.9 s." } : s));
+if (fixture === "lost-page") sites = sites.map((s) => ({ ...s, agent_access: false }));
 if (fixture === "own") sites = sites.map((s) => (s.id === 2 ? { ...s, update_wait: 0, update_window: { on: true, days: [1, 2, 3, 4, 5], from: "22:00", to: "23:30" } } : s));
 const opensOf = () => (windowed ? Object.fromEntries(sites.map((s) => [s.id, night()])) : {});
 function heldOf(site: number, kind: Rule["kind"], pkg: string, to: string | null): Held | null {
@@ -1037,7 +1038,7 @@ const backup = (over: Partial<Backup>): Backup => ({
 });
 const BK = fixture.startsWith("bk-") ? fixture.slice(3) : "";
 let BACKUPS: Backup[] =
-  none || fixture.startsWith("ob-") || ["none", "slow", "blind"].includes(BK)
+  none || fixture.startsWith("ob-") || ["none", "slow", "blind", "looking"].includes(BK)
     ? []
     : [
         backup({ id: 9, why: "schedule", checked_at: now - 86400 * 12 }),
@@ -1048,8 +1049,8 @@ let BACKUPS: Backup[] =
         backup({ id: 4, state: "incomplete", started_at: now - 86400 * 9, ended_at: now - 86400 * 9 + 2400, checked_at: now - 86400 * 9 + 2400, bytes: 1_600_000_000, new_bytes: 1_600_000_000, notes: [{ level: "bad", title: "Tables the database couldn't read", why: "They may be damaged. The host can repair them.", names: ["wp_wc_order_stats"], more: 0 }, ...LEFT.slice(1)] }),
         backup({ id: 3, site_id: null, site_name: "Old Shop", site_url: "https://old-shop.local", folder: "old-shop-9", files: 2200, tables: 14, rows: 1204, bytes: 220_000_000, new_bytes: 220_000_000, started_at: now - 86400 * 40, ended_at: now - 86400 * 40 + 300, checked_at: now - 86400 * 40 + 300, damaged: true }),
       ];
-const busyOf = (over: Partial<BackupBusy>): BackupBusy => ({ id: 20, site_id: 1, doing: "files", done: 773_000_000, total: 1_842_000_000, message: "", stopping: false, scheduled: false, ...over });
-let BUSY: BackupBusy[] = BK === "running" ? [busyOf({}), busyOf({ id: 8, site_id: 6, doing: "check", done: 60, total: 100 })] : BK === "offline" ? [busyOf({ message: "This computer is offline. Backups go on when it's back." })] : BK === "moving" ? [busyOf({ id: 0, site_id: null, doing: "move", done: 1.1e9, total: 2.4e9 })] : [];
+const busyOf = (over: Partial<BackupBusy>): BackupBusy => ({ id: 20, site_id: 1, doing: "files", done: 773_000_000, total: 1_842_000_000, message: "", stopping: false, left: 2400, scheduled: false, ...over });
+let BUSY: BackupBusy[] = BK === "saving" ? [busyOf({ doing: "save", left: 200 })] : BK === "running" ? [busyOf({}), busyOf({ id: 8, site_id: 6, doing: "check", left: null, done: 60, total: 100 })] : BK === "offline" ? [busyOf({ left: null, message: "This computer is offline. Backups go on when it's back." })] : BK === "moving" ? [busyOf({ id: 0, site_id: null, left: null, doing: "move", done: 1.1e9, total: 2.4e9 })] : [];
 if (BUSY[0]?.id === 20) BACKUPS = [backup({ id: 20, state: "running", files: 0, tables: 0, rows: 0, bytes: 0, new_bytes: 0, started_at: now - 240, ended_at: null, checked_at: null, notes: [] }), ...BACKUPS];
 if (BK === "ask") BACKUPS = BACKUPS.filter((b) => b.site_id !== 6);
 let KEY_SAVED: number | null = BACKUPS.length && BK !== "key" ? now - 86400 * 9 : null;
@@ -1078,15 +1079,21 @@ const openedFolder = (key?: string): OpenedBackups => {
 const backupsNow = (): Backups => ({
   plans: BK_PLANS, keep: BK_KEEP, first: BK_FIRST, message: BK === "move-failed" ? "The new folder has no room left. Everything is still in the old one." : "",
   folder: BACKUP_FOLDER, ready: BK !== "gone", can_choose: !BACKUPS.length, free: BK === "gone" ? null : 212 * GiB, has_key: BACKUPS.length > 0, key_saved_at: KEY_SAVED,
-  backups: BACKUPS, busy: BUSY, used: BK === "gone" ? {} : Object.fromEntries([...new Set(BACKUPS.map((b) => b.folder))].map((f) => [f, f.startsWith("mc-a") ? 1.4 * GiB : 0.3 * GiB])),
+  backups: BACKUPS, busy: BUSY, looks: BK === "looking" ? { 1: 10_151 } : {}, used: BK === "gone" ? {} : Object.fromEntries([...new Set(BACKUPS.map((b) => b.folder))].map((f) => [f, f.startsWith("mc-a") ? 1.4 * GiB : 0.3 * GiB])),
 });
 // A restore (crates/core/src/backup/restore.rs), its words as the core says them. ?fixture=rs-<state>: one of Corner Bakery that is
 // there already, but rs-refused (the site can't), rs-ties (only its files), rs-blind (it couldn't count), rs-nothing (nothing new) and rs-failed (one that is begun).
+// rs-hand-<state>: a site that can't be asked. The first ones are what its dialog begins with, the others one that waits for a person.
 const RS = fixture.startsWith("rs-") ? fixture.slice(3) : "";
+if (RS === "hand-removed") BACKUPS = BACKUPS.map((b) => (b.site_id == null ? { ...b, damaged: false } : b));
 const restoreOf = (over: Partial<Restore>): Restore => ({
   id: 3, backup_id: 5, backup_at: now - 86400 * 3, site_id: 2, site_name: "Corner Bakery", site_url: "https://corner-bakery-and-cafe-downtown.local", what: "everything",
-  step: "send", state: "running", until: now + 86400 - 600, started_at: now - 900, switched_at: null, ended_at: null, well: true, reach: true, message: "", busy: null, ...over,
+  step: "send", state: "running", until: now + 86400 - 600, started_at: now - 900, switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: "", hand: null, signed_out: false, busy: null, ...over,
 });
+const HAND_FILE = "wpshq-restore-7be01f94c2ad5063e81b9fd4427ac650.php";
+const HAND: NonNullable<Restore["hand"]> = { base: "https://corner-bakery-and-cafe-downtown.local", config_up: false, file: HAND_FILE, path: `/home/you/Downloads/${HAND_FILE}`, database: null };
+const TYPED = { which: "typed", name: "bakery_shop_new", host: "db-cluster-07.eu-west.hosting-provider.example:3307", user: "bakery_admin", config: "changed", agreed: true } as const;
+const waits = (what: Restore["waits"], over: Partial<Restore> = {}): Partial<Restore> => ({ step: "begin", state: "waiting", waits: what, hand: HAND, signed_out: true, ...over });
 const at = (doing: Restore["step"], done = 0, total = 0, message = ""): Partial<Restore> => ({ step: doing, state: "running", busy: { doing, done, total, message, stopping: false } });
 const RS_STATES: Record<string, Partial<Restore>> = {
   look: at("look"),
@@ -1097,6 +1104,8 @@ const RS_STATES: Record<string, Partial<Restore>> = {
   switch: { ...at("switch", 120, 640) },
   check: { ...at("check"), switched_at: now - 5 },
   ready: { step: "check", state: "ready", switched_at: now - 600 },
+  counting: { step: "check", state: "ready", switched_at: now - 600 },
+  counted: { step: "check", state: "ready", switched_at: now - 600 },
   "ready-files": { step: "check", state: "ready", what: "files", switched_at: now - 600 },
   unreached: { step: "check", state: "ready", switched_at: now - 600, well: false, reach: false, message: "Undo can't be reached: the file on the site through which it works doesn't answer. A restored .htaccess or .user.ini, or a security plugin, may block it. Rename that file on the server, for example over FTP, then choose Check again." },
   "keep-stopped": { step: "keep", state: "stopped", switched_at: now - 90000, message: "The site didn't answer for ten minutes. The site hasn't confirmed that the restore is kept, so it stays open here. What was there before the restore may still be on the site and take room." },
@@ -1104,9 +1113,57 @@ const RS_STATES: Record<string, Partial<Restore>> = {
   stopped: { step: "send", state: "stopped", message: "The site didn't answer for ten minutes." },
   halfway: { step: "switch", state: "stopped", message: "WP Sites HQ was closed." },
   undo: { ...at("undo", 80, 640), switched_at: now - 600 },
+  "hand-new": waits("upload", { hand: { ...HAND, file: "", path: "" } }),
+  "hand-saved": waits("upload"),
+  "hand-up": waits("upload", { hand: { ...HAND, base: `${HAND.base}/shop/wordpress`, config_up: true } }),
+  "hand-missing": waits("upload", { message: `The file isn't at ${HAND.base}/${HAND_FILE} yet. It may be in another folder or have another name, or its upload isn't done.` }),
+  "hand-outside": waits("upload", { message: "The backup has files for the folder /home/bakery/domains/corner-bakery.local/private_html/app, and that belongs to another WordPress now. Nothing was changed. If you know that folder, move the other WordPress away. Otherwise restore by hand: the guide says how." }),
+  "hand-gone": waits("upload", { step: "load", message: "The restore file isn't on the site any more. Save it again and upload it: the restore goes on where it was." }),
+  "hand-asking": { ...waits("upload", at("begin")), state: "running" },
+  "hand-confirm": waits("confirm", { step: "look" }),
+  "hand-empty": waits("confirm", { step: "look" }),
+  "hand-both": waits("confirm", { step: "look" }),
+  "hand-none": waits("confirm", { step: "look" }),
+  "hand-typed": waits("confirm", { step: "look" }),
+  "hand-elsewhere": waits("confirm", { step: "look" }),
+  "hand-ties": waits("confirm", { step: "look" }),
+  "hand-again": waits("confirm", { step: "look", message: "The site names another database, or its wp-config.php changed, since you looked. Nothing was changed. Have a look at it again." }),
+  "hand-login": waits("login", { step: "load", hand: { ...HAND, database: TYPED }, message: "WP Sites HQ doesn't save the password of the database. Type it again." }),
+  "hand-login-wrong": waits("login", { step: "undo", switched_at: now - 600, hand: { ...HAND, database: TYPED }, message: "The database doesn't open with this password. Type it again." }),
+  "hand-login-discard": waits("login", { step: "discard", hand: { ...HAND, database: TYPED }, message: "WP Sites HQ doesn't save the password of the database. Type it again." }),
+  "hand-ready": { step: "check", state: "ready", switched_at: now - 600, hand: { ...HAND, path: "" }, signed_out: true },
   "undo-stopped": { step: "undo", state: "stopped", switched_at: now - 600, message: "WP Sites HQ was closed." },
 };
 let RESTORES: Restore[] = RS_STATES[RS] ? [restoreOf(RS_STATES[RS])] : [];
+const DB = { site: { name: "bakery_wp1", host: "localhost", user: "bakery_wp1", opens: true, tables: 31, why: "" }, other: { name: "tmp_x81", host: "203.0.113.40", user: "root", opens: true, tables: 0, why: "" } };
+/** What the file of rs-hand-<state> found. */
+const handLook = (which: string | null, typed: { name: string; host: string; user: string } | null): HandLook => {
+  const none = { ...DB.site, opens: false, tables: 0, why: "There is no database bakery_wp1 on this server." };
+  const look: HandLook = {
+    site: DB.site, backup: DB.site, typed: null, database: { which: "site", name: DB.site.name, host: DB.site.host, user: DB.site.user, config: "keep", agreed: false }, error: "", tables: 31,
+    gained: { posts: 1, media: 2, changed: 4, comments: 12, orders: 3, users: 2, admins: ["lena"] }, admins: ["old-agency"], outside: [], others: [], files_only: "",
+  };
+  const empty = { tables: 0, gained: null, admins: ["maria", "old-agency"] };
+  if (typed) return { ...look, ...empty, site: none, backup: none, typed: { ...typed, opens: true, tables: 0, why: "" }, database: { ...typed, which: "typed", config: "changed", agreed: false } };
+  switch (RS) {
+    case "hand-empty":
+      return { ...look, ...empty, site: null, database: { ...look.database!, which: "backup", config: "backup" }, outside: ["/home/bakery/domains/corner-bakery.local/private_html/app"], others: ["new_commentmeta", "new_comments", "new_links", "new_options", "new_postmeta", "new_posts", "new_users"] };
+    case "hand-both": {
+      const l = { ...look, site: DB.other };
+      return which === "backup" ? { ...l, database: { ...look.database!, which: "backup", config: "backup" } } : which === "site" ? { ...l, ...empty, database: { ...DB.other, which: "site", config: "keep", agreed: false } } : { ...l, ...empty, database: null };
+    }
+    case "hand-none":
+      return { ...look, ...empty, site: null, backup: none, database: null };
+    case "hand-typed":
+      return { ...look, ...empty, site: null, backup: none, typed: { ...TYPED, opens: true, tables: 0, why: "" }, database: { ...TYPED, agreed: false } };
+    case "hand-elsewhere":
+      return { ...look, site: null, database: { ...look.database!, which: "backup", config: "elsewhere" } };
+    case "hand-ties":
+      return { ...look, files_only: "Tables of another program point into this site's: crm_customers, crm_orders. A restore of the database would break that, so only the files can be restored." };
+    default:
+      return look;
+  }
+};
 const restoreTo = (id: number, over: Partial<Restore>) => {
   RESTORES = RESTORES.map((r) => (r.id === id ? { ...r, busy: null, message: "", ...over } : r));
   changed();
@@ -1301,9 +1358,69 @@ const monthsAgo = (n: number) => {
 };
 const pastOf = (id: number, client_id: number, ago: number, days: number, here = true): PastReport => {
   const client = CLIENTS.find((c) => c.id === client_id)?.name ?? "";
-  return { id, client_id, client, month: monthsAgo(ago), sites: client_id === 1 ? 2 : 1, made_at: now - days * 86400, pdf: `/home/you/Downloads/report-${id}.pdf`, html: `/home/you/Downloads/report-${id}.html`, here };
+  return { id, client_id, client, month: monthsAgo(ago), sites: client_id === 1 ? 2 : 1, made_at: now - days * 86400, pdf: `/home/you/Downloads/report-${id}.pdf`, html: `/home/you/Downloads/report-${id}.html`, here, sent_at: null, sent_to: "" };
 };
 let PAST_REPORTS: PastReport[] = none || ["noclients", "nopast"].includes(fixture) ? [] : [pastOf(4, 2, 1, 2), pastOf(3, 1, 2, 31), pastOf(2, 2, 2, 31, false), pastOf(1, 1, 3, 62)];
+
+// Reports made each month: every state with ?fixture=rep, one client with rep-one, 40 with rep-40, and
+// rep-none (no schedule), rep-loading, rep-error, rep-no-mail (no email account), rep-gone (the file was changed).
+const rep = fixture.startsWith("rep");
+if (rep && fixture !== "rep-no-mail") CHANNELS = [place(1, "email", { settings: { ...place(1, "email").settings, host: "smtp.studio-north.test", port: 465, user: "maya", from: "maya@studio-north.test", to: ["maya@studio-north.test"] } })];
+const REP_CLIENTS = ["Corner Bakery", "Studio North", "Lindqvist Joinery", "Harbour Dental", "Maple Street Yoga", "Old Mill Brewery", "Van der Berg & Zonen Installatietechniek Noord-Holland"];
+if (fixture === "rep") CLIENTS = REP_CLIENTS.map((name, i) => ({ id: i + 1, name, email: `anna@${name.toLowerCase().replace(/[^a-z]+/g, "")}.test`, notes: "" }));
+if (fixture === "rep-40") CLIENTS = Array.from({ length: 40 }, (_, i) => ({ id: i + 1, name: `${REP_CLIENTS[i % 7]} ${i + 1}`, email: `client${i + 1}@example.test`, notes: "" }));
+const firstOfNext = () => {
+  const d = new Date();
+  return Math.floor(new Date(d.getFullYear(), d.getMonth() + 1, 1, 9).getTime() / 1000);
+};
+const planned = rep && !["rep-none", "rep-no-mail"].includes(fixture);
+const SUBJECT = "Website report for {month}";
+const MESSAGE = "Hi,\n\nHere is the website report for {month}. Reply to this email if you have questions.\n\n{business}";
+let SCHEDULES: Map<number, Partial<ReportSchedule>> = new Map(
+  planned ? CLIENTS.map((c) => [c.id, { saved: true, on: c.id !== 6, reviewed: c.id !== 2, send: c.id === 4, channel_id: 1, last_sent: c.id === 2 ? null : now - 31 * 86400, missed: c.id === 3 && fixture === "rep" ? [monthsAgo(2), monthsAgo(3)] : [] }]) : [],
+);
+const scheduleOf = (c: Client): ReportSchedule => {
+  const s = SCHEDULES.get(c.id);
+  const on = s?.on ?? false;
+  return {
+    client_id: c.id, client: c.name, email: c.email, sites: rep ? 1 + (c.id % 3) : sites.filter((x) => x.client_id === c.id).length, saved: false, day: 1, hour: 9, send: false, channel_id: null,
+    mail: { to: c.email ? [c.email] : [], copy: true, subject: SUBJECT, message: MESSAGE }, reviewed: false, business: BRAND.name, missed: [], last_sent: null, ...s,
+    on, next: on ? { month: monthsAgo(0), at: firstOfNext() } : null, last_month: RUNS.some((r) => r.client_id === c.id && r.month === monthsAgo(1)) ? null : monthsAgo(1),
+  };
+};
+const runOf = (id: number, state: ReportRun["state"], over: Partial<ReportRun> = {}): ReportRun => ({
+  id, client_id: id, client: CLIENTS.find((c) => c.id === id)?.name ?? "", month: monthsAgo(1), state, goes: false, report_id: state === "making" ? null : id, holes: [], message: "", next_at: null, made_at: now - 3600, sent_at: null, sent_to: "", maybe_at: null, ...over,
+});
+let RUNS: ReportRun[] =
+  fixture === "rep"
+    ? [
+        runOf(1, "ready"),
+        runOf(2, "ready", { holes: ["Studio North needs you to sign in again.", "Studio North wasn't checked for 3 days in November."] }),
+        runOf(3, "unsure", { message: "WP Sites HQ stopped while sending. Look in your Sent folder or ask the client.", maybe_at: now - 1800 }),
+        runOf(4, "failed", { message: "The mail server refused the address anna@harbourdental.test." }),
+        runOf(5, "failed", { goes: true, message: "smtp.studio-north.test didn't take the message.", next_at: now + 3000 }),
+        runOf(6, "making", { message: "Waits until this computer is online." }),
+        runOf(7, "failed", { report_id: null, message: "The database is busy." }),
+      ]
+    : fixture === "rep-40"
+      ? CLIENTS.map((c) => runOf(c.id, "ready", c.id % 9 === 0 ? { holes: ["The shop is down."] } : {}))
+      : ["rep-one", "rep-gone"].includes(fixture)
+        ? [runOf(1, "ready")]
+        : fixture === "rep-again"
+          ? [runOf(1, "ready", { sent_at: now - 5 * 86400, sent_to: "rosa@corner-bakery.test" })]
+          : [];
+const mailOf = (r: ReportRun): ReportMail => {
+  const s = scheduleOf(CLIENTS.find((c) => c.id === r.client_id)!);
+  const [y, m] = r.month.split("-").map(Number);
+  const month = new Date(y, m - 1, 1).toLocaleString("en-GB", { month: "long", year: "numeric" });
+  const put = (t: string) => t.replace("{month}", month).replace("{business}", s.business);
+  return { ...s.mail, subject: put(s.mail.subject), message: put(s.mail.message) };
+};
+const runTo = (id: number, over: Partial<ReportRun>) => {
+  RUNS = RUNS.map((r) => (r.id === id ? { ...r, ...over } : r));
+  setTimeout(changed);
+  return RUNS.find((r) => r.id === id)!;
+};
 
 export async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   const id = args.id as number;
@@ -1374,14 +1491,17 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       if (BK === "loading") return new Promise<T>(() => {});
       if (BK === "error") throw "The database is busy.";
       return r(JSON.parse(JSON.stringify(backupsNow())));
+    case "backup_look_stop":
+      return r(null);
     case "backup_look":
+      if (BK === "looking") return new Promise<T>(() => {});
       if (BK === "blind") throw "This site's plugin can't make backups yet. Update WP Sites HQ on the site.";
-      if (BK === "slow") return r({ files: 214_000, bytes: 31 * GiB, tables: 88, seconds: 8 * 86400 / 10, slow: true, big: true, left_out: LEFT, free: 212 * GiB });
-      return r({ files: 14210, bytes: 1_842_000_000, tables: 42, seconds: 1500, slow: false, big: false, left_out: LEFT, free: 212 * GiB });
+      if (BK === "slow") return r({ files: 214_000, bytes: 31 * GiB, tables: 88, least: 12 * 3600, most: 40 * 3600, slow: true, big: true, left_out: LEFT, free: 212 * GiB });
+      return r({ files: 14210, bytes: 1_842_000_000, tables: 42, least: 1100, most: 2900, slow: false, big: false, left_out: LEFT, free: 212 * GiB });
     case "backup_start": {
       const s = sites.find((x) => x.id === id)!;
       BACKUPS = [backup({ id: 21, site_id: id, site_name: s.name, site_url: s.url, folder: `new-${id}`, state: "running", files: 0, tables: 0, rows: 0, bytes: 0, new_bytes: 0, started_at: now, ended_at: null, checked_at: null, notes: [] }), ...BACKUPS];
-      BUSY = [...BUSY, busyOf({ id: 21, site_id: id, done: 210_000_000 })];
+      BUSY = [...BUSY, busyOf({ id: 21, site_id: id, done: 210_000_000, left: null })];
       changed();
       return r(21);
     }
@@ -1391,7 +1511,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       changed();
       return r(null);
     case "backup_check":
-      BUSY = [...BUSY, busyOf({ id, site_id: BACKUPS.find((b) => b.id === id)!.site_id, doing: "check", done: 1, total: 4 })];
+      BUSY = [...BUSY, busyOf({ id, site_id: BACKUPS.find((b) => b.id === id)!.site_id, doing: "check", left: null, done: 1, total: 4 })];
       changed();
       return r(null);
     case "backup_delete":
@@ -1403,18 +1523,33 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
     case "restore_look": {
       if (RS === "refused") throw "This site's plugin can't restore yet. Update WP Sites HQ on the site.";
       const b = BACKUPS.find((x) => x.id === id)!;
-      const gained = RS === "blind" ? null : RS === "nothing" ? { posts: 0, media: 0, changed: 0, comments: 0, orders: 0, users: 0, admins: [] } : { posts: 1, media: 2, changed: 4, comments: 12, orders: 3, users: 2, admins: ["lena"] };
+      const gained = RS === "blind" || RS.startsWith("hand") ? null : RS === "nothing" ? { posts: 0, media: 0, changed: 0, comments: 0, orders: 0, users: 0, admins: [] } : { posts: 1, media: 2, changed: 4, comments: 12, orders: 3, users: 2, admins: ["lena"] };
       return r({ backup_id: b.id, site_name: b.site_name, at: b.started_at, files: b.files, tables: b.tables, gained, returning: RS === "blind" ? null : RS === "nothing" ? [] : ["old-agency"],
-        files_only: RS === "ties" ? "Tables of another program point into this site's: crm_customers, crm_orders. The site's tables have triggers: stock_log on wp_postmeta. A restore of the database would break that, so only the files can be restored." : "" });
+        files_only: RS === "ties" ? "Tables of another program point into this site's: crm_customers, crm_orders. The site's tables have triggers: stock_log on wp_postmeta. A restore of the database would break that, so only the files can be restored." : "",
+        network: RS.endsWith("network") ? 14 : 0, by_hand: RS.startsWith("hand"), sign_in: RS === "hand-signin", older: RS === "hand-older", clock: RS === "hand-clock" ? 3 * 3600 + 40 : 0,
+        reason: !RS.startsWith("hand") ? "" : RS === "hand-signin" ? "The site answers, but WP Sites HQ isn't signed in to it. Sign in again: then its restore needs no file."
+          : b.site_id == null ? "This site isn't in WP Sites HQ any more. If it still works, add it and sign in first: then its restore needs no file." : "The home page answered with HTTP 500 from the server." });
     }
     case "restore_start": {
       const b = BACKUPS.find((x) => x.id === id)!;
-      const s = sites.find((x) => x.id === b.site_id)!;
-      const over: Partial<Restore> = RS === "failed" ? { step: "discard", state: "failed", ended_at: now, message: "The site's disk has 310 MB free. This restore needs up to 2.1 GB. Nothing was changed on the site." } : at("look");
+      const s = sites.find((x) => x.id === b.site_id) ?? { ...sites[0], id: 99, name: b.site_name, url: b.site_url };
+      const over: Partial<Restore> = RS === "failed" ? { step: "discard", state: "failed", ended_at: now, message: "The site's disk has 310 MB free. This restore needs up to 2.1 GB. Nothing was changed on the site." } : args.byHand ? RS_STATES["hand-new"] : at("look");
       RESTORES = [restoreOf({ id: 4, backup_id: b.id, backup_at: b.started_at, site_id: s.id, site_name: s.name, site_url: s.url, what: args.what as Restore["what"], ...over })];
       changed();
       return r(4);
     }
+    case "restore_save_file":
+      restoreTo(id, { hand: HAND });
+      return r(true);
+    case "restore_uploaded":
+      restoreTo(id, { waits: "confirm", step: "look" });
+      return r(null);
+    case "restore_hand_look":
+      return r(handLook(args.which as string | null, args.typed as { name: string; host: string; user: string } | null));
+    case "restore_confirm":
+    case "restore_password":
+      restoreTo(id, { ...at("send", 42e6, 1e8), waits: "" });
+      return r(null);
     case "restore_stop":
       restoreTo(id, { state: "stopped" });
       return r(null);
@@ -1432,7 +1567,13 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       return r(null);
     case "restore_undo_look":
       if (RS === "unreached") throw "The site doesn't answer.";
-      return r({ gained: { posts: 0, media: 0, changed: 1, comments: 1, orders: 2, users: 0, admins: [] }, changed: ["the plugin woocommerce", "files in uploads"] });
+      if (RS === "counting") return new Promise<T>(() => {});
+      return r({ gained: { posts: 0, media: 0, changed: 1, comments: 1, orders: 2, users: 0, admins: [] }, since: now - 600 });
+    case "restore_undo_files":
+      if (RS === "counted") return new Promise<T>(() => {});
+      return r(["the plugin woocommerce", "files in uploads"]);
+    case "restore_undo_look_stop":
+      return r(null);
     case "backup_recovery_key":
       // Not a real one: the words around it are what is looked at.
       return r("DEMO-0000-1111-2222-3333-4444-5555-6666-7777-8888-9999-AAAA-BBBB");
@@ -1682,9 +1823,54 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       const [y, m] = ask.month.split("-").map(Number);
       const month = new Date(y, m - 1, 1).toLocaleString("en", { month: "long" }).toLowerCase();
       const file = `/home/you/${args.documents ? "Documents" : "Downloads"}/${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${month}-${y}`;
-      PAST_REPORTS = [{ id: 100 + PAST_REPORTS.length, client_id: ask.client_id, client: client ?? "", month: ask.month, sites: own.length, made_at: now, pdf: `${file}.pdf`, html: `${file}.html`, here: true }, ...PAST_REPORTS];
+      PAST_REPORTS = [{ id: 100 + PAST_REPORTS.length, client_id: ask.client_id, client: client ?? "", month: ask.month, sites: own.length, made_at: now, pdf: `${file}.pdf`, html: `${file}.html`, here: true, sent_at: null, sent_to: "" }, ...PAST_REPORTS];
       return r({ id: PAST_REPORTS[0].id, pdf: `${file}.pdf`, html: `${file}.html` });
     }
+    case "runs_list":
+      if (fixture === "rep-loading") return new Promise<T>(() => {});
+      if (fixture === "rep-error") throw "The database is busy.";
+      return r(RUNS.filter((x) => x.state !== "sent" && x.state !== "dismissed"));
+    case "schedules_list":
+      return r(CLIENTS.map(scheduleOf));
+    case "schedule_save": {
+      const e = args.edit as ScheduleEdit;
+      await new Promise((ok) => setTimeout(ok, 200));
+      const was = SCHEDULES.get(e.client_id);
+      SCHEDULES = new Map(SCHEDULES).set(e.client_id, { ...was, ...e, saved: true, send: e.send && !!was?.reviewed });
+      setTimeout(changed);
+      return r(scheduleOf(CLIENTS.find((c) => c.id === e.client_id)!));
+    }
+    case "run_look": {
+      if (fixture === "rep-gone") throw "The file was changed or moved. Make it again.";
+      const run = RUNS.find((x) => x.id === id)!;
+      const pages = await Promise.all(["1 #2743b8", "2", "3"].map((page) => invoke<string>("report_page", { page })));
+      return r({ run, pages, summary: ["Both sites were up for 99.92% of the 16,944 checks we made in November."], sha: "a1", mail: mailOf(run), from: "maya@studio-north.test", stops: null });
+    }
+    case "run_send": {
+      await new Promise((ok) => setTimeout(ok, 300));
+      const { mail } = args.press as { mail: ReportMail };
+      return r(runTo(id, { state: "sent", sent_at: now, sent_to: mail.to.join(", ") }));
+    }
+    case "run_make": {
+      const month = String(args.month);
+      const client = args.client as number;
+      const s = SCHEDULES.get(client);
+      SCHEDULES = new Map(SCHEDULES).set(client, { ...s, missed: (s?.missed ?? []).filter((m) => m !== month) });
+      RUNS = [...RUNS.filter((x) => x.client_id !== client || x.month !== month), { ...runOf(100 + RUNS.length, "making"), client_id: client, client: CLIENTS.find((c) => c.id === client)!.name, month }];
+      setTimeout(changed);
+      return r(null);
+    }
+    case "run_make_again":
+    case "run_use":
+      runTo((args.run as number) ?? id, cmd === "run_use" ? { state: "ready", holes: [] } : { state: "making", report_id: null, holes: [], message: "" });
+      return r(null);
+    case "run_dismiss":
+      return r(runTo(id, { state: args.undo ? "ready" : "dismissed" }));
+    case "run_mark_sent":
+      runTo(id, { state: "sent", sent_at: now });
+      return r(null);
+    case "run_save":
+      return r("/home/you/Downloads/corner-bakery-november-2026.pdf");
     case "reports_list":
       return r(PAST_REPORTS);
     case "report_own_branding":
@@ -1929,6 +2115,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       changed();
       return r(null);
     case "agent_access_on":
+      if (fixture === "lost-page") return new Promise<T>(() => {});
       await new Promise((ok) => setTimeout(ok, 300));
       return r(edit(id, { agent_access: true }));
     case "agent_access_off":
@@ -1972,6 +2159,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       await new Promise((ok) => setTimeout(ok, 300));
       return r({ version: "1.2.0", path: "/home/me/Downloads/wp-sites-hq-1.2.0.zip" });
     case "site_connect_plugin": {
+      if (fixture === "lost-page") return new Promise<T>(() => {});
       const s = sites.find((x) => x.id === id)!;
       Object.assign(s, { mode: "classic_monks", cm_version: "1.2.0", capabilities: { ...FLEET[0].capabilities, plugin: { name: "WP Sites HQ", version: "1.2.0" } } });
       return r({ ...s });

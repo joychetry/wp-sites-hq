@@ -40,3 +40,4 @@
 .clients .renew-t { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); min-width: 0; }
 .clients .renew-t b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .clients .renew-t .st { flex: none; }
+.clients .site small.cl-report { white-space: normal; }

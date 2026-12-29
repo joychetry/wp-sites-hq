@@ -135,7 +135,7 @@ const SETTINGS: AppSettings = {
   search_console: false,
   agentedseo: false,
   auto_update: false,
-  notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true },
+  notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true },
 };
 
 /** Answers what the core would, for as long as this look around lasts. */
@@ -162,7 +162,7 @@ export function demoCore() {
     alerts_seen: null,
     autostart_get: false,
   };
-  for (const none of ["jobs_list", "plans_waiting", "costs_list", "bundles_list", "reports_list", "channels_list", "security_wordpress"]) answers[none] = [];
+  for (const none of ["jobs_list", "plans_waiting", "costs_list", "bundles_list", "reports_list", "runs_list", "schedules_list", "channels_list", "security_wordpress"]) answers[none] = [];
   return (cmd: string, args?: Record<string, unknown>): unknown => {
     if (cmd === "alerts_list") return args?.past ? [] : d.alerts;
     if (cmd in answers) return answers[cmd];

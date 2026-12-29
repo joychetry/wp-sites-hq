@@ -156,6 +156,7 @@ test("a sign-in that is cancelled can start again, and one finished after Cancel
   core.over.site_add_oauth = () => new Promise((ok) => (finish = ok));
   await press("Open the sign-in page");
   await heading("Finish in your browser");
+  expect(document.querySelector(".lost-page")).toHaveAttribute("role", "status");
   await press("Cancel the sign-in");
   expect(await screen.findByText("The sign-in was cancelled. Nothing changed on the site.")).toBeInTheDocument();
   expect(said("site_sign_in_cancel").length + said("sign_in_cancel").length).toBeGreaterThan(0);

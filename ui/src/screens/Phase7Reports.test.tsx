@@ -19,7 +19,7 @@ const A = site({ id: 1, name: "Alpha", client_id: 1, client: "Rosa" });
 const B = site({ id: 2, name: "Beta", client_id: 1, client: "Rosa" });
 const C = site({ id: 3, name: "Gamma" });
 const SAVED = { id: 9, pdf: "/d/rosa-september-2026.pdf", html: "/d/rosa-september-2026.html" };
-const PAST: PastReport = { id: 7, client_id: 1, client: "Rosa", month: "2026-08", sites: 2, made_at: 1788000000, pdf: "/d/a.pdf", html: "/d/a.html", here: true };
+const PAST: PastReport = { id: 7, client_id: 1, client: "Rosa", month: "2026-08", sites: 2, made_at: 1788000000, pdf: "/d/a.pdf", html: "/d/a.html", here: true, sent_at: null, sent_to: "" };
 const part = (part: OpenReport["parts"][number]["part"], why = "") => ({ part, live: !why, why });
 const OPEN: OpenReport = {
   id: 3,
@@ -37,7 +37,7 @@ const OPEN: OpenReport = {
 
 function core(clients = [{ id: 1, name: "Rosa", email: "", notes: "" }], over: Partial<{ past: PastReport[]; open: Partial<OpenReport>; save: () => unknown }> = {}) {
   const calls: [string, Record<string, unknown>][] = [];
-  let app: AppSettings = { report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true }, ...NO_RULES };
+  let app: AppSettings = { report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true }, ...NO_RULES };
   let gsc = { on: false, client: false, connected: false };
   mockInvoke.mockImplementation(async (cmd: string, args?: unknown) => {
     const a = (args ?? {}) as Record<string, unknown>;
@@ -45,6 +45,9 @@ function core(clients = [{ id: 1, name: "Rosa", email: "", notes: "" }], over: P
     switch (cmd) {
       case "clients_list":
         return clients;
+      case "runs_list":
+      case "schedules_list":
+        return [];
       case "reports_list":
         return over.past ?? [];
       case "report_open":
@@ -96,7 +99,7 @@ const show = (sites = [A, B, C]) => {
   const slot = document.body.appendChild(document.createElement("div"));
   const view = render(
     <HeadSlot.Provider value={slot}>
-      <Reports sites={sites} onHead={(h) => (at.head = h)} onAdd={at.add} onClients={at.clients} onSecurity={at.security} />
+      <Reports sites={sites} onHead={(h) => (at.head = h)} onAdd={at.add} onClients={at.clients} onSecurity={at.security} onSettings={() => {}} />
     </HeadSlot.Provider>,
   );
   return { ...view, at };

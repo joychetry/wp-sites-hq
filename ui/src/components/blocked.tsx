@@ -1,10 +1,47 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A page's "not on this site" state, and connecting a Basic mode site through the plugin on it.
 // Kept apart from feedback.tsx, which the tests load before the core is mocked.
-import { useState, type ReactNode } from "react";
-import { Button } from "./ui";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Button, Glyph } from "./ui";
 import { Empty, askOpenSite, askSignIn, toast } from "./feedback";
 import { api } from "../api";
+
+/**
+ * A sign-in that waits in the browser and can be opened again. `begin` says whether an attempt is still the one that
+ * counts: what an older one ends with is nobody's.
+ */
+export function useAttempts() {
+  const last = useRef(0);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => void (alive.current = false);
+  }, []);
+  const begin = () => {
+    const mine = ++last.current;
+    return () => mine === last.current;
+  };
+  const reopen = async (open: () => void) => {
+    const counts = begin();
+    await api.cancelSignIn().catch(() => {});
+    if (counts() && alive.current) open();
+  };
+  return { begin, reopen };
+}
+
+/** Said after a while, in a place that is there from the start: some sites show another page after the login, and the one that asks to connect is lost. */
+export function LostPage() {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setLate(true), 30_000);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <span className="lost-page" role="status">
+      {late && "Did your site show another page after you signed in? Open the page again."}
+    </span>
+  );
+}
 
 /**
  * Switch a Basic mode site to the plugin on it, through the browser sign-in. While the browser is open,
@@ -12,12 +49,15 @@ import { api } from "../api";
  */
 export function useConnectPlugin(siteId: number) {
   const [busy, setBusy] = useState(false);
+  const { begin, reopen } = useAttempts();
   const connect = async () => {
+    const counts = begin();
     setBusy(true);
     try {
       const site = await api.connectPlugin(siteId);
       toast(`${site.name} is connected through its plugin.`);
     } catch (e) {
+      if (!counts()) return;
       toast(String(e), { tone: "danger" });
       setBusy(false);
     }
@@ -27,9 +67,14 @@ export function useConnectPlugin(siteId: number) {
       <span className="sum waiting" role="status">
         Waiting for you in the browser
       </span>
+      <Button small onClick={() => reopen(connect)}>
+        Open the page again
+        <Glyph name="external" />
+      </Button>
       <Button small onClick={() => api.cancelSignIn()}>
         Cancel the sign-in
       </Button>
+      <LostPage />
     </div>
   ) : null;
   return { connect, waiting };

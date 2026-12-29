@@ -6,7 +6,7 @@ import { SCREENS, show } from "./screens";
 const dir = process.env.SHOTS ?? "";
 test.skip(!dir, "set SHOTS=<folder under ui/screenshots> to take screenshots");
 
-for (const s of SCREENS.filter((x) => !/^(ob|rules|channels)-/.test(x.name))) {
+for (const s of SCREENS.filter((x) => !/^(ob|rules|channels|restore)-/.test(x.name))) {
   for (const theme of ["dark", "light"]) {
     for (const density of ["comfortable", "compact"]) {
       if (density === "compact" && (dir.endsWith("before") || !s.name.startsWith("sites"))) continue;
@@ -51,7 +51,7 @@ test.describe("960px wide", () => {
 for (const [width, height] of [[960, 700], [1280, 800], [1440, 900]]) {
   test.describe(`at ${width}px wide`, () => {
     test.use({ viewport: { width, height } });
-    for (const s of SCREENS.filter((x) => /^(ob|rules|channels)-/.test(x.name) || x.name === "news")) {
+    for (const s of SCREENS.filter((x) => /^(ob|rules|channels|restore|lost-page|backups-first|backups-site-saving|backups-running|rep)(-|$)/.test(x.name) || x.name === "news")) {
       for (const theme of ["light", "dark"]) {
         const file = `${s.name.replace(/^ob-/, "")}-${width}-${theme}.png`;
         test(file, async ({ page }) => {

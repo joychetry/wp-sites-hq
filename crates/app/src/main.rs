@@ -43,6 +43,7 @@ use tauri_plugin_notification::NotificationExt;
 
 mod backups;
 mod reports;
+mod schedules;
 mod update;
 
 /// The in-process core, or why it couldn't start (shown in the window).
@@ -1926,6 +1927,7 @@ fn main() {
                                     Changed::Alerts,
                                     Changed::Channels,
                                     Changed::Backups,
+                                    Changed::Reports,
                                 ]
                             }
                             Err(RecvError::Closed) => break,
@@ -1975,6 +1977,7 @@ fn main() {
             site_remove_with_backups,
             backups::backups_list,
             backups::backup_look,
+            backups::backup_look_stop,
             backups::backup_start,
             backups::backup_stop,
             backups::backup_check,
@@ -1992,12 +1995,19 @@ fn main() {
             backups::restore_list,
             backups::restore_look,
             backups::restore_start,
+            backups::restore_save_file,
+            backups::restore_uploaded,
+            backups::restore_hand_look,
+            backups::restore_confirm,
+            backups::restore_password,
             backups::restore_stop,
             backups::restore_continue,
             backups::restore_undo,
             backups::restore_keep,
             backups::restore_discard,
             backups::restore_undo_look,
+            backups::restore_undo_files,
+            backups::restore_undo_look_stop,
             site_check,
             site_open,
             site_set_group,
@@ -2090,6 +2100,17 @@ fn main() {
             reports::report_logo,
             reports::report_example,
             reports::report_branding,
+            schedules::schedules_list,
+            schedules::schedule_save,
+            schedules::runs_list,
+            schedules::run_look,
+            schedules::run_send,
+            schedules::run_make,
+            schedules::run_make_again,
+            schedules::run_use,
+            schedules::run_dismiss,
+            schedules::run_mark_sent,
+            schedules::run_save,
             file_open,
             gsc_status,
             gsc_set_client,

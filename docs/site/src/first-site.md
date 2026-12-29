@@ -55,6 +55,10 @@ Write the site's address, like `https://example.com`.
    AI agents never get this.
 5. Come back to WP Sites HQ. The site appears on its own.
 
+Some plugins send everybody to the home page or their account after the login. If that
+happens, you are signed in now: choose **Open the page again** in WP Sites HQ, and the
+browser goes to the page with **Connect**.
+
 ## Basic mode (no Classic Monks)
 
 1. On the site, go to **Users > Profile > Application Passwords**, give it a

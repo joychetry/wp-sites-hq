@@ -61,6 +61,20 @@ const openRestore = async (page: Page) => {
   await page.getByRole("button", { name: "Open the restore of Corner Bakery" }).click();
   await page.getByRole("dialog", { name: "Restore Corner Bakery" }).waitFor();
 };
+/** What the file of a restore by hand found. pick: one of two databases. */
+const openFound = (pick?: string) => async (page: Page) => {
+  await openRestore(page);
+  await page.getByText("The database it goes into").waitFor();
+  if (pick) await page.getByRole("radio", { name: new RegExp(`^${pick}`) }).click();
+  if (pick) await page.getByText("Asking the database").waitFor({ state: "detached" });
+};
+const typeLogin = async (page: Page) => {
+  await openFound()(page);
+  await page.getByRole("textbox", { name: "Database name" }).fill("customer_48213_bakery_shop_new");
+  await page.getByRole("textbox", { name: "User" }).fill("bakery_admin");
+  await page.getByLabel("Password").fill("not a real one");
+  await page.getByRole("textbox", { name: "Server" }).fill("db-cluster-07.eu-west.hosting-provider.example:3307");
+};
 const firstBackup = (answers = true) => async (page: Page) => {
   await nav("Backups")(page);
   await page.getByRole("button", { name: "Back up a site" }).click();
@@ -80,6 +94,19 @@ const report = (part?: string) => async (page: Page) => {
   await page.getByRole("button", { name: "Make the report: Corner Bakery" }).click();
   await page.locator(".rp-paper").first().waitFor();
   if (part) await page.getByRole("button", { name: part, exact: true }).click();
+};
+
+/** Reports made each month. */
+const toReview = (page: Page) => nav("Reports")(page).then(() => page.getByRole("tab", { name: "To review" }).click());
+const lookAt = async (page: Page) => {
+  await nav("Reports")(page);
+  await page.getByRole("button", { name: /^Review and send/ }).click();
+  await page.locator(".rp-paper").first().waitFor();
+};
+const schedule = async (page: Page) => {
+  await nav("Reports")(page);
+  await page.getByRole("button", { name: "Schedule: Corner Bakery" }).click();
+  await page.getByRole("combobox", { name: "Send from" }).waitFor();
 };
 
 /** The card for alerts by email, Slack, Discord and Telegram. */
@@ -393,6 +420,40 @@ export const SCREENS: Screen[] = [
       await page.getByRole("complementary").getByRole("button", { name: "Sign in again" }).click();
     },
   },
+  // Half a minute after the browser was opened.
+  ...([
+    ["ob", "ob-browser", connect],
+    ["add", undefined, async (page: Page) => {
+      await nav("Sites")(page);
+      await page.keyboard.press("a");
+      await page.getByRole("textbox", { name: "Site address" }).fill("https://mc-e.test");
+      await page.getByRole("button", { name: /Open the sign-in page/ }).click();
+    }],
+    ["again", undefined, async (page: Page) => {
+      await nav("Sites")(page);
+      await page.getByRole("gridcell", { name: /^WP Sites HQ Test / }).click();
+      await page.getByRole("complementary").getByRole("button", { name: "Sign in again" }).click();
+    }],
+    ["agents", "lost-page", async (page: Page) => {
+      await nav("AI")(page);
+      await page.getByRole("tab", { name: "Agent access", exact: true }).click();
+      await page.getByRole("switch", { name: "Access for MC A" }).click();
+    }],
+  ] as const).map(([name, fixture, open]): Screen => ({
+    name: `lost-page-${name}`,
+    fixture,
+    open: async (page) => {
+      await page.clock.install();
+      await open(page);
+      // The hint's own timer may start a moment after the click, so once isn't always enough.
+      const hint = page.getByText("Did your site show another page");
+      for (let i = 0; i < 20 && !(await hint.count()); i++) {
+        await page.clock.runFor(31_000);
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      await hint.waitFor();
+    },
+  })),
   { name: "palette", open: (page) => page.keyboard.press("Control+k") },
   { name: "settings", open: nav("Settings") },
   { name: "alerts", open: alerts },
@@ -433,6 +494,23 @@ export const SCREENS: Screen[] = [
     },
   },
   { name: "reports", open: nav("Reports") },
+  { name: "rep-review", fixture: "rep", open: nav("Reports") },
+  { name: "rep-overview", fixture: "rep", open: (page) => page.getByRole("button", { name: "Open Reports" }).waitFor() },
+  { name: "rep-40", fixture: "rep-40", open: nav("Reports") },
+  { name: "rep-one", fixture: "rep-one", open: nav("Reports") },
+  { name: "rep-none", fixture: "rep-none", open: toReview },
+  { name: "rep-loading", fixture: "rep-loading", open: toReview },
+  { name: "rep-error", fixture: "rep-error", open: toReview },
+  { name: "rep-look", fixture: "rep-one", open: lookAt },
+  { name: "rep-look-hole", fixture: "rep", open: (page) => nav("Reports")(page).then(() => page.getByRole("button", { name: /^Review and send: Studio North/ }).click()).then(() => page.locator(".rp-paper").first().waitFor()) },
+  { name: "rep-look-again", fixture: "rep-again", open: lookAt },
+  { name: "rep-look-gone", fixture: "rep-gone", open: (page) => nav("Reports")(page).then(() => page.getByRole("button", { name: /^Review and send/ }).click()).then(() => page.getByRole("button", { name: "Make it again" }).waitFor()) },
+  { name: "rep-change", fixture: "rep-one", open: (page) => lookAt(page).then(() => page.getByRole("button", { name: "Change the report" }).click()).then(() => page.getByRole("button", { name: "Use this report" }).waitFor()).then(() => page.locator(".rp-paper").first().waitFor()) },
+  { name: "rep-schedule", fixture: "rep-one", open: schedule },
+  { name: "rep-schedule-foot", fixture: "rep-one", open: (page) => schedule(page).then(() => page.getByRole("textbox", { name: "Message" }).fill("Hi {name},")).then(() => page.getByText("means nothing here").scrollIntoViewIfNeeded()) },
+  { name: "rep-schedule-new", fixture: "rep-no-mail", open: (page) => toReview(page).then(() => page.getByRole("button", { name: "Set one up" }).click()).then(() => choose(page.getByRole("combobox", { name: "Client", exact: true }), { value: "1" })).then(() => page.getByText("Add your email in Settings first.").scrollIntoViewIfNeeded()) },
+  { name: "rep-clients", fixture: "rep", open: nav("Clients") },
+  { name: "rep-client-edit", fixture: "rep-one", open: (page) => nav("Clients")(page).then(() => page.getByRole("button", { name: "Corner Bakery" }).first().click()).then(() => page.getByRole("button", { name: "Change the schedule" }).waitFor()) },
   { name: "reports-past", open: (page) => nav("Reports")(page).then(() => page.getByRole("tab", { name: "Past reports" }).click()) },
   { name: "reports-past-empty", fixture: "nopast", open: (page) => nav("Reports")(page).then(() => page.getByRole("tab", { name: "Past reports" }).click()) },
   { name: "reports-no-clients", fixture: "noclients", open: (page) => nav("Reports")(page).then(() => page.locator(".ex img").waitFor()) },
@@ -568,10 +646,13 @@ export const SCREENS: Screen[] = [
   { name: "backups-site-inside", open: (page) => backupsOf("MC A")(page).then(() => page.getByRole("button", { name: /^What’s in it/ }).last().click()).then(() => page.getByText("wp-content/cache").scrollIntoViewIfNeeded()) },
   { name: "backups-site-delete", open: (page) => backupsOf("MC A")(page).then(() => page.getByRole("button", { name: /^Delete the backup/ }).first().click()) },
   { name: "backups-site-running", fixture: "bk-running", open: backupsOf("MC A") },
+  { name: "backups-site-saving", fixture: "bk-saving", open: backupsOf("MC A") },
   { name: "backups-site-failed", open: backupsOf("Corner Bakery") },
   { name: "backups-site-removed", open: backupsOf("Old Shop") },
   { name: "backups-first-what", fixture: "bk-none", open: firstBackup() },
   { name: "backups-first-slow", fixture: "bk-slow", open: firstBackup() },
+  { name: "backups-first-looking", fixture: "bk-looking", open: firstBackup(false) },
+  { name: "backups-first-stopped", fixture: "bk-looking", open: (page) => firstBackup(false)(page).then(() => page.getByRole("button", { name: "Stop looking" }).click()) },
   { name: "backups-first-refused", fixture: "bk-blind", open: (page) => firstBackup(false)(page).then(() => page.getByRole("alert").waitFor()) },
   { name: "backups-first-where", fixture: "bk-none", open: (page) => firstBackup()(page).then(() => page.getByRole("button", { name: "Next" }).click()) },
   { name: "backups-first-key", fixture: "bk-none", open: firstKey },
@@ -611,7 +692,27 @@ export const SCREENS: Screen[] = [
   ...["look", "compare", "send", "waits", "load", "switch", "check", "ready", "ready-files", "warned", "unreached", "keep-stopped", "stopped", "halfway", "undo", "undo-stopped"].map((f): Screen => ({ name: `restore-${f}`, fixture: `rs-${f}`, open: openRestore })),
   { name: "restore-undo-ask", fixture: "rs-ready", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Undo the restore" }).click()).then(() => page.getByText("2 orders, 1 comment and 1 changed").waitFor()) },
   { name: "restore-undo-blind", fixture: "rs-unreached", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Undo the restore" }).click()).then(() => page.getByText("couldn’t count").waitFor()) },
+  ...([["counting", /^Still counting/], ["counted", /^Still looking/], ["check", /^The site is still being checked/], ["ready-files", /^Changed since the restore/]] as const).map(([f, text]): Screen => ({ name: `restore-undo-${f}`, fixture: `rs-${f}`, open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Undo the restore" }).click()).then(() => page.getByText(text).waitFor()) })),
   { name: "restore-keep-ask", fixture: "rs-ready", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Keep it" }).click()) },
+  { name: "restore-network", fixture: "rs-network", open: (page) => restoreBackup(page).then(() => page.getByText("network of 14 sites").waitFor()) },
+  ...["down", "signin", "older", "clock", "network"].map((f): Screen => ({ name: `restore-hand-${f}`, fixture: `rs-hand-${f}`, open: (page) => restoreBackup(page).then(() => page.getByText("can’t ask the site").waitFor()) })),
+  { name: "restore-hand-name", fixture: "rs-hand-down", open: restoreNamed },
+  {
+    name: "restore-hand-removed",
+    fixture: "rs-hand-removed",
+    open: async (page) => {
+      await backupsOf("Old Shop")(page);
+      await page.getByRole("button", { name: /^Restore the backup/ }).click();
+      await page.getByText("isn't in WP Sites HQ any more").waitFor();
+    },
+  },
+  ...["new", "saved", "up", "missing", "outside", "gone", "asking", "login", "login-wrong", "login-discard", "ready"].map((f): Screen => ({ name: `restore-hand-${f}`, fixture: `rs-hand-${f}`, open: openRestore })),
+  ...["confirm", "empty", "both", "none", "elsewhere", "ties", "again", "typed"].map((f): Screen => ({ name: `restore-found-${f}`, fixture: `rs-hand-${f}`, open: openFound() })),
+  { name: "restore-found-both-backup", fixture: "rs-hand-both", open: openFound("bakery_wp1") },
+  { name: "restore-found-login", fixture: "rs-hand-none", open: typeLogin },
+  { name: "restore-found-typed-new", fixture: "rs-hand-none", open: (page) => typeLogin(page).then(() => page.getByRole("button", { name: "Try this login" }).click()).then(() => page.getByText("You typed its login in").waitFor()) },
+  { name: "restore-hand-strip", fixture: "rs-hand-saved" },
+  { name: "restore-hand-strip-login", fixture: "rs-hand-login", open: nav("Backups") },
   { name: "restore-strip", fixture: "rs-halfway" },
   { name: "restore-strip-send", fixture: "rs-send", open: nav("Backups") },
   { name: "restore-site", fixture: "rs-ready", open: backupsOf("Corner Bakery") },

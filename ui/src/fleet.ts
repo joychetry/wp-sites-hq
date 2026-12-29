@@ -103,7 +103,7 @@ export function endings(sites: Site[], monitors: Monitor[]) {
 
 /** How many rows the Overview's Needs attention list holds: each site that needs a look, each certificate and
  * domain about to end, then one row each for known vulnerabilities, AI plans and waiting updates. The sidebar shows the same number. */
-export const toFix = (sites: number, ends: number, vulns: number, plans: number, updates: number) => sites + ends + +(vulns > 0) + +(plans > 0) + +(updates > 0);
+export const toFix = (sites: number, ends: number, vulns: number, plans: number, updates: number, reports = 0) => sites + ends + +(vulns > 0) + +(plans > 0) + +(updates > 0) + +(reports > 0);
 
 /** Security fixes needed: each plugin, theme or WordPress of a site is one, however many vulnerabilities it has. */
 export const securityFixes = (reports: { site_id: number; vulnerabilities: { kind: string; id: string }[] }[]) =>

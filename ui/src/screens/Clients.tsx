@@ -5,11 +5,13 @@ import { Empty, Skeleton, toast } from "../components/feedback";
 import { Page } from "../components/page";
 import { DateInput, MultiSelect, Select } from "../components/controls";
 import { Fragment, useCallback, useEffect, useState } from "react";
-import { api, type Client, type Cost, type Every, type Site } from "../api";
+import { api, useSchedules, type Client, type Cost, type Every, type ReportSchedule, type Site } from "../api";
 import { initials, SiteTile } from "../components/SiteTile";
 import { Button, Glyph, HeadActions, Status } from "../components/ui";
 import { Sheet } from "../components/Sheet";
 import { day } from "../format";
+import { scheduleWords } from "../reportruns";
+import { ScheduleSheet } from "./ReportRuns";
 
 /** "€12.50", "−€3.00" with a true minus; an unknown code still reads ("XYZ 12.50"). `whole` drops ".00" (the stat cards: "€340"). */
 export function money(cents: number, currency: string, whole = false): string {
@@ -74,7 +76,9 @@ function Amounts({ costs, what }: { costs: Cost[]; what: "cost" | "charge" | "le
 type Editing = { client: Client } | { cost: Cost } | null;
 
 /** `focus` opens that client's sheet once the list is in (a client picked in the palette). */
-export function Clients({ sites, focus }: { sites: Site[]; focus?: number }) {
+export function Clients({ sites, focus, onSettings }: { sites: Site[]; focus?: number; onSettings: () => void }) {
+  const schedules = useSchedules().data ?? [];
+  const reportOf = (id: number) => schedules.find((s) => s.client_id === id && s.on);
   const [clients, setClients] = useState<Client[] | null>(null);
   const [costs, setCosts] = useState<Cost[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -258,6 +262,7 @@ export function Clients({ sites, focus }: { sites: Site[]; focus?: number }) {
                                 ) : (
                                   <b>No client yet</b>
                                 )}
+                                {c && reportOf(c.id) && <small className="plain cl-report">Report: {scheduleWords(reportOf(c.id)!)}</small>}
                                 {c ? <small>{c.email || "no email"}</small> : <small className="plain">Costs you pay yourself</small>}
                               </span>
                             </div>
@@ -360,19 +365,21 @@ export function Clients({ sites, focus }: { sites: Site[]; focus?: number }) {
           </div>
         </>
       )}
-      {editing && "client" in editing && <ClientSheet client={editing.client} sites={sites} onClose={() => setEditing(null)} onDone={done} />}
+      {editing && "client" in editing && <ClientSheet client={editing.client} sites={sites} schedules={schedules} onSettings={onSettings} onClose={() => setEditing(null)} onDone={done} />}
       {editing && "cost" in editing && <CostSheet cost={editing.cost} sites={sites} clients={clients} currencies={[...counts.keys()]} onClose={() => setEditing(null)} onDone={done} />}
     </Page>
   );
 }
 
-function ClientSheet({ client, sites, onClose, onDone }: { client: Client; sites: Site[]; onClose: () => void; onDone: (msg: string) => void }) {
+function ClientSheet({ client, sites, schedules, onSettings, onClose, onDone }: { client: Client; sites: Site[]; schedules: ReportSchedule[]; onSettings: () => void; onClose: () => void; onDone: (msg: string) => void }) {
   const isNew = client.id === 0;
   const [c, setC] = useState(client);
   const [picked, setPicked] = useState(() => new Set(sites.filter((s) => s.client_id === client.id && !isNew).map((s) => s.id)));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [planning, setPlanning] = useState(false);
+  const plan = schedules.find((s) => s.client_id === client.id);
 
   const save = async () => {
     setBusy(true);
@@ -462,6 +469,18 @@ function ClientSheet({ client, sites, onClose, onDone }: { client: Client; sites
           />
         )}
       </div>
+      {plan && (
+        <div className="field">
+          <span>Their report</span>
+          <div className="row">
+            <span className="grow">{plan.on ? `E${scheduleWords(plan).slice(1)}` : "Not made by itself"}</span>
+            <Button small onClick={() => setPlanning(true)}>
+              {plan.saved ? "Change the schedule" : "Make it every month"}
+            </Button>
+          </div>
+        </div>
+      )}
+      {planning && <ScheduleSheet schedules={schedules} client={client.id} onClose={() => setPlanning(false)} onSettings={onSettings} />}
     </Sheet>
   );
 }

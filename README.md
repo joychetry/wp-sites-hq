@@ -126,7 +126,7 @@ Linux notes: `docs/dev-linux.md`.
   this computer (off by default).
 - **Backups.** A site's files and database, copied to this computer and encrypted. The
   next one copies only what changed. What is new is read back from the disk each time, and
-  each backup says what isn't in it. On a schedule if you like, and before an update. You decide how many are kept. **Restore** puts a site back as it was, with 24 hours to undo it ([the guide](docs/site/src/backups.md)).
+  each backup says what isn't in it. On a schedule if you like, and before an update. You decide how many are kept. **Restore** puts a site back as it was, with 24 hours to undo it. That works for a site that is down or empty too, and for a network of sites ([the guide](docs/site/src/backups.md)).
 - **Alerts.** The bell lists what needs you: a site that is down, a known
   vulnerability, a certificate or domain close to its end, a site to sign in to
   again. Each problem gets one desktop notice while the app runs, and stays in the
@@ -150,7 +150,9 @@ Linux notes: `docs/dev-linux.md`.
   unused media, logins, two-factor), and a monthly report per client: a PDF and
   a web page with uptime, speed, updates, security, posts, shop sales and searches,
   in plain sentences. See the pages before you save, choose what is in them, add
-  your own words, and use your logo, name and colour (or a client's own).
+  your own words, and use your logo, name and colour (or a client's own). Have one made
+  each month, look at it, and send it from your own email; after the first one it can go
+  by itself, but never twice and never with something missing.
 - **Search numbers, off by default.** Google Search Console through your own Google
   OAuth client (read-only, kept in the keychain), and AgentedSEO on sites that have
   it. Turn either on in Settings.

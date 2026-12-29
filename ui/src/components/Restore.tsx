@@ -3,9 +3,10 @@
 // The strip over every page is the reminder of one that isn't finished, also after a start.
 import "../styles/screens/restore.css";
 import { useEffect, useRef, useState } from "react";
-import { api, useRestores, type Backup, type Gained, type Restore, type RestoreLook, type RestoreWhat, type Site, type UndoLook } from "../api";
+import { api, useRestores, type Backup, type Gained, type Restore, type RestoreLook, type RestoreWhat, type Site } from "../api";
 import { gainedWords, restoreSaid, until, untouched, when } from "../backups";
-import { Progress, Skeleton, toast } from "./feedback";
+import { askSignIn, Progress, Skeleton, toast } from "./feedback";
+import { Guide, WaitingSheet } from "./RestoreByHand";
 import { Sheet } from "./Sheet";
 import { Button, Glyph } from "./ui";
 
@@ -63,7 +64,7 @@ function sayEnd(r: Restore) {
 }
 
 /** Restore one backup: what of it, then the site's name, then how it goes. */
-export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site: Site; onClose: () => void }) {
+export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site: Site | null; onClose: () => void }) {
   const { data, reload } = useRestores();
   const [id, setId] = useState<number | null>(null);
   const [look, setLook] = useState<RestoreLook | null>(null);
@@ -91,11 +92,13 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
   if (row) return <RestoreSheet restore={row} onClose={onClose} />;
 
   const what = look?.files_only ? "files" : chosen;
-  const right = name.trim() === site.name.trim();
+  const title = site?.name ?? backup.site_name;
+  const byHand = !!look?.by_hand;
+  const right = name.trim() === title.trim();
   const go = async () => {
     setBusy(true);
     try {
-      setId(await api.restoreStart(backup.id, what, what !== "database" && config, name));
+      setId(await api.restoreStart(backup.id, what, what !== "database" && config, name, byHand));
       reload();
     } catch (e) {
       setBusy(false);
@@ -105,23 +108,36 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
   return (
     <Sheet
       dialog
-      title={`Restore ${site.name}`}
+      title={`Restore ${title}`}
       intro={`The backup is from ${when(backup.started_at)}.`}
       onClose={onClose}
       footer={
         asking ? (
           <>
             <Button back onClick={() => setAsking(false)}>Back</Button>
-            <Button kind="danger" disabled={!right || busy} onClick={go}>
-              {busy ? "Starting…" : `Restore ${site.name}`}
-            </Button>
+            {byHand ? (
+              <Button kind="primary" arrow disabled={!right || busy} onClick={go}>
+                {busy ? "Asking the site once more…" : "Next"}
+              </Button>
+            ) : (
+              <Button kind="danger" disabled={!right || busy} onClick={go}>
+                {busy ? "Starting…" : `Restore ${title}`}
+              </Button>
+            )}
           </>
         ) : (
           <>
             <Button onClick={onClose}>Cancel</Button>
-            <Button kind="primary" arrow disabled={!look} onClick={() => setAsking(true)}>
-              Next
-            </Button>
+            {look?.sign_in && site && (
+              <Button kind="primary" onClick={() => (onClose(), askSignIn(site.id))}>
+                Sign in again
+              </Button>
+            )}
+            {!look?.older && (
+              <Button kind={look?.sign_in ? undefined : "primary"} arrow disabled={!look} onClick={() => setAsking(true)}>
+                {look?.sign_in ? "Restore with a file" : "Next"}
+              </Button>
+            )}
           </>
         )
       }
@@ -135,7 +151,7 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
           </Button>
         </div>
       ) : !look ? (
-        <Skeleton label="Asking the site what is new since the backup…" rows={4} />
+        <Skeleton label="Asking the site what is new since the backup… If the site is broken, this ends after 2 minutes at the most." rows={4} />
       ) : asking ? (
         <form
           className="rs"
@@ -146,12 +162,16 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
         >
           <label className="field">
             <span className="field-label">
-              Type <b className="rs-name">{site.name}</b> to go on
+              Type <b className="rs-name">{title}</b> to go on
             </span>
             <input className="input" autoFocus value={name} autoComplete="off" spellCheck={false} onChange={(e) => setName(e.target.value)} />
           </label>
-          <Lost what={what} gained={look.gained} />
-          <p className="dim-2">The site goes on running while the backup is sent. At the end visitors see a maintenance page for a short time. After that you have 24 hours to undo it. If something is wrong with the site then, it stays open for longer.</p>
+          {byHand ? (
+            <p>Next you get a file to put on the site. Nothing is changed before you have seen what it finds there and agreed to it.</p>
+          ) : (
+            <Lost what={what} gained={look.gained} />
+          )}
+          {!byHand && <p className="dim-2">The site goes on running while the backup is sent. At the end visitors see a maintenance page for a short time. After that you have 24 hours to undo it. If something is wrong with the site then, it stays open for longer.</p>}
         </form>
       ) : (
         <div className="rs">
@@ -161,9 +181,23 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
               <span>{look.files_only}</span>
             </p>
           )}
-          <Lost what={what} gained={look.gained} since={when(backup.started_at)} />
-          {what !== "files" && <People look={look} />}
-          <fieldset className="rs-what">
+          {byHand ? (
+            <NotAsked look={look} />
+          ) : (
+            <>
+              <Lost what={what} gained={look.gained} since={when(backup.started_at)} />
+              {what !== "files" && <People look={look} />}
+            </>
+          )}
+          {look.network > 0 && (
+            <p className="callout">
+              <Glyph name="info" />
+              <span>
+                <b>This is a network of {look.network.toLocaleString("en")} sites.</b> All of them go back to the day of the backup.
+              </span>
+            </p>
+          )}
+          {!look.older && <fieldset className="rs-what">
             <legend>What to restore</legend>
             {(Object.keys(WHAT) as RestoreWhat[]).map((w) => (
               <label key={w}>
@@ -174,13 +208,13 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
                 </span>
               </label>
             ))}
-          </fieldset>
-          {what !== "database" && (
+          </fieldset>}
+          {what !== "database" && !look.older && (
             <label className="rs-config">
               <input type="checkbox" checked={config} onChange={(e) => setConfig(e.target.checked)} />
               <span>
                 Also replace wp-config.php
-                <small>It holds the site&rsquo;s database login. The one on the site works, so leave this off unless that file was damaged.</small>
+                <small>{byHand ? "It holds the site’s database login. One that is missing or doesn’t fit is replaced anyway." : "It holds the site’s database login. The one on the site works, so leave this off unless that file was damaged."}</small>
               </span>
             </label>
           )}
@@ -190,11 +224,58 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
   );
 }
 
+/** Why a file is needed, and what stands against it. */
+function NotAsked({ look }: { look: RestoreLook }) {
+  const hours = Math.round(Math.abs(look.clock) / 3600);
+  return (
+    <>
+      <div className="callout warning">
+        <Glyph name="alert" />
+        <div className="rs-who">
+          <p>
+            <b>WP Sites HQ can&rsquo;t ask the site.</b> {look.reason}
+          </p>
+          {look.older ? (
+            <p>
+              This backup was made by an older plugin, which didn&rsquo;t note what a restore of a site that is down has to know. If the site works again, it can be restored from here. If not, everything is in the backup and you can put it back yourself. <Guide />
+            </p>
+          ) : (
+            <p>It can be restored all the same, with a file that you put on it.{!look.sign_in && " What is new since the backup is shown when the file is there."}</p>
+          )}
+        </div>
+      </div>
+      {look.clock !== 0 && !look.older && (
+        <p className="callout warning">
+          <Glyph name="alert" />
+          <span>
+            <b>
+              The server&rsquo;s clock is {hours === 1 ? "about an hour" : `${hours} hours`} {look.clock > 0 ? "ahead" : "behind"}.
+            </b>{" "}
+            The file goes by that clock, so it ends {look.clock > 0 ? "earlier" : "later"} than WP Sites HQ says. Ask your host to set it.
+          </span>
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Who gets the rights of an administrator with the database. there: the site has users now to compare with. */
+export function Admins({ names, there }: { names: string[] | null; there: boolean }) {
+  if (!names) return <>This backup doesn&rsquo;t say who its administrators were. All of them come back.</>;
+  if (!names.length) return <>No administrator comes back who isn&rsquo;t one now.</>;
+  return (
+    <>
+      <b className="rs-long">{there ? "Administrators again after this" : "Administrators after this"}: {names.join(", ")}.</b>
+      {there && " They were deleted or lost that role since the backup."}
+    </>
+  );
+}
+
 /** What goes with the database and is in no count. */
 const UNCOUNTED = "Not counted, but lost too: changes to older orders, comments and users, and to settings, menus and design.";
 
 /** What is new or changed on the site since the backup, which a restore of the database takes away. */
-function Lost({ what, gained, since }: { what: RestoreWhat; gained: Gained | null; since?: string }) {
+export function Lost({ what, gained, since }: { what: RestoreWhat; gained: Gained | null; since?: string }) {
   if (what === "files") {
     return (
       <p className="callout">
@@ -230,14 +311,10 @@ function People({ look: { gained, returning } }: { look: RestoreLook }) {
     <div className={risky ? "callout warning" : "callout"}>
       <Glyph name={risky ? "alert" : "info"} />
       <div className="rs-who">
-        {!returning ? (
-          <p>This backup doesn&rsquo;t say who its administrators were. All of them come back.</p>
-        ) : (
-          returning.length > 0 && (
-            <p>
-              <b>Administrators again after this: {returning.join(", ")}.</b> They were deleted or lost that role since the backup.
-            </p>
-          )
+        {(!returning || returning.length > 0) && (
+          <p>
+            <Admins names={returning} there />
+          </p>
         )}
         {goes > 0 && (
           <p>
@@ -256,19 +333,76 @@ function People({ look: { gained, returning } }: { look: RestoreLook }) {
   );
 }
 
-/** What an undo doesn't put back, because the restore didn't touch it. */
-function Changed({ all }: { all: string[] | null }) {
-  if (!all) return <p>The site couldn&rsquo;t say which other files changed since the restore. Undo leaves those as they are.</p>;
-  if (!all.length) return null;
-  const more = all.length - 8;
+/** What an undo loses and leaves, as far as it is known by now. Nobody has to wait for that. */
+function UndoAsk({ restore: r, checking, sent, onBack, onUndo }: { restore: Restore; checking: boolean; sent: boolean; onBack: () => void; onUndo: () => void }) {
+  const [gained, setGained] = useState<Gained | null | "asking">("asking");
+  const [changed, setChanged] = useState<string[] | null | "asking">("asking");
+  useEffect(() => {
+    // While the core uses the restore file itself, a look would only be in its way.
+    if (checking || sent) return;
+    let on = true;
+    (async () => {
+      const look = await api.restoreUndoLook(r.id).catch(() => null);
+      if (!on) return;
+      setGained(look?.gained ?? null);
+      const files = look?.since ? await api.restoreUndoFiles(r.id, look.since).catch(() => null) : null;
+      if (on) setChanged(files);
+    })();
+    return () => {
+      on = false;
+      api.restoreUndoLookStop(r.id).catch(() => {});
+    };
+  }, [r.id, checking, sent]);
+  const files = r.what === "files";
+  const words = gained && gained !== "asking" ? gainedWords(gained) : "";
+  const more = changed && changed !== "asking" ? changed.length - 8 : 0;
   return (
-    <p>
-      <b>
-        Changed since the restore, and left as it is now: {all.slice(0, 8).join(", ")}
-        {more > 0 && ` and ${more} more`}.
-      </b>{" "}
-      A plugin that was updated since may not fit the older database.
-    </p>
+    <div className="rs-sure" role="alertdialog" aria-label="Undo the restore">
+      <p>
+        What the restore replaced goes back to how it was right before, also what was broken then.
+        {!files && ` Everybody has to sign in again. ${UNCOUNTED}`}
+      </p>
+      {!files && (
+        <p role="status" className="rs-late">
+          {checking ? (
+            "The site is still being checked. You can undo without waiting: what is new since the restore is lost then."
+          ) : gained === "asking" ? (
+            "Still counting what is new since the restore. You can undo without waiting: what is new is lost then."
+          ) : gained == null ? (
+            <b>The site couldn&rsquo;t count what is new since the restore. New posts, orders and comments will be gone.</b>
+          ) : words ? (
+            <b>New or changed since the restore, and gone for good: {words}.</b>
+          ) : (
+            "The site counted nothing new or changed since the restore."
+          )}
+        </p>
+      )}
+      <p role="status" className="rs-late">
+        {changed === "asking" ? (
+          (files || (!checking && gained !== "asking")) && "Still looking for files that changed since the restore. Undo leaves those as they are."
+        ) : !changed ? (
+          "The site couldn’t say which other files changed since the restore. Undo leaves those as they are."
+        ) : !changed.length ? (
+          "No other files changed since the restore."
+        ) : (
+          <>
+            <b>
+              Changed since the restore, and left as it is now: {changed.slice(0, 8).join(", ")}
+              {more > 0 && ` and ${more} more`}.
+            </b>{" "}
+            A plugin that was updated since may not fit the older database.
+          </>
+        )}
+      </p>
+      <div className="row">
+        <Button small back autoFocus onClick={onBack}>
+          Back
+        </Button>
+        <Button small kind="danger" disabled={sent} onClick={onUndo}>
+          Undo the restore
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -284,12 +418,12 @@ const STEPS = [
 /** A restore that began: how far it is, and every way on from there. */
 export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClose: () => void }) {
   const [ask, setAsk] = useState<"undo" | "keep" | null>(null);
-  const [undo, setUndo] = useState<UndoLook | "asking">("asking");
   // Until the core says it runs, a button isn't pressed twice.
   const [sent, setSent] = useState(false);
   useEffect(() => {
     setSent(false);
-    setAsk(null);
+    // The question whether to undo stays when the check of the home page is done.
+    setAsk((a) => (a === "undo" && r.step === "check" ? a : null));
   }, [r.state, r.step, !!r.busy]);
   const said = restoreSaid(r);
   const over = r.ended_at != null;
@@ -303,6 +437,8 @@ export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClos
   }, [r.id]);
   const runs = !!r.busy || r.state === "running";
   const ready = r.state === "ready";
+  const checking = runs && r.step === "check";
+  const undoing = ask === "undo" && (ready || checking);
   const press = (f: (id: number) => Promise<void>) => {
     setSent(true);
     f(r.id).catch((e) => {
@@ -310,17 +446,14 @@ export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClos
       fail(e);
     });
   };
-  const askUndo = () => {
-    setAsk("undo");
-    setUndo("asking");
-    api.restoreUndoLook(r.id).then(setUndo, () => setUndo({ gained: null, changed: null }));
-  };
+  const intro = `The backup from ${when(r.backup_at)}. ${WHAT[r.what][0]}.`;
+  if (r.state === "waiting" && !runs) return <WaitingSheet restore={r} intro={intro} onClose={onClose} />;
   const at = STEPS.findIndex(([s]) => s === (r.step === "begin" ? "look" : r.step));
   const files = r.what === "files";
 
   const footer = over ? (
     <Button onClick={onClose}>Close</Button>
-  ) : runs ? (
+  ) : undoing ? null : runs ? (
     <>
       <span className="sum">You can close this. It goes on while WP Sites HQ is open.</span>
       {untouched(r) && (
@@ -328,11 +461,16 @@ export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClos
           {r.busy?.stopping ? "Stopping…" : "Stop"}
         </Button>
       )}
+      {checking && (
+        <Button className="ghost danger-text" onClick={() => setAsk("undo")}>
+          Undo the restore
+        </Button>
+      )}
     </>
   ) : ready ? (
     !ask && (
       <>
-        <Button className="ghost danger-text" onClick={askUndo}>
+        <Button className="ghost danger-text" onClick={() => setAsk("undo")}>
           Undo the restore
         </Button>
         <Button onClick={() => setAsk("keep")}>Keep it</Button>
@@ -365,9 +503,9 @@ export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClos
   );
 
   return (
-    <Sheet dialog title={`Restore ${r.site_name}`} intro={`The backup from ${when(r.backup_at)}. ${WHAT[r.what][0]}.`} onClose={onClose} footer={footer || undefined}>
+    <Sheet dialog title={`Restore ${r.site_name}`} intro={intro} onClose={onClose} footer={footer || undefined}>
       <div className="rs">
-        {!(runs && !r.busy?.message) && (
+        {!(runs && !r.busy?.message) && (!undoing || r.message) && (
           <div className={`callout ${said.tone === "info" ? "" : said.tone}`} role={said.tone === "danger" ? "alert" : "status"}>
             <Glyph name={said.tone === "ok" ? "check" : said.tone === "info" ? "info" : "alert"} />
             <span>
@@ -375,7 +513,7 @@ export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClos
             </span>
           </div>
         )}
-        {runs && (
+        {runs && !undoing && (
           <>
             <p role="status">
               <b>{at < 0 ? said.title : r.busy?.message ? "Waiting." : said.detail}</b> {at < 0 && !r.busy?.message && said.detail}
@@ -398,46 +536,23 @@ export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClos
             {said.pct != null && <Progress label={said.title} value={said.pct} max={100} />}
           </>
         )}
+        {ready && !ask && r.hand && r.signed_out && (
+          <div className="callout with-act">
+            <Glyph name="lock" />
+            <span>
+              <b>WP Sites HQ has to sign in to this site again.</b> You can keep or undo the restore without that.
+            </span>
+            <Button small onClick={() => (onClose(), askSignIn(r.site_id))}>
+              Sign in again
+            </Button>
+          </div>
+        )}
         {ready && !ask && (
           <p className="dim-2">
             <b>Keep it</b> deletes what was there before the restore. After that it can&rsquo;t be undone{files ? "" : ", and what was new or changed since the backup is lost for good"}. {r.well ? `If you do nothing, it is kept at ${until(r.until)}.` : "It isn't kept by itself, because something may be wrong."} Updates of this site wait until then.
           </p>
         )}
-        {ready && ask === "undo" && (
-          <div className="rs-sure" role="alertdialog" aria-label="Undo the restore">
-            <p>
-              What the restore replaced goes back to how it was right before, also what was broken then.
-              {!files && " Everybody has to sign in again."}
-            </p>
-            {undo === "asking" ? (
-              <p role="status">Looking at what changed since the restore…</p>
-            ) : (
-              <>
-                {!files && (
-                  <p>
-                    {undo.gained == null ? (
-                      <b>The site couldn&rsquo;t count what is new since the restore. New posts, orders and comments will be gone.</b>
-                    ) : gainedWords(undo.gained) ? (
-                      <b>New or changed since the restore, and gone for good: {gainedWords(undo.gained)}.</b>
-                    ) : (
-                      "The site counted nothing new or changed since the restore."
-                    )}{" "}
-                    {UNCOUNTED}
-                  </p>
-                )}
-                <Changed all={undo.changed} />
-              </>
-            )}
-            <div className="row">
-              <Button small back autoFocus onClick={() => setAsk(null)}>
-                Back
-              </Button>
-              <Button small kind="danger" disabled={sent || undo === "asking"} onClick={() => press(api.restoreUndo)}>
-                Undo the restore
-              </Button>
-            </div>
-          </div>
-        )}
+        {undoing && <UndoAsk restore={r} checking={checking} sent={sent} onBack={() => setAsk(null)} onUndo={() => press(api.restoreUndo)} />}
         {ready && ask === "keep" && (
           <div className="rs-sure" role="alertdialog" aria-label="Keep the restore">
             <p>What was on the site before the restore is deleted from it now. {files ? "This" : "What was new or changed since the backup is lost with it. This"} can&rsquo;t be undone.</p>
