@@ -79,6 +79,8 @@ impl Default for Pictures {
 pub struct SiteLooks {
     pub site_id: i64,
     pub looks: Looks,
+    /// Pages nobody can say this of: their pictures couldn't be compared.
+    pub not_compared: i64,
 }
 
 /// One page of a site in a job.
@@ -213,13 +215,14 @@ fn wanted(i: &JobItem) -> bool {
 /// How each site of a job looked, for those that were compared.
 pub(crate) fn looks(c: &Connection, job: i64) -> rusqlite::Result<Vec<SiteLooks>> {
     c.prepare_cached(
-        "SELECT site_id, max(changed) FROM pictures WHERE job_id = ?1 AND changed IS NOT NULL
-         GROUP BY site_id ORDER BY site_id",
+        "SELECT site_id, max(changed), sum(changed IS NULL) FROM pictures WHERE job_id = ?1
+         GROUP BY site_id HAVING max(changed) IS NOT NULL ORDER BY site_id",
     )?
     .query_map([job], |r| {
         Ok(SiteLooks {
             site_id: r.get(0)?,
             looks: Looks::of(r.get(1)?),
+            not_compared: r.get(2)?,
         })
     })?
     .collect()

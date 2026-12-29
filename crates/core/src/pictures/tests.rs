@@ -394,9 +394,16 @@ echo out >> "$D/moves"
             job.looks,
             [SiteLooks {
                 site_id: w.id(),
-                looks: Looks::Different
+                looks: Looks::Different,
+                not_compared: 0
             }]
         );
+        // A page without an answer is counted, so the word isn't taken for all of them.
+        w.core.picture_row(job.id, w.id(), "/shop/", "x").unwrap();
+        assert_eq!(w.core.job(job.id).unwrap().looks[0].not_compared, 1);
+        w.core
+            .db(|c| c.execute("DELETE FROM pictures WHERE path = '/shop/'", []))
+            .unwrap();
         let sites = w.core.pictures_of(job.id).unwrap();
         let [site] = &sites[..] else {
             panic!("{sites:?}")

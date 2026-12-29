@@ -175,7 +175,11 @@ fn plan_summary(p: &Value) -> Value {
                 "small" => "Small changes",
                 _ => "Looks different",
             };
-            Some(json!({ "site": site["site_name"], "looks": words }))
+            let mut out = json!({ "site": site["site_name"], "looks": words });
+            if let Some(n @ 1..) = l["not_compared"].as_i64() {
+                out["pages_not_compared"] = json!(n);
+            }
+            Some(out)
         })
         .collect();
     if !looks.is_empty() {
@@ -345,11 +349,11 @@ mod tests {
         let plan = json!({
             "id": 9, "title": "Update", "confirmed_at": 1, "finished_at": 2,
             "items": [{ "site_id": 1, "site_name": "Bakery", "state": "done" }, { "site_id": 2, "site_name": "Yoga", "state": "done" }],
-            "looks": [{ "site_id": 1, "looks": "different" }, { "site_id": 2, "looks": "same" }, { "site_id": 3, "looks": "same" }],
+            "looks": [{ "site_id": 1, "looks": "different" }, { "site_id": 2, "looks": "same", "not_compared": 2 }, { "site_id": 3, "looks": "same" }],
         });
         assert_eq!(
             plan_summary(&plan)["looks"],
-            json!([{ "site": "Bakery", "looks": "Looks different" }, { "site": "Yoga", "looks": "Looks the same" }])
+            json!([{ "site": "Bakery", "looks": "Looks different" }, { "site": "Yoga", "looks": "Looks the same", "pages_not_compared": 2 }])
         );
         let without = json!({ "id": 9, "title": "Update", "items": [] });
         assert!(plan_summary(&without).get("looks").is_none());
