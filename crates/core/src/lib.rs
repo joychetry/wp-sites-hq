@@ -26,6 +26,7 @@ pub mod onboarding;
 pub mod packages;
 pub mod paths;
 pub mod people;
+pub mod pictures;
 pub mod report;
 pub mod report_schedule;
 pub mod rules;
@@ -199,6 +200,7 @@ pub struct Core {
     cut_off: AtomicBool,
     backups: backup::Backups,
     reports: report_schedule::Making,
+    pictures: pictures::Pictures,
     /// The Telegram bot whose chat is being chosen.
     telegram: Mutex<Option<channels::telegram::Setup>>,
     shutdown: Notify,
@@ -253,6 +255,7 @@ impl Core {
             cut_off: AtomicBool::new(false),
             backups: Default::default(),
             reports: Default::default(),
+            pictures: Default::default(),
             telegram: Mutex::new(None),
             shutdown: Notify::new(),
             work: RwLock::new(()),
@@ -296,6 +299,7 @@ impl Core {
 
     /// Wait for in-flight site work to finish and refuse new work.
     pub async fn finish(&self) {
+        self.end_pictures();
         std::mem::forget(self.work.write().await);
     }
 
@@ -323,6 +327,7 @@ impl Core {
 
 impl Drop for Core {
     fn drop(&mut self) {
+        self.end_pictures();
         if let Some(socket) = self.socket.get_mut().unwrap().take() {
             socket.abort();
         }

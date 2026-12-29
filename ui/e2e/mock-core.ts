@@ -4,12 +4,15 @@
 // and alerts-none|alerts-hidden|alerts-loading|alerts-error for the Alerts sheet
 // (first: one site, as just after adding it).
 import { NO_RULES } from "../src/demo";
+import SHOT from "../../crates/core/tests/pictures/page.png?inline";
+import SHOT_EDITED from "../../crates/core/tests/pictures/edited.png?inline";
+import SHOT_NO_MENU from "../../crates/core/tests/pictures/no-menu.png?inline";
 import { FIRST_STOPS, firstOf, firstSite, readList } from "./mock-first";
 import { version } from "../package.json";
 import { ACF_FIELDS } from "./acf-fixture";
 import { vulnTitle } from "../src/format";
 import { inWindow } from "../src/fleet";
-import type { Action, Backup, BackupBusy, BackupNote, Backups, ActivityRow, Alert, AppSettings, BackupFirst, BackupKeep, BackupPlan, Channel, ChannelEdit, OpenedBackups, HandLook, Restore, Held, Rule, UpdateWindow, ReportAsk, ReportBranding, ReportEdits, ReportMail, ReportRun, ReportSchedule, ScheduleEdit, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Media, Monitor, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
+import type { Action, Backup, BackupBusy, BackupNote, Backups, ActivityRow, Alert, AppSettings, BackupFirst, BackupKeep, BackupPlan, Channel, ChannelEdit, OpenedBackups, HandLook, Restore, Held, Rule, UpdateWindow, ReportAsk, ReportBranding, ReportEdits, ReportMail, ReportRun, ReportSchedule, ScheduleEdit, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Kept, Media, Monitor, PicturePage, SitePictures, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
 
 const now = Math.floor(Date.now() / 1000);
 // Real tool names first, so the screens offer the actions a Classic Monks site has.
@@ -330,6 +333,60 @@ if (fixture === "closed")
       ] as const
     ).map(([label, from_version, to_version, state, message], i) => ({ id: i + 1, site_id: 1, site_name: "MC A", action: { do: "update_plugin", plugin: i === 1 ? WOO : "x/x.php" }, label, from_version, to_version, state, message, landed: state === "failed" })),
   });
+// Pictures before and after. ?fixture=shots: a finished job with one of each, and its alert; shots-gone: they were
+// deleted since; shots-running: they are being taken; shots-none: no browser on this computer.
+const shots = fixture.startsWith("shots");
+if (shots)
+  jobs.push({
+    id: 1, title: "Update WooCommerce on 5 sites", created_at: now - 900, finished_at: fixture === "shots-running" ? null : now - 60, proposed_by: "human", agent_app: null, confirmed_at: now - 900, declined_at: null, expired: false,
+    items: (
+      [
+        [1, "MC A", "10.2.0", "done"],
+        [2, "Corner Bakery", "10.1.0", fixture === "shots-running" ? "waiting" : "done"],
+        [6, "Portfolio", "10.2.0", "done"],
+        [5, "Studio Blog", "10.2.0", "done"],
+        [4, "WP Sites HQ Test", "10.2.0", "rolled_back"],
+      ] as const
+    ).map(([site_id, site_name, from_version, state], i) => ({
+      id: i + 1, site_id, site_name, action: { do: "update_plugin", plugin: WOO }, label: "Update WooCommerce", from_version, to_version: "10.3.0", state,
+      message: state === "done" ? "Updated. The home page works." : state === "waiting" ? "Taking pictures first." : fixture === "shots" ? "Rolled back to 10.2.0. The home page answered 500 after the update." : "WP Sites HQ closed during this change. The site still runs 10.2.0.",
+    })),
+  });
+if (shots) inventory = inventory.map((i) => (i.site_id === 1 ? { ...i, inventory: { ...i.inventory, plugins: i.inventory.plugins.map((p) => (p.id === WOO ? { ...p, kept_version: "10.2.0" } : p)) } } : i));
+const shotsAt = new Date().setHours(14, 10, 0, 0) / 1000;
+let shotsGone = fixture === "shots-gone" ? "age" : "";
+const MENU = { before: [784, 24, 440, 32], after: [784, 24, 440, 32] } as PicturePage["areas"][0];
+const lines = (y: number) => ({ before: [56, y, 824, 32], after: [56, y, 824, 32] }) as PicturePage["areas"][0];
+function shotsOf(job: number): SitePictures[] {
+  const j = jobs[job - 1];
+  if (!j || !j.items.some((i) => /^update_/.test(i.action.do))) return [];
+  const page = (id: number, over: Partial<PicturePage> = {}): PicturePage => ({ id, path: "/", looks: "same", note: "", areas: [], before: !shotsGone, after: !shotsGone, before_at: shotsAt, taken_at: shotsAt + 360, gone: shotsGone, ...over });
+  if (!shots)
+    return [...new Set(j.items.filter((i) => i.state !== "waiting").map((i) => i.site_id!))].map((site_id) => ({
+      site_id, site_name: sites.find((s) => s.id === site_id)!.name, step: j.finished_at ? "done" : "between", looks: j.finished_at ? "same" : null, pages: [page(site_id * 10, j.finished_at ? {} : { looks: null, after: false })],
+    }));
+  if (fixture === "shots-running")
+    return [
+      { site_id: 2, site_name: "Corner Bakery", step: "before", looks: null, pages: [] },
+      { site_id: 1, site_name: "MC A", step: "after", looks: null, pages: [page(10, { looks: null, after: false })] },
+      { site_id: 6, site_name: "Portfolio", step: "between", looks: null, pages: [page(60, { looks: null, after: false })] },
+    ];
+  return [
+    { site_id: 2, site_name: "Corner Bakery", step: "done", looks: "small", pages: [page(20, { looks: "small", areas: [lines(1432), lines(1656)] })] },
+    { site_id: 4, site_name: "WP Sites HQ Test", step: "done", looks: null, pages: [page(40, { looks: null, before: false, after: false, before_at: null, taken_at: null, gone: "", note: "No pictures: this site is behind a folder password." })] },
+    {
+      site_id: 1, site_name: "MC A", step: "done", looks: "different",
+      pages: [
+        page(10, { looks: "different", areas: [MENU] }),
+        page(11, { path: "/shop/" }),
+        page(12, { path: "/checkout/", looks: null, after: false, note: "The after picture didn't work: the page took longer than 45 seconds." }),
+      ],
+    },
+    { site_id: 6, site_name: "Portfolio", step: "done", looks: "same", pages: [page(60)] },
+    { site_id: 5, site_name: "Studio Blog", step: "done", looks: null, pages: [page(50, { looks: null, before: false, after: false, before_at: null, taken_at: null, gone: "", note: "The before picture didn't work: the page answered 403." })] },
+  ];
+}
+const shotsKept = (): Kept => ({ browser: fixture === "shots-none" ? null : { name: "Google Chrome", version: "143" }, bytes: none || shotsGone ? 0 : 19_293_798 });
 /** Runs the job a step at a time; the second change fails, so the screens show both. */
 function startJob(title: string, changes: Change[], labels: string[] = []): Job {
   const job: Job = {
@@ -555,7 +612,7 @@ const post = (id: number, post_type: string, title: string, status: string, over
   },
   ...over,
 });
-let APP: AppSettings = { report_name: "Studio North", report_footer: "hello@studio-north.test", report_accent: "#1f6feb", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true }, ...NO_RULES };
+let APP: AppSettings = { report_name: "Studio North", report_footer: "hello@studio-north.test", report_accent: "#1f6feb", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true, looks: true }, ...NO_RULES };
 let GSC = { on: false, client: false, connected: false };
 const product = (id: number, name: string, regular_price: string, sale_price: string, stock_status: string, stock_quantity: number | null, sku = "", type = "simple"): Product => ({
   id, name, type, status: "publish", sku, price: sale_price || regular_price, regular_price, sale_price, stock_status, manage_stock: stock_quantity != null, stock_quantity, permalink: `https://mc-a.local/product/${id}`,
@@ -957,6 +1014,9 @@ if (fixture === "missed") queueMicrotask(() => {
     { id: 801, kind: "broke", site_id: 1, site: "MC A", severity: "danger", title: "MC A broke in your update window", body: "Update WordPress: WordPress 7.1.4 is installed, but /shop/ now answers 500. WP Sites HQ doesn't put WordPress back.", opened_at: now - 6 * 3600, ...at },
     { id: 802, kind: "missed", site_id: null, site: null, severity: "warning", title: "Updates missed their window", body: "Update WooCommerce on 2 sites: this computer was off, asleep or offline, or WP Sites HQ wasn't running. It waits for the next window.", opened_at: now - 3 * 3600, ...at },
   ];
+});
+if (fixture === "shots") queueMicrotask(() => {
+  ALERTS = [{ id: 803, kind: "looks", site_id: null, site: null, job: 1, severity: "warning", title: "MC A looks different after its updates", body: "They ran by themselves. Look at the pictures and decide.", opened_at: now - 60, resolved_at: null, hidden: false, seen: false }, ...ALERTS];
 });
 const BK_ALERTS = (): Alert[] =>
   [
@@ -1451,6 +1511,22 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       const s = sites.find((x) => x.id === id);
       return r(s?.icon ? iconFor(s) : null);
     }
+    case "pictures_of":
+      return r(shotsOf(args.job as number));
+    case "picture":
+      return r(!args.after ? SHOT : id === 10 ? SHOT_NO_MENU : id === 20 ? SHOT_EDITED : SHOT);
+    case "pictures_browser":
+      return r(shotsKept());
+    case "pictures_delete":
+      shotsGone = "person";
+      changed();
+      return r(shotsKept());
+    case "pictures_seen":
+      ALERTS = ALERTS.filter((a) => a.kind !== "looks");
+      changed();
+      return r(null);
+    case "picture_open_page":
+      return r(null);
     case "package_icons":
       return r(Object.fromEntries(Object.keys(PACKAGE_ICONS).map((k) => [k, 1])));
     case "package_icon":

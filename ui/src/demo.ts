@@ -3,7 +3,7 @@
 // core or an AI app can see. Reads are answered from this file; anything that would do something says no.
 import { version } from "../package.json";
 import { DEMO_SAYS } from "./start";
-import type { Alert, AppSettings, Changes, Client, CoreStatus, Entry, Held, Item, Monitor, Rules, SecurityReport, Site, SiteInventory } from "./api";
+import type { Alert, AppSettings, Changes, Client, CoreStatus, Entry, Held, Item, Kept, Monitor, Rules, SecurityReport, Site, SiteInventory } from "./api";
 
 const TOOLS = ["get-hq-status", "update-plugin", "rollback-plugin", "activate-plugin", "deactivate-plugin", "uninstall-plugin", "install-plugin", "update-theme", "activate-theme", "update-core", "list-post-types", "get-users", "get-comments", "create-login-link"];
 
@@ -118,10 +118,11 @@ export function demoSites() {
   return { sites, clients, inventory, monitors, security, activity, alerts };
 }
 
-/** No update rules: what a new data folder has. */
-export const NO_RULES: Pick<AppSettings, "update_wait" | "update_wait_fixes" | "update_window"> = {
+/** No update rules, and pictures as they are at first. */
+export const NO_RULES: Pick<AppSettings, "pictures" | "update_wait" | "update_wait_fixes" | "update_window"> = {
   update_wait: 0,
   update_wait_fixes: false,
+  pictures: true,
   update_window: { on: false, days: [1, 2, 3, 4, 5, 6, 7], from: "02:00", to: "05:00" },
 };
 
@@ -135,7 +136,7 @@ const SETTINGS: AppSettings = {
   search_console: false,
   agentedseo: false,
   auto_update: false,
-  notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true },
+  notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true, looks: true },
 };
 
 /** Answers what the core would, for as long as this look around lasts. */
@@ -158,6 +159,7 @@ export function demoCore() {
     content_search: { hits: [], failed: [] },
     package_icons: {},
     site_icon: null,
+    pictures_browser: { browser: { name: "Chrome", version: "143" }, bytes: 0 } satisfies Kept,
     package_icon: null,
     alerts_seen: null,
     autostart_get: false,

@@ -318,6 +318,8 @@ export default function App({ open: opened }: { open?: Open }) {
     if (a.kind === "sign_in") return signInAgain(a.site_id!);
     if (a.kind === "channel") return openChannels();
     if (a.kind === "report") return setSection("Reports");
+    if (a.kind === "looks" && a.job != null)
+      return void api.job(a.job).then((j) => setSheet({ title: j.title, jobId: j.id }), (e) => setJobError(`${a.title}: ${e}`));
     if (!scoped.some((s) => s.id === a.site_id)) guarded(() => setScope(""));
     if (a.kind === "broke") return openSite(a.site_id!);
     if (a.kind === "missed") return setSection("Updates");

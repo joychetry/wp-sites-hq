@@ -20,6 +20,17 @@
   the theme in Themes and put its earlier version back.
 - **What's new**, in the menu on each update, shows what changed between your
   version and the offered one, in the maker's own words.
+- **Pictures before and after.** With Chrome, Edge, Chromium or Brave on this computer, each
+  update takes a picture of the pages it checks, before the first change on a site and after the
+  last. The job then says for each site "Looks the same", "Small changes" or "Looks different".
+  - **Compare** opens the pictures: side by side, one over the other with a line you drag
+    or move with the arrow keys, or with the changed parts outlined.
+  - A difference is often what the update is for, so nothing is ever put back because
+    of a picture. You decide: **Open the page**, or put the earlier version back if the
+    site kept one.
+  - When a picture didn't work, the job says why, and says nothing about how the page looks.
+  - It adds about a minute per site. Turn it off for one job in the review, or for all
+    under **Pictures of updates** in Settings, where you can also delete the pictures.
 - **Update rules** decide what is left alone and when updates may run. Set them for
   every site in Settings, or for one site under Sites.
   - **Ignore** an update from its menu: this version, or every version, on one site
@@ -39,7 +50,8 @@
   counted as waiting, and **Update all** leaves it out. Security still shows the
   problem.
 - **After a night of updates**, look at the bell. It lists a site whose page broke and
-  couldn't be put back, and updates that missed their window.
+  couldn't be put back, sites that look different by their pictures, and updates that missed
+  their window.
 - **Plugins** and **Themes** show every plugin and theme across your sites in
   one table. Install from WordPress.org, a zip or a saved bundle.
 - **Content** edits posts, pages and any custom post type without breaking

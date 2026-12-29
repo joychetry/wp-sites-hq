@@ -27,6 +27,7 @@ use monks_core::monitor::{Monitor, PageSpeed};
 use monks_core::onboarding::{Line, Onboarding};
 use monks_core::packages::{Bundle, PluginZip, Staged};
 use monks_core::people::{Comments, NewUser, User, Users};
+use monks_core::pictures::{Kept, SitePictures};
 use monks_core::rules::{AllRules, Rule, Window};
 use monks_core::safe_update::CheckPages;
 use monks_core::security::{Advisory, Report};
@@ -139,6 +140,51 @@ fn sites_list(state: State<'_, AppCore>) -> Res<Vec<Site>> {
 #[tauri::command]
 fn site_icon(state: State<'_, AppCore>, id: i64) -> Res<Option<String>> {
     Ok(core(&state)?.site_icon(id))
+}
+
+/// The pictures of a job's pages from before and after its updates, and how they compare.
+#[tauri::command]
+fn pictures_of(state: State<'_, AppCore>, job: i64) -> Res<Vec<SitePictures>> {
+    core(&state)?.pictures_of(job).map_err(|e| e.to_string())
+}
+
+/// One of them as a `data:` URL, or null.
+#[tauri::command]
+async fn picture(
+    state: State<'_, AppCore>,
+    id: i64,
+    after: bool,
+    small: bool,
+) -> Res<Option<String>> {
+    let core = core(&state)?;
+    blocking(move || Ok(core.picture(id, after, small))).await
+}
+
+/// The browser that takes them, and the room they use.
+#[tauri::command]
+async fn pictures_browser(state: State<'_, AppCore>) -> Res<Kept> {
+    let core = core(&state)?;
+    blocking(move || Ok(core.pictures_browser())).await
+}
+
+#[tauri::command]
+fn pictures_seen(state: State<'_, AppCore>, job: i64, site: i64) -> Res<()> {
+    core(&state)?
+        .pictures_seen(job, site)
+        .map_err(|e| e.to_string())
+}
+
+/// Open the page a picture shows in the default browser.
+#[tauri::command]
+fn picture_open_page(state: State<'_, AppCore>, id: i64) -> Res<()> {
+    let url = core(&state)?.picture_page(id).map_err(|e| e.to_string())?;
+    browser(&url).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn pictures_delete(state: State<'_, AppCore>) -> Res<Kept> {
+    let core = core(&state)?;
+    blocking(move || core.pictures_delete().map_err(|e| e.to_string())).await
 }
 
 /// A plugin's icon or a theme's screenshot from WordPress.org as a `data:` URL, or null.
@@ -473,9 +519,10 @@ async fn job_start(
     title: String,
     changes: Vec<Change>,
     backup: Option<monks_core::backup::First>,
+    pictures: Option<bool>,
 ) -> Res<Job> {
     core(&state)?
-        .start_job_backed(&title, changes, backup)
+        .start_job_with(&title, changes, backup, pictures)
         .await
         .map_err(|e| e.to_string())
 }
@@ -1961,6 +2008,12 @@ fn main() {
             core_status,
             sites_list,
             site_icon,
+            pictures_of,
+            picture,
+            pictures_browser,
+            pictures_seen,
+            pictures_delete,
+            picture_open_page,
             package_icon,
             package_icons,
             groups_list,
@@ -2150,12 +2203,17 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("WP Sites HQ couldn't open its window")
-        .run(|_app, _event| {
+        .run(|app, event| match event {
+            // However the app closes, the browser that takes pictures goes with it.
+            tauri::RunEvent::Exit => {
+                if let Ok(core) = self::core(&app.state::<AppCore>()) {
+                    core.end_pictures();
+                }
+            }
             // macOS starts no second copy: opening the app again says so here.
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = _event {
-                show_window(_app);
-            }
+            tauri::RunEvent::Reopen { .. } => show_window(app),
+            _ => {}
         });
 }
 

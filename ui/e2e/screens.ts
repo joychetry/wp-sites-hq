@@ -158,6 +158,21 @@ const queuedJob = async (page: Page) => {
 };
 const rulesCard = (page: Page) => nav("Settings")(page).then(() => page.getByRole("button", { name: "Save the update rules" }).scrollIntoViewIfNeeded());
 
+/** The job whose pictures have one of each, from its alert, then the comparison of one site. */
+const shotsJob = async (page: Page) => {
+  await alerts(page);
+  await page.getByRole("button", { name: /^Look at the pictures/ }).click();
+  await page.getByRole("heading", { name: "Before and after" }).waitFor();
+};
+const compare = (site: string, view?: string, tab?: string) => async (page: Page) => {
+  await shotsJob(page);
+  await page.getByRole("button", { name: `Compare: ${site}` }).click();
+  if (tab) await page.getByRole("tab", { name: tab }).click();
+  if (view) await page.getByRole("button", { name: view, exact: true }).click();
+  await page.locator(".cmp img").first().waitFor();
+};
+const shotsCard = (page: Page) => nav("Settings")(page).then(() => page.getByRole("button", { name: "Delete the pictures" }).scrollIntoViewIfNeeded());
+
 /** Add a site fails, and Find out why opens the connection check over it. */
 const findOut = async (page: Page) => {
   await nav("Sites")(page);
@@ -1134,6 +1149,27 @@ export const SCREENS: Screen[] = [
       await page.getByRole("button", { name: "Show this site" }).scrollIntoViewIfNeeded();
     },
   },
+  { name: "shots-review", open: (page) => review(page).then(() => page.getByRole("switch", { name: "Take pictures before and after" }).scrollIntoViewIfNeeded()) },
+  { name: "shots-review-none", fixture: "shots-none", open: (page) => review(page).then(() => page.getByRole("switch", { name: "Take pictures before and after" }).scrollIntoViewIfNeeded()) },
+  { name: "shots-running", fixture: "shots-running", open: (page) => page.getByRole("button", { name: "See what happened" }).click().then(() => page.getByText("Taking pictures…").first().scrollIntoViewIfNeeded()) },
+  { name: "shots-job", fixture: "shots", open: (page) => shotsJob(page).then(() => page.getByRole("button", { name: "Compare: Portfolio" }).scrollIntoViewIfNeeded()) },
+  { name: "shots-side", fixture: "shots", open: compare("MC A") },
+  { name: "shots-slide", fixture: "shots", open: compare("MC A", "Slide") },
+  { name: "shots-changes", fixture: "shots", open: compare("Corner Bakery", "Changes") },
+  { name: "shots-one", fixture: "shots", open: compare("MC A", undefined, "/checkout/") },
+  { name: "shots-put-back", fixture: "shots", open: (page) => compare("MC A")(page).then(() => page.getByRole("button", { name: "Put 10.2.0 back" }).click()) },
+  {
+    name: "shots-gone",
+    fixture: "shots-gone",
+    open: async (page) => {
+      await page.getByRole("button", { name: "See what happened" }).click();
+      await page.getByRole("button", { name: "Compare: MC A" }).click();
+      await page.getByText(/deleted after 30 days/).waitFor();
+    },
+  },
+  { name: "shots-settings", open: shotsCard },
+  { name: "shots-settings-none", fixture: "shots-none", open: shotsCard },
+  { name: "shots-settings-delete", open: (page) => shotsCard(page).then(() => page.getByRole("button", { name: "Delete the pictures" }).click()) },
   { name: "closed-halfway", fixture: "closed", open: (page) => page.getByRole("button", { name: "See what happened" }).waitFor() },
   { name: "closed-halfway-job", fixture: "closed", open: (page) => page.getByRole("button", { name: "See what happened" }).click() },
   { name: "plugins", open: nav("Plugins") },

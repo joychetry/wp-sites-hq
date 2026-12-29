@@ -341,7 +341,7 @@ test("Security: WordPress itself on hold has no update button on its card", () =
   expect(screen.queryByRole("button", { name: /security update/ })).toBeNull();
 });
 
-const SETTINGS: AppSettings = { report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true }, ...NO_RULES };
+const SETTINGS: AppSettings = { report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true, looks: true }, ...NO_RULES };
 const settings = (over: Partial<React.ComponentProps<typeof Settings>> = {}) => render(<Settings theme="system" setTheme={() => {}} density="comfortable" setDensity={() => {}} onReports={() => {}} onCheck={() => {}} {...over} />);
 
 test("Settings: the rules are saved together, and only when they make sense", async () => {

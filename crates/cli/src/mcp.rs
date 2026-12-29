@@ -161,7 +161,31 @@ fn plan_summary(p: &Value) -> Value {
             out
         })
         .collect();
-    json!({ "plan_id": p["id"], "title": p["title"], "state": state, "changes": changes })
+    let mut out =
+        json!({ "plan_id": p["id"], "title": p["title"], "state": state, "changes": changes });
+    // How the pages look by the pictures from before and after. The pictures stay with the person.
+    let looks: Vec<Value> = p["looks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|l| {
+            let site = items().find(|i| i["site_id"] == l["site_id"])?;
+            let words = match l["looks"].as_str()? {
+                "same" => "Looks the same",
+                "small" => "Small changes",
+                _ => "Looks different",
+            };
+            let mut out = json!({ "site": site["site_name"], "looks": words });
+            if let Some(n @ 1..) = l["not_compared"].as_i64() {
+                out["pages_not_compared"] = json!(n);
+            }
+            Some(out)
+        })
+        .collect();
+    if !looks.is_empty() {
+        out["looks"] = json!(looks);
+    }
+    out
 }
 
 fn text_result(v: Value, is_error: bool) -> Value {
@@ -319,6 +343,21 @@ where
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn an_ai_app_hears_how_sites_look_in_words_only() {
+        let plan = json!({
+            "id": 9, "title": "Update", "confirmed_at": 1, "finished_at": 2,
+            "items": [{ "site_id": 1, "site_name": "Bakery", "state": "done" }, { "site_id": 2, "site_name": "Yoga", "state": "done" }],
+            "looks": [{ "site_id": 1, "looks": "different" }, { "site_id": 2, "looks": "same", "not_compared": 2 }, { "site_id": 3, "looks": "same" }],
+        });
+        assert_eq!(
+            plan_summary(&plan)["looks"],
+            json!([{ "site": "Bakery", "looks": "Looks different" }, { "site": "Yoga", "looks": "Looks the same", "pages_not_compared": 2 }])
+        );
+        let without = json!({ "id": 9, "title": "Update", "items": [] });
+        assert!(plan_summary(&without).get("looks").is_none());
+    }
 
     #[tokio::test]
     async fn tools_reach_the_socket_as_an_agent_and_none_confirms() {

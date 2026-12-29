@@ -348,7 +348,7 @@ async fn over(core: &Core, job: i64) -> Job {
 impl Setup {
     async fn updates(&self, core: &Arc<Core>, first: Option<First>) -> (ItemState, String, bool) {
         let was = self.site.state().plugins.clone();
-        let job = core.start_job_backed("Test", update(self.id), first);
+        let job = core.start_job_with("Test", update(self.id), first, None);
         let mut job = over(core, job.await.unwrap().id).await;
         // So that there is something to update the next time.
         self.site.state().plugins = was;
@@ -538,7 +538,7 @@ async fn never_more_than_two_at_once_and_none_twice() {
     core.back_up(s.id).unwrap();
     let changes: Vec<Change> = all.iter().flat_map(|(_, id)| update(*id)).collect();
     let job = core
-        .start_job_backed("All", changes, Some(First::Always))
+        .start_job_with("All", changes, Some(First::Always), None)
         .await
         .unwrap();
     let job = over(&core, job.id).await;

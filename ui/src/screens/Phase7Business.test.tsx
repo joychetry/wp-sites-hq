@@ -169,7 +169,7 @@ test("WP Sites HQ checks for a new version on request and installs only on a cli
   const status = (found: object | null) => ({ current: "0.1.0", checked_at: 1761696000, found, ready: false, progress: null as number[] | null });
   let now = status(null);
   const calls = core({
-    app_settings_get: () => ({ report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true }, ...NO_RULES }),
+    app_settings_get: () => ({ report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true, looks: true }, ...NO_RULES }),
     app_update_status: () => now,
     app_update_check: () => now,
     app_update_install: () => Promise.reject("Couldn't install the new version: offline. This version keeps working."),
@@ -200,7 +200,7 @@ test("WP Sites HQ checks for a new version on request and installs only on a cli
 test("installing updates automatically is off until switched on, then saved and the download starts", async () => {
   let saved: Record<string, unknown> | null = null;
   const calls = core({
-    app_settings_get: () => ({ report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true }, ...NO_RULES }),
+    app_settings_get: () => ({ report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true, looks: true }, ...NO_RULES }),
     app_settings_save: (a) => (saved = a.settings as Record<string, unknown>),
     app_update_status: () => ({ current: "0.1.0", checked_at: null, found: null, ready: false, progress: null }),
     app_update_check: () => ({ current: "0.1.0", checked_at: 1, found: null, ready: false, progress: null }),
