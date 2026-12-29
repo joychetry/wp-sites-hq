@@ -11,17 +11,18 @@
 .card .rp-list td { height: 64px; }
 [data-density="compact"] .card .rp-list td { height: 52px; }
 .rp-past .name { max-width: 100%; }
-.rp-list col.c-act-lg { width: 16.5rem; }
-.rp-list:not(.rp-past) col.c-text { width: 12.5rem; }
-.rp-list col.c-wide { width: 12rem; }
+/* .t before each name: base.css comes after this file, so an equal rule there would win. */
+.t.rp-list:not(.rp-past, .rr-list) col.c-act-lg { width: 18.5rem; }
+.t.rp-list:not(.rp-past) col.c-text { width: 12.5rem; }
+.t.rp-list col.c-wide { width: 12rem; }
 .rp-sent { display: block; color: var(--text-3); font-size: var(--fs-xs); }
-.rr-list col.c-wide { width: 14rem; }
-.rr-list col.c-act-lg { width: 17rem; }
+.t.rr-list col.c-wide { width: 14rem; }
+.t.rr-list col.c-act-lg { width: 17rem; }
 .rr-list td { vertical-align: middle; }
 .rr-what { display: grid; gap: 2px; padding: var(--sp-2) 0; white-space: normal; overflow-wrap: anywhere; }
 .rr-what .st { white-space: normal; align-items: start; }
 .rr-what .st svg { margin-top: 3px; flex: none; }
-@media (max-width: 1100px) { .rr-list col.c-wide { width: 11rem; } .rr-list col.c-act-lg { width: 15.5rem; } .rr-list .rowacts:has(> :nth-child(3)) { flex-wrap: wrap; padding-block: var(--sp-1); } }
+@media (max-width: 1100px) { .t.rr-list col.c-wide { width: 11rem; } .t.rr-list col.c-act-lg { width: 15.5rem; } .rr-list .rowacts:has(> :nth-child(3)) { flex-wrap: wrap; padding-block: var(--sp-1); } }
 .rr-what small { color: var(--text-3); font-size: var(--fs-xs); }
 .rr-form { display: grid; gap: var(--sp-4); align-content: start; }
 .rr-form > *, .rr-mail > * { margin: 0; }
@@ -120,10 +121,10 @@
   .page.with-side.rp-edit > .insp { overflow: hidden; width: 272px; max-height: 100%; }
 }
 @media (max-width: 1100px) {
-  .rp-past col:nth-child(2) { width: 8.25rem; }
-  .rp-past col:nth-child(3) { width: 4.5rem; }
-  .rp-past col.c-wide { width: 11.5rem; }
-  .rp-past col.c-act-lg { width: 11rem; }
+  .t.rp-past col:nth-child(2) { width: 8.25rem; }
+  .t.rp-past col:nth-child(3) { width: 4.5rem; }
+  .t.rp-past col.c-wide { width: 11.5rem; }
+  .t.rp-past col.c-act-lg { width: 11rem; }
   .rp-scroll { padding: var(--sp-4); }
   .rp-in { padding-inline: var(--sp-4); }
   .rp-first > div:first-child { padding: var(--sp-6); }

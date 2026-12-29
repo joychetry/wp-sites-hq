@@ -107,7 +107,9 @@ All notable changes to WP Sites HQ. The format follows
 - In a dialog, Enter in a text box is its main button. Escape asks before it throws away what you typed in a client, a cost, a user, a report, an entry for several sites or a place for alerts, and goes back from the review of an entry for several sites.
 - With the keyboard, focus could fall out of a dialog when its content changed, leave Alerts with Tab, or be nowhere after a dialog closed.
 - In windows between 900 and 1300 pixels wide, tables squeezed the name to a few letters. The columns a person needs least give way now.
-- Long names, addresses, versions and amounts ran out of their cards on Security, Updates, Clients, Backups and Reports.
+- Long names, addresses, versions and amounts ran out of their cards on Security, Updates, Clients, Backups, Reports and Themes, and on AI they pushed the switches of Agent access out of sight.
+- On Reports, buttons lay over the column beside them.
+- At 200% zoom, Plugins with many sites and Updates with long names scrolled the whole page sideways, and in the first steps a button touched the text above it.
 - The activity list on AI was laid out wrongly after the first steps had been open.
 - `wpshq doctor` no longer changes the database of an older version that may be running.
 - A report on a shop is made when the month before can't be compared. It failed with "The report couldn't be laid out".

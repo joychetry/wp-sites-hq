@@ -112,7 +112,6 @@ function OnSites({ sites, onApprovals }: { sites: Site[]; onApprovals?: () => vo
               }}
             >
               Open Classic Monks
-              <Glyph name="arrow" />
             </Button>
           </div>
         )}

@@ -428,7 +428,9 @@ test("Tab stays inside the Add a user sheet, and Esc gives focus back", async ({
 
 test.describe("200% zoom", () => {
   test.use({ viewport: { width: 720, height: 450 }, deviceScaleFactor: 2 });
-  for (const name of ["overview", "sites", "settings", "add-site", "updates", "plugins", "updates-plan", "install", "content", "content-editor", "content-classic", "content-acf", "media", "users", "users-add", "comments", "classic-monks", "classic-monks-settings", "classic-monks-search", "classic-monks-activity", "classic-monks-approvals", "ai", "ai-access", "ai-activity", "ai-connect", "security", "updates-progress", "monitoring", "content-history", "content-bulk", "publish-many", "clients", "client-edit", "cost-add", "settings-exported", "install-zip", "install-bundle-edit", "palette-search", "store", "store-change", "classic-monks-reports", "reports", "reports-past", "reports-no-clients", "reports-preview", "reports-words", "reports-branding", "reports-partly", "settings-search-console"]) {
+  for (const name of ["overview", "sites", "settings", "add-site", "updates", "plugins", "updates-plan", "install", "content", "content-editor", "content-classic", "content-acf", "media", "users", "users-add", "comments", "classic-monks", "classic-monks-settings", "classic-monks-search", "classic-monks-activity", "classic-monks-approvals", "ai", "ai-access", "ai-activity", "ai-connect", "security", "updates-progress", "monitoring", "content-history", "content-bulk", "publish-many", "clients", "client-edit", "cost-add", "settings-exported", "install-zip", "install-bundle-edit", "palette-search", "store", "store-change", "classic-monks-reports", "reports", "reports-past", "reports-no-clients", "reports-preview", "reports-words", "reports-branding", "reports-partly", "settings-search-console", "rules-plugins",
+    // Every page with 0 to 300 sites, long names, Basic mode and signed out.
+    ...SCREENS.map((s) => s.name).filter((n) => /^(fleet\d+|long|first|basic|signed-out)-/.test(n))]) {
     test(`${name} loses nothing sideways`, async ({ page }) => {
       await show(page, SCREENS.find((s) => s.name === name)!, "light");
       const wide = await page.evaluate(() => document.documentElement.scrollWidth);
@@ -478,9 +480,9 @@ test.describe("between a small window and a wide one", () => {
   }
 
   // The longest names, addresses, errors and amounts: words may be shortened, and never run out of their card, cell or button.
-  for (const s of SCREENS.filter((s) => s.name.startsWith("long-") || ["reports-reading", "ai-activity"].includes(s.name))) {
-    test(`${s.name} keeps its words in their boxes at 960`, async ({ page }) => {
-      await page.setViewportSize({ width: 960, height: 700 });
+  for (const width of [960, 1440]) for (const s of SCREENS.filter((s) => s.name.startsWith("long-") || ["reports-reading", "ai-activity", "first-reports", "rep-review", "reports-past"].includes(s.name))) {
+    test(`${s.name} keeps its words in their boxes at ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 700 });
       await show(page, s, "light");
       const out = await page.locator("#content").evaluate((root) => {
         const bad: string[] = [];
@@ -499,6 +501,8 @@ test.describe("between a small window and a wide one", () => {
           const [w, b] = [r.getBoundingClientRect(), box.getBoundingClientRect()];
           if (w.right > b.right + 1 || w.left < b.left - 1) bad.push(`${box.tagName}.${box.className}: ${e.textContent!.trim().slice(0, 60)}`);
         }
+        for (const p of root.querySelectorAll(".insp")) if (p.scrollWidth > p.clientWidth) bad.push("the side panel scrolls sideways");
+        for (const b of root.querySelectorAll("td .btn")) if (b.getBoundingClientRect().left < b.closest("td")!.getBoundingClientRect().left - 1) bad.push(`button over the next cell: ${b.textContent}`);
         return bad;
       });
       expect(out).toEqual([]);
@@ -700,6 +704,14 @@ test.describe("first steps", () => {
       for (const s of FIRST) {
         await show(page, s, "light");
         expect(await page.evaluate(() => document.documentElement.scrollWidth), s.name).toBeLessThanOrEqual(640);
+        // The theme switch stays beside the logo, and a button never touches the words above it.
+        const [bar, lead] = await page.evaluate(() => {
+          const box = (q: string) => document.querySelector(q)?.getBoundingClientRect();
+          const [steps, themes, words, act] = [".ob-top .jobsteps", ".ob-top > :last-child", ".fd-lead .ob-lead", ".fd-lead .btn"].map(box);
+          return [steps && themes ? steps.top - themes.bottom : 0, words && act ? act.top - words.bottom : 8];
+        });
+        expect.soft(bar, s.name).toBeGreaterThanOrEqual(0);
+        expect.soft(lead, s.name).toBeGreaterThanOrEqual(8);
         const buttons = page.locator(".ob-main button:visible, .ob-foot button:visible, .wel button:visible");
         for (const b of await buttons.all()) {
           await b.scrollIntoViewIfNeeded();

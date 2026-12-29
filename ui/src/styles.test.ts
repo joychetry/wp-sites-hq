@@ -118,6 +118,11 @@ describe("table system", () => {
   const SPEC = /^c-(tick|fill|status|version|date|num|text|wide|act|act-lg)$/;
   const tables = tsx.flatMap(([f, s]) => [...s.matchAll(/<table\b[^>]*className="t\b[\s\S]*?<\/table>/g)].map((m) => [f, m[0]] as const));
 
+  it("a page's own column width wins over the shared one, which is loaded later", () => {
+    const weak = files.filter((f) => f.startsWith("screens/")).flatMap((f) => [...css[f].matchAll(/(?:^|[,{}])\s*(\.[\w-]+ col\.c-[\w-]+)/gm)].map((m) => `${f}: ${m[1]}`));
+    expect(weak).toEqual([]);
+  });
+
   it("finds the tables", () => expect(tables.length).toBeGreaterThan(10));
 
   it.each(tables.map(([f, t], i) => [`${f} #${i}`, t]))("%s has a name and the column spec", (_, t) => {

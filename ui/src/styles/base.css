@@ -757,7 +757,7 @@ fieldset.field legend { font-size: var(--fs-sm); color: var(--text); font-weight
   /* A table keeps room for its names and grows past the card, which then scrolls sideways (clip would cut it off). */
   table.t { width: max-content; min-width: 100%; }
   .t col.c-fill { width: 12rem; }
-  :has(> table.t) { overflow-x: auto; }
+  :has(> table.t) { overflow-x: auto; position: relative; }
 }
 
 /* Security and Monitoring: titled tables on one page */

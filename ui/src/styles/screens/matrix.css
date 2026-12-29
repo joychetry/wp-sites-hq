@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Plugins and Themes (screens/Matrix.tsx, boards 04 and 05): one row per plugin or theme, one column per site. */
 .mx .chip .chev { width: 14px; height: 14px; }
-.mx-box { overflow-x: auto; }
+.mx-box { overflow-x: auto; position: relative; }
 /* Fixed layout: the name column (c-fill) keeps at least 14rem, the site columns (c-text) are equal, and past that the box scrolls. */
 .mx .mx-t { min-width: calc(14rem + var(--sites, 1) * 10rem); }
 .mx .mx-t th[scope="col"]:first-child { position: sticky; left: 0; z-index: 3; }
@@ -67,7 +67,7 @@
 .mx-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--pad); border-top: 1px solid var(--line); }
 .mx-list li:first-child { border-top: 0; }
 .mx-list li > span:nth-child(2) { display: grid; gap: 2px; min-width: 0; }
-.mx-list b { font-weight: 600; }
+.mx-list b { font-weight: 600; overflow-wrap: anywhere; }
 .mx-list li > span:nth-child(2) span { font-size: var(--fs-sm); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Update ready: the update cell's tint and ink, with the download mark. */
 .mx .st.pill.up { background: var(--tint); color: var(--brand-text); }

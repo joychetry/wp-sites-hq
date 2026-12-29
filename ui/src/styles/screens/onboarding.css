@@ -164,7 +164,8 @@ ol.how li .row .link { margin-top: var(--sp-2); }
 }
 @media (max-width: 900px) {
   .ob, .wel { height: auto; min-height: 100vh; } .wel, .ad-grid, .rd, .kw, .my, .fd-lead, .way .fields-in { grid-template-columns: minmax(0, 1fr); }
-  .wel-r { min-height: 320px; } .ob-top { flex-wrap: wrap; padding-block: var(--sp-3); } .my-p { min-height: 520px; margin: 0; }
+  .wel-r { min-height: 320px; } .ob-top { flex-wrap: wrap; padding-block: var(--sp-3); } .ob-top .jobsteps { order: 1; width: 100%; margin: 0; } .ob-top > :last-child { margin-left: auto; }
+  .fd-lead { row-gap: var(--sp-3); justify-items: start; } .my-p { min-height: 520px; margin: 0; }
 }
 
 /* The picture of the app on Welcome */
