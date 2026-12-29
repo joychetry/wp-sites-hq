@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ctrl K / Cmd K: every action and page, and what is on your sites, by typing.
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { giveBack } from "./Sheet";
 import { Glyph, Kbd, type GlyphName } from "./ui";
 import { SiteTile } from "./SiteTile";
 import { PkgTile, type Pkg } from "./PkgTile";
@@ -133,7 +134,7 @@ export function Palette({ commands, onClose, sites, inventory, onLocal, onPost }
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
     input.current?.focus();
-    return () => opener?.focus?.();
+    return () => giveBack(opener);
   }, []);
   useEffect(() => setActive(0), [term]);
   // Arrows can move past the bottom of the list: keep the chosen row in sight.

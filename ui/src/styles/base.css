@@ -345,7 +345,7 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; table-layou
 .fixes, .feed { list-style: none; margin: 0; padding: 0; }
 .fix { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 14px 20px; border-top: 1px solid var(--line); }
 .fix:first-child { border-top: 0; }
-.fix > div { display: grid; gap: 2px; min-width: 0; }
+.fix > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .fix b { font-weight: 600; }
 .fix span:not(.tile) { font-size: var(--fs-sm); color: var(--text-2); }
 .fixes:not(:empty) + .quiet { border-top: 1px solid var(--line); }

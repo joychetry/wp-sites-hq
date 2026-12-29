@@ -103,6 +103,9 @@ All notable changes to WP Sites HQ. The format follows
 ### Fixes
 - When no site could be read, Updates said that everything was up to date and Comments that none are waiting. They now say they can't be read, and why.
 - Security offered an update for a site you aren't signed in to. It now asks you to sign in first.
+- Enter after typing the site's name started a restore. Only the red button does now.
+- In a dialog, Enter in a text box is its main button. Escape asks before it throws away what you typed in a client, a cost, a user, a report, an entry for several sites or a place for alerts, and goes back from the review of an entry for several sites.
+- With the keyboard, focus could fall out of a dialog when its content changed, leave Alerts with Tab, or be nowhere after a dialog closed.
 - In windows between 900 and 1300 pixels wide, tables squeezed the name to a few letters. The columns a person needs least give way now.
 - Long names, addresses, versions and amounts ran out of their cards on Security, Updates, Clients, Backups and Reports.
 - The activity list on AI was laid out wrongly after the first steps had been open.

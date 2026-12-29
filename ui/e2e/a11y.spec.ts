@@ -836,3 +836,84 @@ test("a restore by hand by keyboard: the file, the login, and nothing is restore
   await expect(dialog.getByText("You typed its login in.")).toBeVisible();
   expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
 });
+
+// Every dialog, sheet and question the screens above open, from the keyboard alone.
+test.describe("dialogs from the keyboard", () => {
+  // The page of a fixture opens no dialog of its own.
+  for (const s of SCREENS.filter((s) => !/^(fleet12|fleet300|first|signed-out|basic|long)-/.test(s.name))) {
+    test(`${s.name}: focus goes in, stays in, is seen, and comes back out`, async ({ page }) => {
+      await show(page, s, "light");
+      const open = page.locator('[aria-modal="true"]');
+      const n = await open.count();
+      test.skip(n === 0, "no dialog on this screen");
+      const at = () =>
+        page.evaluate(() => {
+          const e = document.activeElement as HTMLElement;
+          const top = [...document.querySelectorAll('[aria-modal="true"]')].pop()!;
+          const ring = (x: Element | null) => {
+            const c = x && getComputedStyle(x);
+            return !!c && ((c.outlineStyle !== "none" && parseFloat(c.outlineWidth) > 0) || c.boxShadow !== "none");
+          };
+          // A drawn control may put its ring on the box around the real one. The palette's field is its only stop.
+          return { name: `${e.tagName} ${e.getAttribute("aria-label") ?? e.textContent?.slice(0, 40)}`, inside: top.contains(e), seen: ring(e) || ring(e.parentElement) || ring(e.nextElementSibling?.querySelector("i") ?? null) || e.getAttribute("aria-controls") === "pal-list" };
+        });
+      expect((await at()).inside, "focus starts inside").toBe(true);
+      const stops = new Set<string>();
+      for (const key of ["Tab", "Shift+Tab"])
+        for (let i = 0; i < 12; i++) {
+          await page.keyboard.press(key);
+          const a = await at();
+          expect(a.inside, `${key} leaves for ${a.name}`).toBe(true);
+          expect(a.seen, `no focus ring on ${a.name}`).toBe(true);
+          stops.add(a.name);
+        }
+      expect(stops.size).toBeGreaterThan(0);
+      // What Enter does in a field is never the dangerous one.
+      expect(await open.last().locator("form").evaluateAll((forms) => forms.filter((f) => f.querySelector('button.danger:not([type="button"])')).length)).toBe(0);
+      // Escape leaves the dialog on top, and only that one. A filled search box is emptied first, and typed words are asked about.
+      const top = await open.last().elementHandle();
+      const gone = () => top!.evaluate((e) => !e.isConnected || !e.checkVisibility());
+      for (let i = 0; i < 2 && !(await gone()); i++) {
+        await page.keyboard.press("Escape");
+        const ask = page.getByRole("dialog", { name: "Close without saving?" });
+        if (await ask.count()) await ask.getByRole("button", { name: "Close without saving" }).click();
+      }
+      expect(await gone(), "Escape closes it").toBe(true);
+      expect(await open.count(), "only the top one closes").toBeGreaterThanOrEqual(n - 1);
+      expect(await page.evaluate(() => document.activeElement !== document.body), "focus has a place after").toBe(true);
+    });
+  }
+
+  // Where typing takes a while, Escape asks before it is thrown away, and the text is still there after.
+  for (const [name, field] of [["client-edit", "Notes"], ["cost-add", "Name"], ["channels-email", "From"], ["users-add", "Username"], ["rep-schedule", "Subject"], ["publish-many", "Title"], ["rep-look", "Subject"], ["settings-search-console", "Client ID"]]) {
+    test(`${name}: Escape asks before typed words are lost`, async ({ page }) => {
+      await show(page, SCREENS.find((s) => s.name === name)!, "light");
+      const box = page.getByRole("dialog").getByLabel(field).first();
+      await box.pressSequentially("words");
+      const was = await box.inputValue();
+      await page.keyboard.press("Escape");
+      const ask = page.getByRole("dialog", { name: "Close without saving?" });
+      await expect(ask.getByRole("button", { name: "Keep editing" })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(ask).toHaveCount(0);
+      await expect(box).toBeFocused();
+      expect(await box.inputValue()).toBe(was);
+      await page.keyboard.press("Escape");
+      await ask.getByRole("button", { name: "Close without saving" }).press("Enter");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    });
+  }
+
+  test("Enter in a text box of a dialog is its main button, and never a dangerous one", async ({ page }) => {
+    await show(page, SCREENS.find((s) => s.name === "client-edit")!, "light");
+    await page.getByRole("dialog").getByLabel("Name").press("Enter");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    // The name is right, so only the dangerous button is left to press.
+    await show(page, SCREENS.find((s) => s.name === "restore-name")!, "light");
+    const box = page.getByRole("dialog").getByRole("textbox").last();
+    await box.fill("Corner Bakery");
+    await expect(page.getByRole("dialog").locator(".btn.danger")).toBeEnabled();
+    await box.press("Enter");
+    await expect(page.getByRole("dialog").locator(".btn.danger")).toBeVisible();
+  });
+});

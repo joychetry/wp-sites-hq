@@ -256,7 +256,7 @@ test("a list of sites is shown as addresses and names only, and adding it says w
   await start("ob-at-found");
   await heading(/known vulnerability/);
   await press("Import them from a file");
-  const dialog = await screen.findByRole("dialog", { name: "Import sites" });
+  const dialog = await screen.findByRole("dialog", { name: "Import a list of sites" });
   const pick = (name: string, text: string) => {
     const f = new File([text], name, { type: "text/csv" });
     // jsdom's File has no text().

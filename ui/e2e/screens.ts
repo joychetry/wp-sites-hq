@@ -873,6 +873,55 @@ export const SCREENS: Screen[] = [
     },
   },
   {
+    name: "users-role",
+    open: async (page) => {
+      await nav("Users")(page);
+      await page.getByRole("button", { name: "Change role for Sam Okafor on MC A" }).click();
+      await page.getByRole("dialog", { name: /role$/ }).waitFor();
+    },
+  },
+  {
+    name: "classic-monks-leave",
+    open: async (page) => {
+      await SCREENS.find((s) => s.name === "classic-monks-settings")!.open!(page);
+      await nav("Updates")(page);
+      await page.getByRole("dialog", { name: "Leave without saving?" }).waitFor();
+    },
+  },
+  {
+    name: "client-delete",
+    open: async (page) => {
+      await SCREENS.find((s) => s.name === "client-edit")!.open!(page);
+      await page.getByRole("button", { name: "Delete the client" }).click();
+    },
+  },
+  {
+    name: "client-close",
+    open: async (page) => {
+      await SCREENS.find((s) => s.name === "client-edit")!.open!(page);
+      await page.getByRole("dialog").getByLabel("Name").fill("Corner Bakery and Café");
+      await page.keyboard.press("Escape");
+      await page.getByRole("dialog", { name: "Close without saving?" }).waitFor();
+    },
+  },
+  {
+    name: "import-sites",
+    open: async (page) => {
+      await palette(page);
+      await page.keyboard.type("import csv");
+      await page.keyboard.press("Enter");
+      await page.getByRole("dialog", { name: "Import a list of sites" }).waitFor();
+    },
+  },
+  {
+    name: "palette-settings",
+    open: async (page) => {
+      await palette(page);
+      await page.keyboard.type("dark mode");
+      await page.getByRole("option", { name: /^Look/ }).waitFor();
+    },
+  },
+  {
     name: "users-delete",
     open: async (page) => {
       await nav("Users")(page);

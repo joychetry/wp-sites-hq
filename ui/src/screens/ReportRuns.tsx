@@ -350,6 +350,7 @@ export function ReviewSheet({ run, onClose, onChange, onSettings }: { run: Repor
   const word = before ? "Send again to" : "Send to";
   return (
     <Sheet
+      asks
       title={`${run.client}, ${monthOf(run.month)}`}
       intro="These are the pages of the file that is sent."
       onClose={onClose}
@@ -506,6 +507,7 @@ function ScheduleForm({ s, channels, failed, onRetry, onClose, onSettings }: { s
   const ok = mailOk(mail) && !unknownWord(mail.subject) && !unknownWord(mail.message);
   return (
     <Sheet
+      asks
       title={`Report for ${s.client}`}
       intro={scheduleWords(s) && `Now: ${scheduleWords(s)}.`}
       onClose={onClose}

@@ -255,6 +255,7 @@ function DataSources({ s, setS, gsc, setGsc, busy, google, connectGoogle, run, s
       </div>
       {setup && (
         <Sheet
+          asks
           dialog
           title="Google Search Console"
           icon={

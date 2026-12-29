@@ -853,7 +853,7 @@ let SECURITY: SecurityReport[] =
           vulnerabilities: [],
           abandoned: [{ id: "hello-dolly/hello.php", name: "Hello Dolly", version: "1.7.2", last_updated: null, closed: true, reason: "author-request" }],
           checksums: null,
-          notes: ["Checksums need the WP Sites HQ plugin, Classic Monks or Classic Monks Pro on the site."],
+          notes: ["Comparing files with WordPress.org needs the WP Sites HQ plugin, Classic Monks or Classic Monks Pro on the site."],
         },
         { site_id: 6, checked_at: now - 2 * 3600, vulnerabilities: [], abandoned: [], checksums: { checked: 3, not_verifiable: [], changed: [] }, notes: [] },
       ];

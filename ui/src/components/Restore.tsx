@@ -157,7 +157,8 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
           className="rs"
           onSubmit={(e) => {
             e.preventDefault();
-            if (right && !busy) go();
+            // Enter never starts a restore: that takes a press of the red button.
+            if (byHand && right && !busy) go();
           }}
         >
           <label className="field">

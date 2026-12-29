@@ -349,7 +349,8 @@ export function JobSheet({ state, inventory, sites = [], onShowOld, onClose, onB
               ? `${plural(chosen.length, "change")} on ${chosen[0].site}. They run one after another.`
               : `${plural(chosen.length, "change")} on ${plural(siteCount, "site")}. Each site's changes run one after another. Sites run side by side.`
       }
-      onClose={onClose}
+      // The form is still open under this: Esc goes back to it with everything typed.
+      onClose={backProp ? () => (onClose(), backProp()) : onClose}
       footer={
         <>
           {step === "confirm" && fromPlan && (state.start === "plan" || onBack) && (

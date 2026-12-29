@@ -269,6 +269,7 @@ function Form({ of, onClose, onSaved }: { of: Channel | ChannelKind; onClose: ()
   const box = { className: "input", spellCheck: false, autoComplete: "off", autoCapitalize: "none" } as const;
   return (
     <Sheet
+      asks
       dialog
       title={was ? `Edit ${was.name}` : mail ? "Alerts by email" : `Alerts in ${service}`}
       icon={

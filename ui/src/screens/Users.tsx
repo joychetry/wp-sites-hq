@@ -312,6 +312,7 @@ function AddUser({ sites, onClose, onDone }: { sites: Site[] } & SheetProps) {
 
   return (
     <Sheet
+      asks
       title="Add a user"
       intro="Nobody sees their password. They set their own."
       onClose={onClose}

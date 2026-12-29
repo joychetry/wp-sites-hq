@@ -146,6 +146,9 @@ test("nothing starts without the site's own name", async () => {
   expect(go).toBeDisabled();
   expect(calls("restore_start")).toEqual([]);
   fireEvent.change(name, { target: { value: "Shop" } });
+  // Enter after the name isn't a press of the red button.
+  fireEvent.submit(name.closest("form")!);
+  expect(calls("restore_start")).toEqual([]);
   fireEvent.click(go);
   await waitFor(() => expect(calls("restore_start")).toEqual([{ id: 5, what: "everything", config: false, name: "Shop", byHand: false }]));
   await now([restore({ step: "look", busy: busy("look", { total: 0 }) })]);

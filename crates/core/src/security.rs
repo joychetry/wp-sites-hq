@@ -700,13 +700,15 @@ impl Core {
     ) -> Option<Checksums> {
         if site.mode == Mode::Basic {
             notes.push(
-                "Checksums need the WP Sites HQ plugin, Classic Monks or Classic Monks Pro on the site."
+                "Comparing files with WordPress.org needs the WP Sites HQ plugin, Classic Monks or Classic Monks Pro on the site."
                     .into(),
             );
             return None;
         }
         if !has_tool(site, "verify-core-checksums") {
-            notes.push("Checksums need Classic Monks Pro on the site.".into());
+            notes.push(
+                "Comparing files with WordPress.org needs Classic Monks Pro on the site.".into(),
+            );
             return None;
         }
         let mut sums = Checksums::default();
@@ -1155,10 +1157,9 @@ mod tests {
         let s = core.sign_in_again_oauth(s.id, browser).await.unwrap();
         let r = core.scan_security(s.id).await.unwrap();
         assert!(r.checksums.is_none());
-        assert!(
-            r.notes
-                .contains(&"Checksums need Classic Monks Pro on the site.".to_string())
-        );
+        assert!(r.notes.contains(
+            &"Comparing files with WordPress.org needs Classic Monks Pro on the site.".to_string()
+        ));
     }
 
     #[tokio::test]

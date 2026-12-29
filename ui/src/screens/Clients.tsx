@@ -449,7 +449,7 @@ function ClientSheet({ client, sites, schedules, onSettings, onClose, onDone }: 
   );
 
   return (
-    <Sheet title={isNew ? "Add a client" : `Edit ${client.name}`} onClose={onClose} footer={footer}>
+    <Sheet asks title={isNew ? "Add a client" : `Edit ${client.name}`} onClose={onClose} footer={footer}>
       {error && (
         <p className="alert danger" role="alert">
           {error}
@@ -559,7 +559,7 @@ function CostSheet({ cost, sites, clients, currencies, onClose, onDone }: { cost
   );
 
   return (
-    <Sheet title={isNew ? "Add a cost or charge" : `Edit ${cost.label}`} onClose={onClose} footer={footer}>
+    <Sheet asks title={isNew ? "Add a cost or charge" : `Edit ${cost.label}`} onClose={onClose} footer={footer}>
       {error && (
         <p className="alert danger" role="alert">
           {error}
