@@ -69,6 +69,8 @@ It finds the browser as the app does, takes pictures of pages it serves itself o
 prints the browser, its version and the times. It takes about a minute, and fails when there is no browser.
 Every night CI runs it with the Chrome of GitHub's machines, on the three systems.
 
+Changed a query, a list or how sites are checked? [docs/speed.md](docs/speed.md) has a made-up fleet of 300 sites to measure it with.
+
 The core keeps at least 80% test coverage
 (`cargo llvm-cov -p monks-core --summary-only`).
 

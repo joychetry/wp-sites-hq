@@ -1221,6 +1221,7 @@ mod tests {
         let day = || core.monitors().unwrap()[0].uptime_day.unwrap();
         let kept = day();
         for ((_, at), _) in core.shares.lock().unwrap().values_mut() {
+            assert!(*at > 0, "it was counted for a time");
             *at -= 1;
         }
         assert!(day() > kept, "{kept}, {}", day());

@@ -10,6 +10,9 @@ Honest limits of a desktop app, and of this first beta:
   it on their own. For 24/7 alerts, use an external monitor alongside.
 - **An older version doesn't open what a newer one has changed.** To go back after an update,
   use the copy the app kept: [how](install.md#the-copy-from-before-an-update-and-going-back).
+- **With hundreds of sites it needs room and a moment.** 300 sites with two months of checks
+  take about 325 MB on the disk and 110 MB of memory, a round of checks takes about 10 seconds,
+  and the longest lists open in about half a second. Nothing else was measured, and not on Windows or macOS.
 - **Notices show only while the app runs,** on this computer. What it finds while it
   runs without its window is told when the window next opens, if it is still true. Your
   system can hide notices (Do Not Disturb, or its settings for the app); the list under
