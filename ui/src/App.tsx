@@ -443,14 +443,14 @@ export default function App({ open: opened }: { open?: Open }) {
           <Glyph name="alert" />
         </span>
         <h2>WP Sites HQ couldn't start</h2>
+        <p>{coreError}</p>
         <p>
-          <b>Nothing was changed.</b> Close WP Sites HQ and open it again. If it keeps happening, restart the computer.
+          <b>Nothing was changed.</b> If that doesn't help you on, close WP Sites HQ and open it again, or restart the computer.
         </p>
         <Button onClick={() => location.reload()}>
           Try again
           <Glyph name="refresh" />
         </Button>
-        <p className="dim detail">Details: {coreError}</p>
       </div>
     );
   } else if (error) {

@@ -10,6 +10,10 @@ your content or your passwords.
   daily uptime and security history for reports (25 months), alerts (90 days after
   they are over), the reports you made, when and to whom each was sent,
   and your report logos, in one SQLite file in the app's data folder (see [the install guide](https://github.com/joychetry/wp-sites-hq/blob/main/docs/install.md#uninstall)).
+- A copy of that file as it was before the last update that changed its layout
+  (`monks-before-update.db`, for your user only, sign-ins encrypted in it as well). The next
+  such update replaces it. Until then it still has what you removed since, a site for example.
+  You can delete it at any time.
 - Each site's sign-in (OAuth tokens or an application password), encrypted with
   XChaCha20-Poly1305. The key for that encryption is kept in your system keychain
   (macOS Keychain, Windows Credential Manager, the Linux Secret Service).

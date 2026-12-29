@@ -146,6 +146,36 @@ your click.
 
 Your sites, settings and history stay through every update.
 
+### The copy from before an update, and going back
+
+Most new versions change how the database (`monks.db`) is laid out. The first
+start after such an update keeps a copy of it as it was,
+`monks-before-update.db`, in the same [data folder](#uninstall). There is one:
+the next update that changes the database replaces it. It is as large as the
+database: a few MB with a handful of sites, about 300 MB with 300 sites and two
+months of checks. Without room for the copy the app changes nothing, says how
+much it needs, and starts once there is room. You can delete the file when you
+are happy with the new version. If an update is cut off, by a power cut or a
+full disk, the next start does it again from the beginning. Nothing is lost.
+
+An older version doesn't open a database a newer one has changed. It says that
+it was made by a newer WP Sites HQ, and leaves it as it is. To go back:
+
+1. Quit WP Sites HQ, also from its icon in the tray or menu bar.
+2. In the data folder, move `monks.db` somewhere else, with `monks.db-wal` and
+   `monks.db-shm` if they are there.
+3. Rename `monks-before-update.db` to `monks.db`.
+4. Install the older version and open it.
+
+It then knows what it knew before the update, and nothing from after it. Some
+sites may ask you to sign in again, because a site gives the app a new sign-in
+now and then and stops taking the old one. Backups made since stay in their
+folder; the older version doesn't list them.
+
+To keep a copy of your own before an update, quit the app and copy the whole
+data folder. The key to the sign-ins in it is in your system keychain, so the
+copy opens on this computer, for this user, and nowhere else.
+
 ## Uninstall
 
 Remove the app the usual way (drag it to the Trash; Windows Settings > Apps;

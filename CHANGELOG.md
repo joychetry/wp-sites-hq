@@ -7,6 +7,7 @@ All notable changes to WP Sites HQ. The format follows
 ## [Unreleased]
 
 ### New
+- **A copy before an update.** The first start of a version that changes the database keeps a copy of it as it was, so you can [go back](docs/install.md#the-copy-from-before-an-update-and-going-back). Without room for the copy nothing is changed, and the app says how much it needs.
 - **First steps.** A new installation opens on a welcome, not an empty table: add one site, watch it being read for the first time, see what needs you, and choose how the app keeps watch and what your reports look like. The app looks at the address first and shows the one way to connect that fits. Every step can be skipped, and closing the window loses nothing: the next start carries on there.
 - **Demo sites.** Look around with five made-up sites before adding your own. They are marked on every page, are never saved, and send nothing anywhere.
 - **Import a list of sites** from a CSV file or a MainWP export. Only addresses, names, tags and clients are read; you then sign in to each site.
@@ -74,6 +75,7 @@ All notable changes to WP Sites HQ. The format follows
 - If WP Sites HQ closes during a job, the next start says which changes were never sent, and looks at the site to say what a half-finished one left behind.
 
 ### Changes
+- When WP Sites HQ can't start, the window says first what is wrong and what helps.
 - Searching the settings of Classic Monks says "1 setting matches".
 - A site from a list that was never signed in says "Sign in", not "Sign in again".
 - The first window fits a 1280 by 720 screen.
@@ -94,6 +96,7 @@ All notable changes to WP Sites HQ. The format follows
 - "Check again" and "Check all sites" stay busy until the answer is settled.
 
 ### Fixes
+- `wpshq doctor` no longer changes the database of an older version that may be running.
 - A report on a shop is made when the month before can't be compared. It failed with "The report couldn't be laid out".
 - When a site shows another page after you signed in, the app says so after half a minute, and **Open the page again** goes back to the one that connects it.
 - A site with an older WP Sites HQ plugin (0.2.0 or before) whose connection is switched off was told it has no plugin. It now says where the switch is.

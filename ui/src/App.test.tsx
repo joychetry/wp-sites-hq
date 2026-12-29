@@ -114,7 +114,8 @@ test("shows the core error in plain words", async () => {
   mockInvoke.mockRejectedValue("WP Sites HQ is already running (pid 42).");
   render(<App />);
   expect(await screen.findByRole("heading", { name: "WP Sites HQ couldn't start" })).toBeInTheDocument();
-  expect(screen.getAllByRole("alert")[0]).toHaveTextContent("already running (pid 42)");
+  // What is wrong comes before what may help with anything.
+  expect(screen.getAllByRole("alert")[0]).toHaveTextContent(/couldn't start.*already running \(pid 42\).*Nothing was changed/);
 });
 
 test("Ctrl K opens the palette and runs a command", async () => {

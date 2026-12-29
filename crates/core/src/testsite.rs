@@ -541,6 +541,20 @@ impl State {
         }
     }
 
+    /// A sign-in given out before this site was started, as an older app has it.
+    pub fn gave(&mut self, access: Option<&str>, refresh: &str, client_name: &str) {
+        let family = self.families.len() as u32 + 1;
+        let client = format!("cmc_test_{family}");
+        self.client_names
+            .insert(client.clone(), client_name.to_string());
+        self.families.insert(family, client);
+        self.refresh_tokens
+            .insert(refresh.to_string(), (false, family));
+        if let Some(access) = access {
+            self.access_tokens.insert(access.to_string(), family);
+        }
+    }
+
     /// Grants that still have a live refresh token.
     pub fn live_grants(&self) -> usize {
         let mut live: Vec<u32> = self

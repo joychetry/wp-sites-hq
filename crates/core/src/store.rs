@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! SQLite store with versioned migrations tracked in `PRAGMA user_version`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::backup::Progress;
+use rusqlite::{Connection, MAIN_DB, TransactionBehavior};
+
+use crate::backup::store::patiently;
 
 /// Migrations in order. Index + 1 is the schema version. Never edit a shipped one.
 const MIGRATIONS: &[&str] = &[
@@ -39,9 +42,13 @@ pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error(
-        "This database was made by a newer WP Sites HQ (schema {found}, this app knows {known}). Update the app."
+        "A newer WP Sites HQ has used this data folder (schema {found}, this app knows {known}). Update the app."
     )]
     TooNew { found: u32, known: u32 },
+    #[error(
+        "Before an update changes the database, WP Sites HQ keeps a copy of it, and that didn't work: {why}. The copy needs {mb} MB on the disk with the data folder, and the update as much again. Make room, then open the app again."
+    )]
+    Copy { why: String, mb: u64 },
     #[error("database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
 }
@@ -56,9 +63,23 @@ impl Store {
         let mut conn = Connection::open(path)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.pragma_update(None, "foreign_keys", true)?;
+        if (1..SCHEMA_VERSION).contains(&user_version(&conn)?) {
+            keep_copy(&conn, path)?;
+        }
         migrate(&mut conn)?;
         // After migrate, so a refused (newer) database is not switched to WAL.
         conn.pragma_update(None, "journal_mode", "WAL")?;
+        Ok(Self { conn })
+    }
+
+    /// Open the database without the core lock, so without bringing it up to date: an older app
+    /// may be running on it right now.
+    pub fn open_beside(path: &Path) -> Result<Self, StoreError> {
+        let conn = Connection::open(path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        if !(1..SCHEMA_VERSION).contains(&user_version(&conn)?) {
+            return Self::open(path);
+        }
         Ok(Self { conn })
     }
 
@@ -75,6 +96,38 @@ fn user_version(conn: &Connection) -> rusqlite::Result<u32> {
     conn.query_row("PRAGMA user_version", [], |r| r.get(0))
 }
 
+/// The database as it was before the last update that changed it. An older version opens it
+/// once it has the database's own name again.
+pub fn copy_of(database: &Path) -> PathBuf {
+    database.with_file_name("monks-before-update.db")
+}
+
+/// Finished under another name first, so a copy that is there is always whole.
+fn keep_copy(conn: &Connection, path: &Path) -> Result<(), StoreError> {
+    let pages = |what: &str| conn.query_row(&format!("PRAGMA {what}"), [], |r| r.get::<_, i64>(0));
+    let mb = (pages("page_count")? * pages("page_size")?)
+        .unsigned_abs()
+        .div_ceil(1_000_000);
+    let part = path.with_file_name("monks-before-update.part");
+    copy_to(conn, &part, &copy_of(path)).map_err(|why| {
+        let _ = std::fs::remove_file(&part);
+        StoreError::Copy { why, mb }
+    })
+}
+
+fn copy_to(conn: &Connection, part: &Path, copy: &Path) -> Result<(), String> {
+    let mut new = std::fs::OpenOptions::new();
+    new.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut new, 0o600);
+    new.open(part).map_err(|e| e.to_string())?;
+    conn.backup(MAIN_DB, part, None::<fn(Progress)>)
+        .map_err(|e| e.to_string())?;
+    #[cfg(test)]
+    upgrade_tests::end_here("copy", conn);
+    patiently(copy, || std::fs::rename(part, copy)).map_err(|e| e.to_string())
+}
+
 fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
     // IMMEDIATE takes the write lock first, so two processes cannot both apply a step.
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -88,11 +141,16 @@ fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(found as usize) {
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", i as u32 + 1)?;
+        #[cfg(test)]
+        upgrade_tests::end_here(&(i + 1).to_string(), &tx);
     }
     crate::onboarding::decide(&tx, found == 0)?;
     tx.commit()?;
     Ok(())
 }
+
+#[cfg(test)]
+mod upgrade_tests;
 
 /// A database as an older app left it, filled by `fill`.
 #[cfg(test)]
@@ -425,12 +483,13 @@ mod tests {
         conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
             .unwrap();
         drop(conn);
+        let before = std::fs::read(&path).unwrap();
 
         let err = Store::open(&path).err().unwrap();
         assert!(matches!(err, StoreError::TooNew { .. }), "{err}");
         assert!(err.to_string().contains("Update the app"));
-        let conn = Connection::open(&path).unwrap();
-        assert_eq!(user_version(&conn).unwrap(), SCHEMA_VERSION + 1);
+        assert!(std::fs::read(&path).unwrap() == before, "it was written to");
+        assert!(!copy_of(&path).exists());
     }
 
     #[test]
