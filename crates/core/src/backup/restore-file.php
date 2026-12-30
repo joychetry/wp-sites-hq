@@ -2549,9 +2549,15 @@ function wpshq_restore_check( $c, $line, $n, $moved ) {
 		$up = dirname( $up );
 	}
 	// Only here: after the switch another folder is in that place, and an undo has to go through.
-	$is = 'dir' === wpshq_restore_kind( $line['full'] ) ? wpshq_backup_left_out( $line['full'], true, $c['site']['places'] ) : '';
-	if ( '' !== $is && 'other_site' !== $is ) {
-		throw new WPSHQ_Restore_Stop( 'not_allowed', $say );
+	if ( 'dir' === wpshq_restore_kind( $line['full'] ) ) {
+		$is = wpshq_backup_left_out( $line['full'], true, $c['site']['places'] );
+		if ( '' !== $is && 'other_site' !== $is ) {
+			throw new WPSHQ_Restore_Stop( 'not_allowed', $say );
+		}
+		// The system moves no folder that can't be written to, whatever may be done in the one around it.
+		if ( 'dir' !== $line['k'] && ! is_writable( $line['full'] . '/' ) ) {
+			throw new WPSHQ_Restore_Stop( 'not_writable', $say );
+		}
 	}
 	$disk = @stat( $up . '/' );
 	$work = @stat( $c['work'] . '/' );
