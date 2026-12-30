@@ -126,9 +126,10 @@ Open a site under **Backups** and choose **Restore** beside a complete backup.
    - **Undo the restore** puts back what the restore replaced, as it was right before.
      The app says what is new or changed since the restore, because that goes, and
      what else changed, because that stays: a plugin that was updated since keeps its
-     new version. Files that were deleted since aren't noticed. Counting that takes a
-     large or slow site minutes. You don't have to wait for it: the button works at once,
-     also while the app is still checking the restored site.
+     new version. What was added since to a folder that the restore brought back goes with
+     that folder, and isn't named. Files that were deleted since aren't noticed. Counting
+     that takes a large or slow site minutes. You don't have to wait for it: the button works
+     at once, also while the app is still checking the restored site.
    - If you do nothing and the site was fine, the restore is kept after 24 hours. The app
      asks the site first, and says so if it doesn't confirm it.
 
@@ -148,15 +149,21 @@ other plugins, stays where it is.
 
 **What your lists left out stays too.** That goes by the lists the backup was made with, not by those of
 today. A restore doesn't delete or replace a file they cover, also not one that came after the backup.
-That has two sides:
+If it can't do without, it stops before anything is changed and says what is in the way. That happens when
+such a file is where the backup has a folder, or in a folder where the backup has a file, when it may be in a
+folder the app can't look into, and when the plugins or all of `wp-content` were moved elsewhere since. A file
+that comes in the last moments, while the site is switched, isn't seen.
+
+This has two sides:
 
 - What an attacker put into such a folder, or into a file of such a type, is still there after the restore.
-  Look at those places yourself.
+  Look at those places yourself. So is a folder the app doesn't look into, such as `node_modules` or `.git`,
+  because such files may be in it.
 - A folder that stays only for such files can lose a file that kept visitors out of it. The app leaves the
-  usual ones where they are, such as a `.htaccess` that only denies access. If it doesn't know the file, that
-  goes, and the app names the folder that may be open to everybody now. Save the settings of the plugin that
-  made the folder once more, because most plugins write such a file again. Or move the files to a place that
-  isn't part of the website.
+  usual ones where they are, such as a `.htaccess` that only denies access. If it doesn't know the file, or
+  the backup has the folder without it, that file goes, and the app names the folder that may be open to
+  everybody now. Save the settings of the plugin that made the folder once more, because most plugins write
+  such a file again. Or move the files to a place that isn't part of the website.
 
 ### Who can sign in after it
 

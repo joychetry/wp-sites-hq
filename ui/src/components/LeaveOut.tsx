@@ -408,7 +408,7 @@ export function OpenFolders({ folders }: { folders: string[] }) {
       <Glyph name="alert" />
       <div className="lo-zip lo-names">
         <p>
-          <b>{openWords(folders)}</b> The restore removed a file from {one ? "this folder" : "each of them"} that may have kept visitors out, because WP Sites HQ doesn&rsquo;t know it.
+          <b>{openWords(folders)}</b> The restore removed a file from {one ? "this folder" : "each of them"} that may have kept visitors out, because the backup doesn&rsquo;t have it.
         </p>
         <p>
           Save the settings of the plugin that made {one ? "the folder" : "a folder"} once more, because most plugins write that file again. Or move the files to a place that isn&rsquo;t part of the website.

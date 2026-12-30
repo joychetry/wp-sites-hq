@@ -315,6 +315,8 @@ test("folders that may be open: what to do and every name, also after the restor
   render(<RestoreStrip />);
   fireEvent.click(await screen.findByRole("button", { name: "Open the restore of Shop" }));
   const sheet = screen.getByRole("dialog");
+  // True for a file the app doesn't know, and for any in a folder that is in the backup.
+  expect(within(sheet).getByText(/because the backup doesn’t have it/)).toBeInTheDocument();
   expect(within(sheet).getByText(/Save the settings of the plugin that made a folder once more/)).toBeInTheDocument();
   expect(screen.getByText(/Files in 7 folders may be open to everybody now/)).toBeInTheDocument();
   // Named once in it, not in the line on how it went too.
