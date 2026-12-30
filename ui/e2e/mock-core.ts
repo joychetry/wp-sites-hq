@@ -1256,6 +1256,8 @@ const RS_STATES: Record<string, Partial<Restore>> = {
   counted: { step: "check", state: "ready", switched_at: now - 600 },
   "ready-left": { step: "check", state: "ready", switched_at: now - 600, left_out: { files: 312, bytes: 1_288_490_189, gone: 14, gone_bytes: 129_689_000 } },
   "ready-open": { step: "check", state: "ready", switched_at: now - 600, left_out: { files: 312, bytes: 1_288_490_189, gone: 0, gone_bytes: 0 }, open_folders: ["wp-content/uploads/woocommerce_uploads", ODD[1]] },
+  "ready-open-one": { step: "check", state: "ready", switched_at: now - 600, open_folders: [ODD[0]] },
+  "ready-open-many": { step: "check", state: "ready", switched_at: now - 600, open_folders: ["wp-content/uploads/woocommerce_uploads", ODD[1], ODD[0], ODD[3], "wp-content/uploads/form-files", "wp-content/uploads/invoices", "wp-content/uploads/exports"] },
   "ready-files": { step: "check", state: "ready", what: "files", switched_at: now - 600 },
   unreached: { step: "check", state: "ready", switched_at: now - 600, well: false, reach: false, message: "Undo can't be reached: the file on the site through which it works doesn't answer. A restored .htaccess or .user.ini, or a security plugin, may block it. Rename that file on the server, for example over FTP, then choose Check again." },
   "keep-stopped": { step: "keep", state: "stopped", switched_at: now - 90000, message: "The site didn't answer for ten minutes. The site hasn't confirmed that the restore is kept, so it stays open here. What was there before the restore may still be on the site and take room." },
@@ -1723,6 +1725,8 @@ async function answer<T>(cmd: string, args: Record<string, unknown>): Promise<T>
       HINTS = { ...HINTS, [id]: { files: 0, bytes: 0 } };
       changed();
       return r(null);
+    case "backup_big_folders":
+      return r({ started_at: BACKUPS.find((b) => b.site_id === id && (b.state === "complete" || b.state === "incomplete"))!.started_at, folders: lookNow(id).biggest });
     case "backup_left": {
       const names = args.gone ? LEFT_NAMES.slice(0, 14) : LEFT_NAMES;
       return r({ total: names.length, files: names.slice(args.from as number, (args.from as number) + 100) });

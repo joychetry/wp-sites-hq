@@ -315,6 +315,56 @@ async fn zips_in_the_uploads_are_named_once() {
     }
 }
 
+/// Picked from the newest finished backup on the disk, by the lists of today.
+#[tokio::test(flavor = "multi_thread")]
+async fn folders_are_picked_from_the_newest_backup_without_asking_the_site() {
+    let (s, core) = Setup::new().await;
+    fill(&s);
+    let of = |core: &Core| {
+        let big = core.big_folders(s.id).unwrap();
+        let all = big.folders.into_iter().map(|f| (f.entry, f.files, f.bytes));
+        (big.started_at, all.collect::<Vec<_>>())
+    };
+    let none = core.big_folders(s.id).unwrap_err().to_string();
+    assert_eq!(none, "This site has no finished backup yet.");
+    let first = made(&core, s.id).await;
+    // What a later one that didn't finish has seen doesn't count.
+    s.later(1);
+    s.stop_at(&core, 3, 0);
+    let second = made(&core, s.id).await;
+    assert_eq!(second.state, "stopped");
+    s.before(|_, _, _| Trick::None);
+    let (at, all) = of(&core);
+    assert_eq!(at, first.started_at);
+    let old = ("wp-content/uploads/old".to_owned(), 2, 9090);
+    assert!(all.contains(&old), "{all:?}");
+    let uploads = |all: &[(String, u64, u64)]| {
+        let one = all.iter().find(|f| f.0 == "wp-content/uploads");
+        one.map(|f| f.2)
+    };
+    let before = uploads(&all).unwrap();
+
+    // One on the list isn't offered, nor what is in it, and it is off the size of the one it is in.
+    let own = lists(&["zip"], &["wp-content/uploads/old"]);
+    core.set_leave_out_of(s.id, Some(&own)).unwrap();
+    let (_, all) = of(&core);
+    assert!(
+        !all.iter()
+            .any(|f| f.0.starts_with(&old.0) && f.0 != "wp-content/uploads/old-2"),
+        "{all:?}"
+    );
+    assert_eq!(uploads(&all), Some(before - 9090));
+    // Off the list again, what the backup left out counts too.
+    core.set_leave_out_of(s.id, Some(&lists(&[], &[]))).unwrap();
+    assert_eq!(uploads(&of(&core).1), Some(before + 5300));
+
+    s.fake(|f| assert!(f.calls.is_empty(), "the site was asked"));
+    // Its disk isn't there.
+    let folder = core.backup_row(first.id).unwrap().folder;
+    std::fs::rename(&folder, format!("{folder}-away")).unwrap();
+    assert!(core.big_folders(s.id).is_err());
+}
+
 /// Only the window gets at them: no request of an agent, the CLI or another program changes or shows them.
 #[tokio::test(flavor = "multi_thread")]
 async fn nobody_but_the_window_gets_at_the_lists() {
@@ -336,6 +386,7 @@ async fn nobody_but_the_window_gets_at_the_lists() {
         "backups.leave_out",
         "backup_look_again",
         "backup_zips_said",
+        "backup_big_folders",
         "backup_left",
         "backup_left_save",
         "settings.set",

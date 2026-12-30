@@ -4,11 +4,12 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Backup, BackupLook, Backups as All, LeaveOut as Lists, LeftOut, Restore } from "../api";
-import { folderName, goneWords, notWhole, restoreSaid, said } from "../backups";
+import { folderName, goneWords, notWhole, openWords, restoreSaid, said } from "../backups";
 import { site } from "../test-fixtures";
 import { Backups } from "../screens/Backups";
 import { BackupLine } from "./JobSheet";
 import { LeaveOut, NotBack } from "./LeaveOut";
+import { RestoreStrip } from "./Restore";
 
 const listeners: (() => void)[] = [];
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -24,6 +25,7 @@ const backup = (over: Partial<Backup> = {}): Backup => ({
 const base: All = { folder: "/b", ready: true, can_choose: false, free: 5e9, has_key: true, key_saved_at: 1, backups: [], busy: [], looks: {}, plans: [], keep: { days: 7, weeks: 4, months: 3, updates: 7 }, first: "day", leave_out: { types: [".zip"], folders: [] }, leave_out_of: {}, zip_hints: {}, message: "", used: {} };
 const LOOK: BackupLook = { files: 10, bytes: 2048, tables: 3, least: 120, most: 700, slow: false, big: false, left_out: [], free: 5e9, leave_out: base.leave_out, left: { files: 312, bytes: 3 * 2 ** 30, by: [{ entry: ".zip", name: ".zip", files: 312, bytes: 3 * 2 ** 30 }] }, goes_on: false, biggest: [], zips: 14, zip_bytes: 2 ** 30 };
 
+let restores: Restore[] = [];
 let data: All;
 let look: () => BackupLook;
 let refuse: Record<string, string>;
@@ -44,12 +46,14 @@ beforeEach(() => {
       return data.leave_out_of[a.id] ?? data.leave_out;
     }
     if (cmd === "backup_zips_said") data = { ...data, zip_hints: { ...data.zip_hints, [a.id]: { files: 0, bytes: 0 } } };
+    if (cmd === "backup_big_folders") return { started_at: NOW - 60, folders: ["one", "two", "three"].filter((f) => !data.leave_out_of[1]?.folders.includes(f)).map((entry) => ({ entry, name: entry, files: 3, bytes: 5000 })) };
+    if (cmd === "restore_list") return restores;
     if (cmd === "backup_left") return { total: 130, files: Array.from({ length: Math.min(100, 130 - a.from) }, (_, i) => ({ path: `<b>${a.from + i}</b>.zip`, bytes: 1024 })) };
     if (cmd === "backup_left_save") return true;
     return null;
   });
 });
-afterEach(() => (mockInvoke.mockReset(), (listeners.length = 0)));
+afterEach(() => ((restores = []), mockInvoke.mockReset(), (listeners.length = 0)));
 /** Each once, in one way of writing, in order: as the core keeps them. */
 const clean = (l: Lists): Lists => ({ types: [...new Set(l.types.map((t) => `.${t.trim().toLowerCase().replace(/^\*?\./, "")}`))].sort(), folders: [...new Set(l.folders.map((f) => f.trim()))].sort() });
 const calls = (cmd: string) => mockInvoke.mock.calls.filter((c) => c[0] === cmd).map((c) => c[1]);
@@ -279,7 +283,7 @@ test("the result of a restore says how many didn't come back, and which folders 
   for (const state of ["ready", "kept"] as const) {
     const s = restoreSaid({ ...r, state, open_folders: ["a", "b", "c", "d"] });
     expect(s.tone).toBe("warning");
-    expect(s.detail).toContain("Files in \u2068a\u2069, \u2068b\u2069, \u2068c\u2069 and 1 more folder may be open to everybody now.");
+    expect(s.detail).toContain("Files in 4 folders may be open to everybody now.");
   }
 });
 
@@ -295,4 +299,75 @@ test("where backups are counted, one with a note isn't passed off as one without
   gone();
   render(<Backups sites={[SHOP]} onAdd={() => {}} />);
   expect(await screen.findByText(/1 backup has a note\./)).toBeInTheDocument();
+});
+
+test("one folder that may be open, two, and many", () => {
+  expect(openWords([])).toBe("");
+  expect(openWords(["a"])).toBe("Files in \u2068a\u2069 may be open to everybody now.");
+  expect(openWords(["a", "b"])).toBe("Files in \u2068a\u2069 and \u2068b\u2069 may be open to everybody now.");
+  expect(openWords(["a", "b", "c"])).toBe("Files in \u2068a\u2069, \u2068b\u2069 and \u2068c\u2069 may be open to everybody now.");
+  expect(openWords([..."abcdefg"])).toContain("\u2068c\u2069 and 4 more may be");
+});
+
+const OPEN = { id: 3, site_id: 1, site_name: "Shop", backup_id: 5, backup_at: NOW - 60, what: "everything", state: "ready", step: "check", well: true, until: NOW + 3600, message: "", cache: "", left_out: null, open_folders: [..."abcdefg"], ended_at: null, busy: null } as unknown as Restore;
+test("folders that may be open: what to do and every name, also after the restore was kept", async () => {
+  restores = [OPEN];
+  render(<RestoreStrip />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open the restore of Shop" }));
+  const sheet = screen.getByRole("dialog");
+  expect(within(sheet).getByText(/Save the settings of the plugin that made a folder once more/)).toBeInTheDocument();
+  expect(screen.getByText(/Files in 7 folders may be open to everybody now/)).toBeInTheDocument();
+  // Named once in it, not in the line on how it went too.
+  expect(within(sheet).getAllByText(/may be open to everybody now/)).toHaveLength(1);
+  fireEvent.click(within(sheet).getByRole("button", { name: "Show all 7 folders" }));
+  expect(within(sheet).getByRole("region", { name: "Folders that may be open" })).toHaveTextContent("abcdefg");
+  restores = [{ ...OPEN, state: "kept", ended_at: NOW }];
+  await changed();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(await screen.findByRole("button", { name: "What to do" }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Show all 7 folders" }));
+  expect(screen.getByRole("region", { name: "Folders that may be open" })).toHaveTextContent("abcdefg");
+});
+
+test("a site with its own lists picks folders from its newest finished backup", async () => {
+  data = { ...base, leave_out_of: { 1: { types: [], folders: [] } }, backups: [backup({ id: 6, state: "stopped" }), backup()] };
+  const Live = () => {
+    const [d, set] = useState(data);
+    listeners.push(() => set(data));
+    return <LeaveOut data={d} site={SHOP} />;
+  };
+  render(<Live />);
+  const pick = screen.getByRole("button", { name: "Pick a folder" });
+  // The list on the disk can be long: it is only read for somebody who asks.
+  expect(calls("backup_big_folders")).toEqual([]);
+  fireEvent.click(pick);
+  const group = await screen.findByRole("group", { name: "Pick a folder" });
+  expect(await within(group).findByText(/The biggest folders in the backup from (today|yesterday) at/)).toBeInTheDocument();
+  await act(async () => void fireEvent.click(within(group).getByRole("button", { name: "Leave out two" })));
+  expect(calls("backup_leave_out")).toEqual([{ id: 1, lists: { types: [], folders: ["two"] } }]);
+  await waitFor(() => expect(within(group).queryByRole("button", { name: "Leave out two" })).toBeNull());
+  expect(within(group).getByRole("button", { name: "Leave out three" })).toHaveFocus();
+  // Off the list, it is offered again.
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Take two off the list" })));
+  expect(await within(group).findByRole("button", { name: "Leave out two" })).toBeInTheDocument();
+  refuse.backup_big_folders = "The backup folder isn't there: /b.";
+  fireEvent.click(pick);
+  fireEvent.click(pick);
+  expect(await screen.findByRole("alert")).toHaveTextContent("The backup folder isn't there: /b.");
+});
+
+test("there is nothing to pick from without own lists, a finished backup or its folder", () => {
+  const own = { 1: { types: [], folders: [] } };
+  const there = (over: Partial<All>, site: typeof SHOP | undefined = SHOP) => {
+    const { unmount } = render(<LeaveOut data={{ ...base, backups: [backup()], leave_out_of: own, ...over }} site={site} />);
+    const found = screen.queryByRole("button", { name: "Pick a folder" });
+    unmount();
+    return !!found;
+  };
+  expect(there({})).toBe(true);
+  expect(there({ leave_out_of: {} })).toBe(false);
+  expect(there({ backups: [backup({ state: "stopped" }), backup({ site_id: 2 })] })).toBe(false);
+  expect(there({ ready: false })).toBe(false);
+  const { container } = render(<LeaveOut data={{ ...base, backups: [backup()] }} />);
+  expect(within(container).queryByRole("button", { name: "Pick a folder" })).toBeNull();
 });

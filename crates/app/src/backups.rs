@@ -6,8 +6,8 @@ use std::sync::Mutex;
 
 use monks_core::backup::leave::LeaveOut;
 use monks_core::backup::{
-    First, HandLook, Keep, LeftPage, Look, Opened, Overview, Plan, Restore, RestoreLook,
-    SiteBackups, Typed, UndoLook, What,
+    BigFolders, First, HandLook, Keep, LeftPage, Look, Opened, Overview, Plan, Restore,
+    RestoreLook, SiteBackups, Typed, UndoLook, What,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -59,6 +59,13 @@ pub async fn backup_leave_out(
     core(&state)?
         .set_leave_out_of(id, lists.as_ref())
         .map_err(|e| e.to_string())
+}
+
+/// The largest folders of the site's newest backup, to pick from. Reads a list that can be long, so not where the window waits.
+#[tauri::command]
+pub async fn backup_big_folders(state: State<'_, AppCore>, id: i64) -> Res<BigFolders> {
+    let core = core(&state)?;
+    blocking(move || core.big_folders(id).map_err(|e| e.to_string())).await
 }
 
 /// The person was told that .zip files in this site's uploads stay out. It is said once.

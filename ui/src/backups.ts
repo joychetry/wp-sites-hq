@@ -214,11 +214,12 @@ export const LET_FINISH = "Let imports and updates on the site finish first. One
 export const KEPT_PAGES = "If your host or a CDN keeps copies of pages, visitors may see older ones for a while. You can clear those there.";
 
 /** Folders that stayed for what is in them, but lost a file that may have kept visitors out. Each name keeps its own writing direction. */
-function openWords(folders: string[]): string {
+export function openWords(folders: string[]): string {
   if (!folders.length) return "";
   const names = folders.slice(0, 3).map((f) => `\u2068${folderName(f)}\u2069`);
-  const more = folders.length - names.length;
-  return `Files in ${names.join(", ")}${more ? ` and ${n(more, "more folder")}` : ""} may be open to everybody now. The restore removed a file there that may have kept visitors out, because WP Sites HQ doesn't know it.`;
+  if (folders.length > 3) names.push(`${(folders.length - 3).toLocaleString("en")} more`);
+  const last = names.pop();
+  return `Files in ${names.length ? `${names.join(", ")} and ` : ""}${last} may be open to everybody now.`;
 }
 
 /** Where a restore is, for the strip, the list and its dialog. */
@@ -229,7 +230,8 @@ export function restoreSaid(r: Restore): { tone: Tone | "info"; title: string; d
   const not = r.cache === "failed" && r.what !== "files" ? NOT_CLEARED : "";
   const gone = r.left_out?.gone;
   const lost = gone ? `${n(gone, "file")} (${fileSize(r.left_out!.gone_bytes ?? 0)}) didn't come back: the backup leaves ${gone === 1 ? "it" : "them"} out, and ${gone === 1 ? "it wasn't" : "they weren't"} on the site any more.` : "";
-  const open = openWords(r.open_folders);
+  // Its dialog names them and says what to do.
+  const open = r.open_folders.length > 1 ? `Files in ${n(r.open_folders.length, "folder")} may be open to everybody now.` : openWords(r.open_folders);
   const words = (...all: string[]) => all.filter(Boolean).join(" ");
   const pct = b && b.total > 0 ? Math.min(99, Math.floor((b.done / b.total) * 100)) : null;
   if (b || r.state === "running") {

@@ -64,6 +64,14 @@ pub struct LeftName {
     pub bytes: u64,
 }
 
+/// What a person can pick a folder to leave out from.
+#[derive(Debug, Clone, Serialize)]
+pub struct BigFolders {
+    /// When the backup that they were counted in was begun.
+    pub started_at: i64,
+    pub folders: Vec<leave::BigFolder>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct LeftPage {
     /// Of all pages.
@@ -914,6 +922,29 @@ impl Core {
         })?;
         self.leave_out_changed(None);
         Ok(lists)
+    }
+
+    /// The largest folders in this site's newest finished backup that could be left out, by the lists that count for it now. Read
+    /// from this computer: the site isn't asked.
+    pub fn big_folders(&self, site_id: i64) -> Result<BigFolders, SiteError> {
+        let (all, lists) = self.db(|c| {
+            let all = select(c, "site_id = ?1", [site_id])?;
+            Ok((all, lists_of(c, site_id)?))
+        })?;
+        let newest = all.into_iter().find(Backup::finished);
+        let b = newest.ok_or_else(|| plain("This site has no finished backup yet."))?;
+        let list = self.open_store(&b)?.read_list(&b.list)?;
+        let rules = leave::Rules::of(&lists, &[&list.layout], &list.roots);
+        // Also what that backup left out: it is on the site, and the lists may have changed since.
+        let left = list.left.iter().map(|f| (&*f.root, &*f.path, f.size));
+        let files = list.files.iter().map(|f| (&*f.root, &*f.path, f.size));
+        let have = files
+            .chain(left)
+            .filter(|(root, path, _)| rules.why(root, &leave::raw(path)).is_none());
+        Ok(BigFolders {
+            started_at: b.started_at,
+            folders: rules.biggest(have),
+        })
     }
 
     /// The files that lists left out of a backup. `gone`: only those that weren't on the site when a restore last counted.

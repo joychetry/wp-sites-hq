@@ -38,7 +38,8 @@ everything in it.
 
 - **For all sites**, the lists are under **Settings > Backups > Leave out**. At first there is one entry, `.zip`.
 - **For one site**, open it under **Backups** and choose **Give this site its own lists**. Then only those
-  count for it. **Use the lists for all sites** goes back.
+  count for it. **Use the lists for all sites** goes back. If the site has a finished backup, **Pick a folder**
+  shows the biggest folders in the newest one, each with **Leave out**.
 - **Before a first backup**, the app also names the biggest folders in it, each with **Leave out**. That
   is for this site only.
 
@@ -153,7 +154,9 @@ That has two sides:
   Look at those places yourself.
 - A folder that stays only for such files can lose a file that kept visitors out of it. The app leaves the
   usual ones where they are, such as a `.htaccess` that only denies access. If it doesn't know the file, that
-  goes, and the app names the folder that may be open to everybody now.
+  goes, and the app names the folder that may be open to everybody now. Save the settings of the plugin that
+  made the folder once more, because most plugins write such a file again. Or move the files to a place that
+  isn't part of the website.
 
 ### Who can sign in after it
 

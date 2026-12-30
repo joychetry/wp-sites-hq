@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, useRestores, type Backup, type Gained, type Restore, type RestoreLook, type RestoreWhat, type Site, type Tone } from "../api";
 import { gainedWords, KEPT_PAGES, LET_FINISH, restoreSaid, until, untouched, when } from "../backups";
 import { askSignIn, Progress, Skeleton, toast } from "./feedback";
-import { LeftNames, NotBack } from "./LeaveOut";
+import { LeftNames, NotBack, OpenFolders } from "./LeaveOut";
 import { Guide, WaitingSheet } from "./RestoreByHand";
 import { Sheet } from "./Sheet";
 import { Button, Glyph } from "./ui";
@@ -26,12 +26,13 @@ const watched = new Set<number>();
 export function RestoreStrip() {
   const { data } = useRestores();
   const [opened, setOpened] = useState<number | null>(null);
+  const [folders, setFolders] = useState<Restore | null>(null);
   const was = useRef(new Set<number>());
   const all = data ?? [];
   useEffect(() => {
     for (const r of all) {
       if (r.ended_at == null) was.current.add(r.id);
-      else if (was.current.delete(r.id) && !(r.state === "failed" && watched.has(r.id))) sayEnd(r);
+      else if (was.current.delete(r.id) && !(r.state === "failed" && watched.has(r.id))) sayEnd(r, () => setFolders(r));
     }
   }, [data]);
   const open = all.filter((r) => r.ended_at == null);
@@ -54,13 +55,18 @@ export function RestoreStrip() {
         );
       })}
       {shown && <RestoreSheet restore={shown} onClose={() => setOpened(null)} />}
+      {folders && (
+        <Sheet dialog title={`Restore ${folders.site_name}`} onClose={() => setFolders(null)} footer={<Button onClick={() => setFolders(null)}>Close</Button>}>
+          <OpenFolders folders={folders.open_folders} />
+        </Sheet>
+      )}
     </>
   );
 }
 
-function sayEnd(r: Restore) {
+function sayEnd(r: Restore, what: () => void) {
   const s = restoreSaid(r);
-  toast([s.title, s.detail].filter(Boolean).join(" "), { tone: s.tone as Tone, stay: s.tone !== "ok" });
+  toast([s.title, s.detail].filter(Boolean).join(" "), { tone: s.tone as Tone, stay: s.tone !== "ok", action: r.state === "kept" && r.open_folders.length ? { label: "What to do", run: what } : undefined });
 }
 
 /** Restore one backup: what of it, then the site's name, then how it goes. */
@@ -435,7 +441,8 @@ export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClos
     // The question whether to undo stays when the check of the home page is done.
     setAsk((a) => (a === "undo" && r.step === "check" ? a : null));
   }, [r.state, r.step, !!r.busy]);
-  const said = restoreSaid(r);
+  // The folders that may be open have a place of their own below, with what to do.
+  const said = restoreSaid({ ...r, open_folders: [] });
   const over = r.ended_at != null;
   const good = over && r.state !== "failed";
   useEffect(() => {
@@ -546,6 +553,7 @@ export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClos
             {said.pct != null && <Progress label={said.title} value={said.pct} max={100} />}
           </>
         )}
+        {ready && !ask && r.open_folders.length > 0 && <OpenFolders folders={r.open_folders} />}
         {ready && !ask && r.hand && r.signed_out && (
           <div className="callout with-act">
             <Glyph name="lock" />

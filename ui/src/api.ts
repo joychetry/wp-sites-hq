@@ -954,6 +954,8 @@ export const api = {
   leaveOutOf: (id: number, lists: LeaveOut | null) => invoke<LeaveOut>("backup_leave_out", { id, lists }),
   zipsSaid: (id: number) => invoke<void>("backup_zips_said", { id }),
   /** The files the lists left out of a backup, a hundred from this one on. */
+  /** The largest folders of the site's newest finished backup that its lists don't leave out yet. */
+  bigFolders: (id: number) => invoke<{ started_at: number; folders: LeftBy[] }>("backup_big_folders", { id }),
   leftFiles: (backup: number, from: number, gone: boolean) => invoke<{ total: number; files: { path: string; bytes: number }[] }>("backup_left", { id: backup, from, gone }),
   /** Opens the system's save dialog; false when it was closed. */
   leftSave: (backup: number, gone: boolean) => invoke<boolean>("backup_left_save", { id: backup, gone }),

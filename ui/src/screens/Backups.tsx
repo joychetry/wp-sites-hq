@@ -4,9 +4,9 @@
 import "../styles/screens/backups.css";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, noTools, useBackups, useRestores, type Backup, type BackupLook, type BackupNote, type BackupPlan, type Backups as All, type Restore, type Site } from "../api";
-import { between, bySite, clock, filesOf, finished, folderName, keepWords, lastGood, LEFT_BY_LISTS, listsOf, NEEDS_PLUGIN, noted, OFFLINE_BACKUPS, onDisk, openRestore, planWords, readWhole, restoreSaid, running, said, sameLists, WEEKDAYS, when, type SiteBackups } from "../backups";
+import { between, bySite, clock, filesOf, finished, keepWords, lastGood, LEFT_BY_LISTS, listsOf, NEEDS_PLUGIN, noted, OFFLINE_BACKUPS, onDisk, openRestore, planWords, readWhole, restoreSaid, running, said, sameLists, WEEKDAYS, when, type SiteBackups } from "../backups";
 import { AskToDelete, OpenBackupFolder } from "../components/BackupFolder";
-import { LeaveOut, LeftNames, LeftRows, ZipHint } from "../components/LeaveOut";
+import { BigFolders, LeaveOut, LeftNames, LeftRows, ZipHint } from "../components/LeaveOut";
 import { Select } from "../components/controls";
 import { Empty, Progress, Skeleton, toast } from "../components/feedback";
 import { Page } from "../components/page";
@@ -868,41 +868,16 @@ function FirstBackup({ site: given, sites, data, onChoose, onClose }: { site: Si
   );
 }
 
-/** So many of the largest folders are offered at first. */
-const FEW = 5;
-
 type WhatProps = { look: BackupLook; site: Site; data: All; onChange: () => void; onZips: () => void };
 
 function What({ look, site, data, onChange, onZips }: WhatProps) {
   const [lists, setLists] = useState(false);
-  const [all, setAll] = useState(false);
   // It stays while the switch in it is used, wherever that stands.
   const [zips] = useState(look.zips > 0 && !look.goes_on && look.leave_out.types.includes(".zip") && data.zip_hints[site.id]?.files !== 0);
   useEffect(() => {
     if (zips) onZips();
   }, [zips]);
-  const big = useRef<HTMLUListElement>(null);
-  const busy = useRef(false);
-  // The folder that was left out takes its button with it: focus goes to the one in its place.
-  const gone = useRef<number | null>(null);
-  useEffect(() => {
-    if (gone.current == null) return;
-    const rows = big.current?.querySelectorAll<HTMLElement>("button") ?? [];
-    rows[Math.min(gone.current, rows.length - 1)]?.focus();
-    gone.current = null;
-  }, [look]);
-  const leave = async (entry: string, at: number) => {
-    if (busy.current) return;
-    busy.current = true;
-    try {
-      await api.leaveOutOf(site.id, { ...look.leave_out, folders: [...look.leave_out.folders, entry] });
-      gone.current = at;
-      onChange();
-    } catch (e) {
-      fail(e);
-    }
-    busy.current = false;
-  };
+  const leave = (entry: string) => api.leaveOutOf(site.id, { ...look.leave_out, folders: [...look.leave_out.folders, entry] }).then(onChange);
   const { left } = look;
   return (
     <>
@@ -968,26 +943,7 @@ function What({ look, site, data, onChange, onZips }: WhatProps) {
         <>
           <h3>The biggest folders in it</h3>
           <p className="dim-2">Each with everything inside, so one can be part of another. What you leave out here stays out of the backups of this site only.</p>
-          <ul className="lo-by" ref={big} aria-label="The biggest folders in the backup">
-            {look.biggest.slice(0, all ? undefined : FEW).map((b, i) => (
-              <li key={b.entry}>
-                <span>
-                  <bdi className="mono">{b.name}</bdi>
-                  <small>{filesOf(b.files, b.bytes)}</small>
-                </span>
-                <Button small aria-label={`Leave out ${folderName(b.entry)}`} onClick={() => leave(b.entry, i)}>
-                  Leave out
-                </Button>
-              </li>
-            ))}
-          </ul>
-          {look.biggest.length > FEW && (
-            <div>
-              <Button small aria-expanded={all} onClick={() => setAll(!all)}>
-                {all ? "Show fewer" : `Show ${look.biggest.length - FEW} more`}
-              </Button>
-            </div>
-          )}
+          <BigFolders folders={look.biggest} leave={leave} />
         </>
       )}
     </>

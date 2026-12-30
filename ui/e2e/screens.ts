@@ -788,6 +788,12 @@ export const SCREENS: Screen[] = [
   } },
   { name: "backups-leave-out", open: (page) => leaveOutOf("MC A")(page) },
   { name: "backups-leave-out-own", fixture: "bk-lists", open: (page) => leaveOutOf("MC A")(page) },
+  { name: "backups-leave-out-pick", fixture: "bk-lists", open: async (page) => {
+    await leaveOutOf("MC A")(page);
+    await page.getByRole("button", { name: "Take wp-content/uploads off the list" }).click();
+    await page.getByRole("button", { name: "Pick a folder" }).click();
+    await page.getByRole("group", { name: "Pick a folder" }).getByRole("button").last().scrollIntoViewIfNeeded();
+  } },
   { name: "backups-leave-out-refused", fixture: "bk-lists", open: async (page) => {
     await leaveOutOf("MC A")(page);
     await page.getByRole("textbox", { name: "A folder to leave out" }).fill("wp-content/plugins");
@@ -840,11 +846,18 @@ export const SCREENS: Screen[] = [
   { name: "restore-what-nothing", fixture: "rs-nothing", open: (page) => restoreBackup(page).then(() => page.getByText("has no new or changed").waitFor()) },
   ...["left", "left-all", "left-unknown", "hand-down-left"].map((f): Screen => ({ name: `restore-what-${f}`, fixture: `rs-${f}`, open: (page) => restoreBackup(page).then(() => page.getByText("aren’t in this backup").scrollIntoViewIfNeeded()) })),
   { name: "restore-what-left-names", fixture: "rs-left", open: (page) => restoreBackup(page).then(() => page.getByRole("button", { name: "Show the names" }).click()).then(() => page.getByRole("region", { name: "Files that aren’t on the site any more" }).scrollIntoViewIfNeeded()) },
+  { name: "restore-ready-open-names", fixture: "rs-ready-open-many", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Show all 7 folders" }).click()) },
+  ...["one", "many"].map((f): Screen => ({ name: `restore-kept-open-${f}`, fixture: `rs-ready-open-${f}`, open: async (page) => {
+    await openRestore(page);
+    await page.getByRole("button", { name: "Keep it" }).click();
+    await page.getByRole("button", { name: "Keep the restored site" }).click();
+    await page.getByRole("button", { name: "What to do" }).waitFor();
+  } })),
   { name: "restore-name-left", fixture: "rs-left", open: restoreNamed },
   { name: "restore-refused", fixture: "rs-refused", open: (page) => restoreBackup(page).then(() => page.getByRole("alert").waitFor()) },
   { name: "restore-name", open: restoreNamed },
   { name: "restore-failed", fixture: "rs-failed", open: (page) => restoreNamed(page).then(() => page.getByRole("button", { name: "Restore Corner Bakery" }).click()).then(() => page.getByRole("alert").waitFor()) },
-  ...["look", "compare", "send", "waits", "load", "switch", "check", "ready", "ready-left", "ready-open", "ready-files", "warned", "uncached", "uncached-warned", "unreached", "keep-stopped", "stopped", "halfway", "undo", "undo-stopped"].map((f): Screen => ({ name: `restore-${f}`, fixture: `rs-${f}`, open: openRestore })),
+  ...["look", "compare", "send", "waits", "load", "switch", "check", "ready", "ready-left", "ready-open", "ready-open-one", "ready-open-many", "ready-files", "warned", "uncached", "uncached-warned", "unreached", "keep-stopped", "stopped", "halfway", "undo", "undo-stopped"].map((f): Screen => ({ name: `restore-${f}`, fixture: `rs-${f}`, open: openRestore })),
   { name: "restore-undo-ask", fixture: "rs-ready", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Undo the restore" }).click()).then(() => page.getByText("2 orders, 1 comment and 1 changed").waitFor()) },
   { name: "restore-undo-blind", fixture: "rs-unreached", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Undo the restore" }).click()).then(() => page.getByText("couldn’t count").waitFor()) },
   ...([["counting", /^Still counting/], ["counted", /^Still looking/], ["check", /^The site is still being checked/], ["ready-files", /^Changed since the restore/]] as const).map(([f, text]): Screen => ({ name: `restore-undo-${f}`, fixture: `rs-${f}`, open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Undo the restore" }).click()).then(() => page.getByText(text).waitFor()) })),

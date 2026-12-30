@@ -2095,6 +2095,7 @@ fn main() {
             backups::backups_leave_out,
             backups::backup_leave_out,
             backups::backup_zips_said,
+            backups::backup_big_folders,
             backups::backup_left,
             backups::backup_left_save,
             backups::backup_start,
