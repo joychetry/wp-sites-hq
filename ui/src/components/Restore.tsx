@@ -376,6 +376,7 @@ function UndoAsk({ restore: r, checking, sent, onBack, onUndo }: { restore: Rest
     <div className="rs-sure" role="alertdialog" aria-label="Undo the restore">
       <p>
         What the restore replaced goes back to how it was right before, also what was broken then.
+        {r.what !== "database" && " What was added since to a folder that the restore brought back goes with that folder."}
         {!files && ` Everybody has to log in to WordPress again. ${UNCOUNTED}`}
       </p>
       {!files && (

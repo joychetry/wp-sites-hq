@@ -258,6 +258,8 @@ test("Undo can be pressed at once, and what is known comes in part by part", asy
   expect(said()).toEqual(["New or changed since the restore, and gone for good: 3 orders.", "Still looking for files that changed since the restore. Undo leaves those as they are."]);
   await act(async () => files([]));
   expect(said()[1]).toBe("No other files changed since the restore.");
+  // Which is not all: these are not looked for.
+  expect(d).toHaveTextContent("What was added since to a folder that the restore brought back goes with that folder.");
   // Each part changes in a place that was there before, and nobody is moved.
   expect(within(d).getAllByRole("status")).toEqual(regions);
   expect(within(d).getByRole("button", { name: "Back" })).toHaveFocus();
