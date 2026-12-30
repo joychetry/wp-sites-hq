@@ -2430,6 +2430,17 @@ function wpshq_restore_maintenance( $c, $on, $seconds = 600 ) {
 }
 
 /**
+ * Whether our maintenance page still keeps visitors out.
+ *
+ * @param array $c Context.
+ * @return bool
+ */
+function wpshq_restore_is_closed( $c ) {
+	$text = (string) @file_get_contents( $c['site']['roots']['wordpress'] . '/.maintenance' );
+	return str_contains( $text, wpshq_restore_mine( $c ) ) && preg_match( '/= (\d+);/', $text, $found ) && time() - $found[1] < 600;
+}
+
+/**
  * Renames a file, folder or link between its place in the site and the working folder. Both are on one disk.
  *
  * @param array  $target From wpshq_restore_target().
@@ -2892,6 +2903,8 @@ function wpshq_restore_go( $c, $back ) {
 				unlink( $c['work'] . '/' . $said ); // Said of another switch.
 			}
 		}
+	}
+	if ( wpshq_restore_journal( $c )['phase'] !== $way || ! wpshq_restore_is_closed( $c ) ) { // Also one that is taken up when WordPress has opened the site again.
 		wpshq_restore_keep_note( $c, 'wait', (string) ( time() + 10 ) );
 	}
 	wpshq_restore_phase( $c, $way );
@@ -2944,7 +2957,11 @@ function wpshq_restore_keep_note( $c, $name, $text ) {
 function wpshq_restore_is_quiet( $c ) {
 	$note  = $c['work'] . '/wait';
 	$until = (int) @file_get_contents( $note ); // None: it was waited already.
-	$free  = 0;
+	if ( $until > time() + 10 ) { // The clock was put back.
+		$until = time() + 10;
+		wpshq_restore_keep_note( $c, 'wait', (string) $until );
+	}
+	$free = 0;
 	while ( time() < $until && $free < 2 ) { // Twice, because one may be about to open its connection.
 		if ( wpshq_restore_late( $c ) ) {
 			return false;
@@ -2986,7 +3003,7 @@ function wpshq_restore_page_cache( $c ) {
 	$stat = is_string( $dir ) ? @lstat( $dir ) : false;
 	if ( '' === wpshq_restore_kind( $new ) ) {
 		$work = @lstat( $c['work'] );
-		if ( ! $stat || ! $work || 'dir' !== wpshq_backup_kind( $stat ) || $stat['dev'] !== $work['dev'] || ! array_diff( (array) @scandir( $dir ), array( '.', '..' ) ) || ! @mkdir( $new ) ) {
+		if ( ! $stat || ! $work || 'dir' !== wpshq_backup_kind( $stat ) || $stat['dev'] !== $work['dev'] || ! @mkdir( $new ) ) {
 			return;
 		}
 	}
@@ -4250,6 +4267,7 @@ function wpshq_restore_drop_tables( $c, $db ) {
  * @return bool Whether it is gone.
  */
 function wpshq_restore_remove_work( $c ) {
+	wpshq_restore_drop_pages( $c );
 	$last = array( 'site.php', 'journal', 'index.php', '.htaccess', 'web.config', 'lock' );
 	while ( wpshq_restore_empty( $c, $c['work'], $last ) ) {
 		if ( ! $last ) {
@@ -4261,6 +4279,28 @@ function wpshq_restore_remove_work( $c ) {
 }
 
 /**
+ * Deletes the kept pages that wpshq_restore_page_cache() put away. Some can belong to another user of the server, and PHP may
+ * rename the folder they are in but not delete them. They go back among the kept pages under a name nobody asks for, because
+ * the restore would never end otherwise.
+ *
+ * @param array $c Context.
+ */
+function wpshq_restore_drop_pages( $c ) {
+	$cache = array_search( 'cache', $c['site']['places']['left_out'] ?? array(), true );
+	foreach ( preg_grep( '/^pages\d+$/D', (array) @scandir( $c['work'] ) ) as $name ) {
+		$pages = $c['work'] . '/' . $name;
+		@chmod( $pages, 0700 );
+		if ( wpshq_restore_empty( $c, $pages, array() ) || wpshq_restore_late( $c ) || ! is_string( $cache ) ) {
+			continue;
+		}
+		$aside = $cache . '/wpshq-' . bin2hex( random_bytes( 8 ) );
+		if ( ( 'dir' === wpshq_backup_kind( @lstat( $cache ) ) || @mkdir( $cache ) ) && @rename( $pages, $aside ) ) {
+			@chmod( $aside, 0 );
+		}
+	}
+}
+
+/**
  * Empties a folder without ever following a link out of it.
  *
  * @param array    $c    Context.
@@ -4269,34 +4309,44 @@ function wpshq_restore_remove_work( $c ) {
  * @return bool
  */
 function wpshq_restore_empty( $c, $dir, $last ) {
-	$names = wpshq_backup_in(
-		$dir,
-		function () {
-			return @scandir( '.' );
-		}
-	);
-	$gone  = is_array( $names );
-	foreach ( array_diff( $gone ? $names : array(), array( '.', '..' ), $last ) as $name ) {
-		if ( wpshq_restore_late( $c ) ) {
-			return false;
-		}
-		$folder = 'dir' === wpshq_backup_kind( @lstat( $dir . '/' . $name ) );
-		if ( $folder ) {
-			wpshq_backup_in(
+	do { // Not all at once: kept pages can be more than PHP has memory for.
+		$names = wpshq_backup_in(
+			$dir,
+			function () use ( $last ) {
+				$names = array();
+				$list  = @opendir( '.' );
+				for ( $i = 0; $list && $i < 10000; ++$i ) {
+					$names[] = readdir( $list );
+				}
+				return $list ? array_diff( array_filter( $names, 'is_string' ), array( '.', '..' ), $last ) : null;
+			}
+		);
+		$gone  = is_array( $names );
+		$went  = false;
+		foreach ( $gone ? $names : array() as $name ) {
+			if ( wpshq_restore_late( $c ) ) {
+				return false;
+			}
+			$folder = 'dir' === wpshq_backup_kind( @lstat( $dir . '/' . $name ) );
+			if ( $folder ) {
+				wpshq_backup_in(
+					$dir,
+					function () use ( $name ) {
+						return is_link( './' . $name ) || @chmod( './' . $name, 0700 );
+					}
+				);
+				wpshq_restore_empty( $c, $dir . '/' . $name, array() );
+			}
+			$goes = true === wpshq_backup_in(
 				$dir,
-				function () use ( $name ) {
-					return is_link( './' . $name ) || @chmod( './' . $name, 0700 );
+				function () use ( $name, $folder ) {
+					return wpshq_restore_delete( './' . $name, $folder );
 				}
 			);
-			$gone = wpshq_restore_empty( $c, $dir . '/' . $name, array() ) && $gone;
+			$gone = $gone && $goes;
+			$went = $went || $goes;
 		}
-		$gone = true === wpshq_backup_in(
-			$dir,
-			function () use ( $name, $folder ) {
-				return wpshq_restore_delete( './' . $name, $folder );
-			}
-		) && $gone;
-	}
+	} while ( $went );
 	return $gone;
 }
 
