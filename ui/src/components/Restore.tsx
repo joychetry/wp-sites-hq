@@ -4,7 +4,7 @@
 import "../styles/screens/restore.css";
 import { useEffect, useRef, useState } from "react";
 import { api, useRestores, type Backup, type Gained, type Restore, type RestoreLook, type RestoreWhat, type Site, type Tone } from "../api";
-import { gainedWords, KEPT_PAGES, restoreSaid, until, untouched, when } from "../backups";
+import { gainedWords, KEPT_PAGES, LET_FINISH, restoreSaid, until, untouched, when } from "../backups";
 import { askSignIn, Progress, Skeleton, toast } from "./feedback";
 import { Guide, WaitingSheet } from "./RestoreByHand";
 import { Sheet } from "./Sheet";
@@ -171,6 +171,7 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
           ) : (
             <Lost what={what} gained={look.gained} />
           )}
+          {!byHand && what !== "files" && <p>{LET_FINISH}</p>}
           {!byHand && <p className="dim-2">The site goes on running while the backup is sent. At the end visitors see a maintenance page for a short time. After that you have 24 hours to undo it. If something is wrong with the site then, it stays open for longer.</p>}
         </form>
       ) : (

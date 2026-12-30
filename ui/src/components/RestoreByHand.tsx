@@ -3,7 +3,7 @@
 // or to type the password of a database again.
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, type DbChosen, type DbLogin, type DbTyped, type HandLook, type Restore } from "../api";
-import { restoreSaid, until, untouched, when } from "../backups";
+import { LET_FINISH, restoreSaid, until, untouched, when } from "../backups";
 import { Skeleton, toast } from "./feedback";
 import { Admins, Lost } from "./Restore";
 import { Sheet } from "./Sheet";
@@ -292,6 +292,7 @@ function Found({ look, d, r }: { look: HandLook; d: DbChosen; r: Restore }) {
         )}
         {!files && <li>Everybody signs in again, passwords for apps too, and WP Sites HQ as well.</li>}
       </ul>
+      {!files && <p>{LET_FINISH}</p>}
       <p className="dim-2">At the end visitors see a maintenance page for a short time. After that you have 24 hours to undo it.</p>
     </>
   );

@@ -167,6 +167,8 @@ export function gainedWords(g: Gained): string {
 }
 
 const NOT_CLEARED = "The site's object cache couldn't be cleared, so people who were removed may still get in, and old settings may come back. Clear the object cache in the site's caching plugin, or ask your host to.";
+/** Before a restore of the database: the switch waits ten seconds for requests that are still running, not for longer ones. */
+export const LET_FINISH = "Let imports and updates on the site finish first. One that is still running at the switch can write old settings into the restored site, such as which plugins are active.";
 /** For every site that was just switched. Not a warning: nobody can know from here whether anything keeps its pages. */
 export const KEPT_PAGES = "If your host or a CDN keeps copies of pages, visitors may see older ones for a while. You can clear those there.";
 

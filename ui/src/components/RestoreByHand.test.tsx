@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import type { HandLook, Restore } from "../api";
-import { restoreSaid } from "../backups";
+import { LET_FINISH, restoreSaid } from "../backups";
 import { Backups } from "../screens/Backups";
 import { site } from "../test-fixtures";
 import { RestoreStrip } from "./Restore";
@@ -135,6 +135,7 @@ test("what the file found is shown before the button that restores works, and th
   expect(d).toHaveTextContent("3 orders and 12 comments");
   expect(d).toHaveTextContent("Administrators again after this: old-agency.");
   expect(d).toHaveTextContent("Everybody signs in again, passwords for apps too, and WP Sites HQ as well.");
+  expect(d).toHaveTextContent(LET_FINISH);
   expect(d).not.toHaveTextContent(/A wp-config\.php is put/);
   // Whoever is typing another login doesn't mean this one.
   press(d, "Use another database");

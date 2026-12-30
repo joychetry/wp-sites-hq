@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Backup, Gained, Restore } from "../api";
-import { gainedWords, restoreSaid, until } from "../backups";
+import { gainedWords, LET_FINISH, restoreSaid, until } from "../backups";
 import { Backups } from "../screens/Backups";
 import { site } from "../test-fixtures";
 import { RestoreStrip } from "./Restore";
@@ -132,6 +132,21 @@ test("one with something wrong promises no end, and can be checked again", async
   expect(document.body).not.toHaveTextContent(/You can undo it until|it is kept at/);
   press(d, "Check again");
   expect(calls("restore_continue")).toEqual([{ id: 3 }]);
+});
+
+test("before a restore of the database a person is asked to let imports and updates finish", async () => {
+  const d = await ask();
+  await within(d).findByText(/3 orders/);
+  press(d, "Next");
+  expect(d).toHaveTextContent(LET_FINISH);
+});
+
+test("the files alone need no waiting for imports", async () => {
+  const d = await ask();
+  fireEvent.click(await within(d).findByRole("radio", { name: /^Only the files/ }));
+  press(d, "Next");
+  expect(d).toHaveTextContent("After that you have 24 hours to undo it.");
+  expect(d).not.toHaveTextContent(LET_FINISH);
 });
 
 test("nothing starts without the site's own name", async () => {
