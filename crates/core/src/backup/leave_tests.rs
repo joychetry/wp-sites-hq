@@ -796,6 +796,39 @@ async fn a_file_that_comes_while_a_restore_is_sent_stays() {
     }
 }
 
+/// The site only lacks a file of the backup, so nothing was going to be taken away.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_comes_in_the_place_of_a_file_is_seen_before_the_switch() {
+    let (s, core) = Setup::new().await;
+    let backup = made(&core, s.id).await.id;
+    let good = now(&s);
+    s.fake(|f| {
+        f.files.remove("empty.txt");
+        let mut once = true;
+        f.on_knock = Some(Box::new(move |f, ask| {
+            let now = ask["do"] == "put" && ask["items"][0]["id"] == "tables";
+            if now && std::mem::take(&mut once) {
+                f.write("empty.txt/late.zip", b"late".to_vec());
+                f.folders.push("empty.txt");
+            }
+            Knock::None
+        }));
+    });
+    let bad = now(&s);
+    let t = Shop {
+        s,
+        core,
+        backup,
+        good,
+        bad,
+    };
+    let id = t.begun().await;
+    let r = t.row(id);
+    assert_eq!(r.state, "failed", "{}", r.message);
+    assert!(r.message.contains("empty.txt/late.zip"), "{}", r.message);
+    t.s.fake(|f| assert_eq!(f.files["empty.txt/late.zip"].data, b"late"));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restore_that_would_take_what_was_left_out_changes_nothing() {
     let t = shop().await;

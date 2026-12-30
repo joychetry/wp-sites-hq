@@ -2130,7 +2130,8 @@ impl Run {
         guarded: bool,
     ) -> Go<()> {
         let keeps = Keeps::of(list, &start.said["layout"]);
-        if keeps.is_empty() || !(guarded || plan.iter().any(|l| l.kind == "gone")) {
+        // What comes in can be in the way of something new as well.
+        if keeps.is_empty() || (plan.is_empty() && !guarded) {
             return Ok(());
         }
         self.step("compare", 0)?;
