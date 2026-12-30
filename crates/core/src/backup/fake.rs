@@ -660,7 +660,8 @@ impl Site {
                     let n = |k: &str| i[k].as_u64().unwrap() as usize;
                     let data = match i["id"].as_u64() {
                         Some(id) => work.parts.get(&id.to_string()),
-                        None => self.files.get(i["p"].as_str().unwrap()).map(|f| &f.data),
+                        None => (self.files.get(i["p"].as_str().unwrap()).map(|f| &f.data))
+                            .filter(|d| d.len() == n("size")),
                     };
                     data.and_then(|d| d.get(n("at")..n("at") + n("len")))
                         .is_some_and(|d| i["sha256"] == super::keys::hex(&Sha256::digest(d)))

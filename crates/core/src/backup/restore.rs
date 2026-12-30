@@ -38,6 +38,7 @@ use crate::sites::{Mode, Site, is_local_host};
 use hand::{Asked, Hand};
 
 pub mod hand;
+mod shut;
 
 /// Of a piece of a file, or of rows, in one request.
 const FIRST: usize = 1024 * 1024;
@@ -266,6 +267,9 @@ pub struct Restore {
     pub cache: String,
     /// What the lists left out of the backup, so it wasn't brought back. `None`: nothing, or it isn't known yet.
     pub left_out: Option<LeftOut>,
+    /// Folders that stayed because of such files, and whose own .htaccess or web.config went because the app doesn't know
+    /// that it only refuses everybody. So what is in them may be open to everybody. Empty before the switch and after undo.
+    pub open_folders: Vec<String>,
     /// The app has to sign in to the site again.
     pub signed_out: bool,
     /// While it runs.
@@ -292,9 +296,11 @@ impl Restore {
 }
 
 const COLUMNS: &str = "r.id, r.backup_id, r.backup_at, r.site_id, s.name, s.url, r.what, r.config, r.work, r.step, r.state, r.address, \
-     r.expires_at, r.started_at, r.switched_at, r.ended_at, r.message, r.well, r.reach, r.waits, r.hand, s.sign_in_again, r.cache, r.left_out";
+     r.expires_at, r.started_at, r.switched_at, r.ended_at, r.message, r.well, r.reach, r.waits, r.hand, s.sign_in_again, r.cache, r.left_out, r.open_folders";
 
 fn restore(r: &Row) -> rusqlite::Result<Restore> {
+    // They go in the switch, and an undo brings them back.
+    let went = r.get::<_, Option<i64>>(14)?.is_some() && r.get::<_, String>(10)? != "undone";
     Ok(Restore {
         id: r.get(0)?,
         backup_id: r.get(1)?,
@@ -320,6 +326,10 @@ fn restore(r: &Row) -> rusqlite::Result<Restore> {
         signed_out: r.get(21)?,
         cache: r.get(22)?,
         left_out: serde_json::from_str(&r.get::<_, String>(23)?).ok(),
+        open_folders: match went {
+            true => serde_json::from_str(&r.get::<_, String>(24)?).unwrap_or_default(),
+            false => vec![],
+        },
         busy: None,
     })
 }
@@ -845,6 +855,23 @@ fn inside(path: &[u8], folders: &HashSet<Vec<u8>>) -> bool {
     false
 }
 
+/// All folders above these.
+fn above<'a>(paths: impl Iterator<Item = &'a Vec<u8>>) -> HashSet<&'a [u8]> {
+    let mut out = HashSet::new();
+    for path in paths {
+        let mut p = parent(path);
+        while !p.is_empty() && out.insert(p) {
+            p = parent(p);
+        }
+    }
+    out
+}
+
+/// The last part of a path.
+fn name(path: &[u8]) -> &[u8] {
+    path.rsplit(|b| *b == b'/').next().unwrap_or(path)
+}
+
 /// What a backup leaves out and a restore leaves where it is, also when the folder around it isn't in the backup.
 const STAYS: [&str; 4] = ["other_site", "other_backups", "kept_versions", "restore"];
 /// Never part of a restore: the site's maintenance page is.
@@ -924,13 +951,16 @@ struct Plan {
     lines: Vec<Line>,
     /// Files that look the same and have to be compared.
     look: Vec<Line>,
+    /// Of `lines`: what may be there only to refuse everybody (see `shut`), in a folder that isn't in the backup and stays
+    /// because of what the lists left out. With its size.
+    guards: Vec<(Line, u64)>,
     /// Why it can't be done without taking away what the lists left out.
     clash: Option<String>,
 }
 
 /// What has to change so that the site's files are those of the backup. What goes comes first, a folder before what is in it.
 fn plan(list: &List, now: &Listing, config: Config, keeps: &Keeps) -> Plan {
-    let (mut out, mut look, mut clash) = (vec![], vec![], None);
+    let (mut out, mut look, mut guards, mut clash) = (vec![], vec![], vec![], None);
     for root in rows(&list.roots).filter_map(|r| r["id"].as_str()) {
         let line = |kind, path: &str, mode, file| Line {
             kind,
@@ -997,13 +1027,18 @@ fn plan(list: &List, now: &Listing, config: Config, keeps: &Keeps) -> Plan {
         }
         let left_out = |p: &&&str| keeps.rules.folder(root, &raw(p)).is_some();
         closed.extend(folders.iter().filter(left_out).map(|p| raw(p)));
-        let mut above: HashSet<&[u8]> = HashSet::new();
-        for path in kept.iter().chain(&closed) {
-            let mut p = parent(path);
-            while !p.is_empty() && above.insert(p) {
-                p = parent(p);
-            }
-        }
+        let above = above(kept.iter().chain(&closed));
+        let for_lists = self::above(
+            kept.iter()
+                .chain(closed.iter().filter(|p| keeps.could(root, p))),
+        );
+        // Also one that the backup only has files in.
+        let ours: Vec<Vec<u8>> = (want_folders.iter().map(|f| raw(&f.path)))
+            .chain(want.keys().map(|p| parent(&raw(p)).to_vec()))
+            .collect();
+        let ours: HashSet<&[u8]> = (ours.iter().map(Vec::as_slice))
+            .chain(self::above(ours.iter()))
+            .collect();
         let known: HashSet<&str> = list
             .missing
             .iter()
@@ -1056,6 +1091,15 @@ fn plan(list: &List, now: &Listing, config: Config, keeps: &Keeps) -> Plan {
             let at = raw(p);
             if !want.contains_key(p) && !stays && !inside(&at, &gone) && !kept.contains(&at) {
                 out.push(line("gone", p, 0, 0));
+                let folder = parent(&at);
+                // A link has no size, and is none of them.
+                let size = there.get(p).map_or(0, |f| f.size);
+                if for_lists.contains(folder)
+                    && !ours.contains(folder)
+                    && shut::known(name(&at), size).is_some()
+                {
+                    guards.push((line("gone", p, 0, 0), size));
+                }
             }
         }
         for f in &want_folders {
@@ -1095,6 +1139,7 @@ fn plan(list: &List, now: &Listing, config: Config, keeps: &Keeps) -> Plan {
     Plan {
         lines: out,
         look,
+        guards,
         clash,
     }
 }
@@ -1828,9 +1873,9 @@ impl Run {
         let files = self.row.what != "database";
 
         self.step("compare", 0)?;
-        let mut plan = match files || self.config() == Config::Decided {
+        let (mut plan, guarded) = match files || self.config() == Config::Decided {
             true => self.compare(&list, &start).await?,
-            false => vec![],
+            false => (vec![], false),
         };
         // The database may need another wp-config.php than the site has.
         plan.retain(|l| files || l.path == CONFIG);
@@ -1848,7 +1893,7 @@ impl Run {
             self.load(&list, &mut from).await?;
         }
         if files {
-            self.look_again(&list, &start, &mut plan).await?;
+            self.look_again(&list, &start, &mut plan, guarded).await?;
         }
         let mut lines = vec![];
         for l in &plan {
@@ -1950,20 +1995,24 @@ impl Run {
         }
     }
 
-    /// The whole plan, after comparing what looks the same.
-    async fn compare(&mut self, list: &List, start: &Start) -> Go<Vec<Line>> {
+    /// The whole plan, after comparing what looks the same. And whether something stays only for what is in it.
+    async fn compare(&mut self, list: &List, start: &Start) -> Go<(Vec<Line>, bool)> {
         let now = self.listing(&start.roots).await?;
         let keeps = Keeps::of(list, &start.said["layout"]);
         let Plan {
             lines: mut plan,
             look,
+            guards,
             clash,
         } = plan(list, &now, self.config(), &keeps);
+        let mut guarded = false;
         if self.row.what != "database" {
             if let Some(m) = clash {
                 return Err(End::Refused(m));
             }
             self.not_back(list, &now)?;
+            guarded = !guards.is_empty();
+            self.guard(&mut plan, guards).await?;
         }
         let mut asked = vec![];
         for (i, l) in look.iter().enumerate() {
@@ -1982,23 +2031,76 @@ impl Run {
                 .filter(|(i, _)| !same.contains_key(i) || !same[i])
                 .map(|(_, l)| l),
         );
-        Ok(plan)
+        Ok((plan, guarded))
+    }
+
+    /// What does nothing but refuse everybody stays: it is taken out of the plan. Only by its content, which the site
+    /// compares; without a clear yes it goes. Those that go are returned, and their folders are written down.
+    async fn guard(&mut self, plan: &mut Vec<Line>, guards: Vec<(Line, u64)>) -> Go<Vec<Line>> {
+        let (mut asked, mut of) = (vec![], vec![]);
+        for (n, (l, size)) in guards.iter().enumerate() {
+            for sum in shut::known(name(&raw(&l.path)), *size).unwrap_or_default() {
+                let item = json!({ "r": l.root, "p": l.path, "at": 0, "len": size, "size": size, "sha256": sum });
+                asked.push((of.len(), item));
+                of.push(n);
+            }
+        }
+        let same = self.same(asked).await?;
+        let stay: HashSet<usize> = (of.iter().enumerate())
+            .filter(|(i, _)| same.get(i) == Some(&true))
+            .map(|(_, n)| *n)
+            .collect();
+        let (mut stays, mut goes) = (HashSet::new(), vec![]);
+        for (n, (l, _)) in guards.into_iter().enumerate() {
+            match stay.contains(&n) {
+                true => _ = stays.insert((l.root, l.path)),
+                false => goes.push(l),
+            }
+        }
+        if !stays.is_empty() {
+            plan.retain(|l| !stays.contains(&(l.root.clone(), l.path.clone())));
+        }
+        let mut open: Vec<_> = (goes.iter().map(|l| (&l.root, raw(&l.path))))
+            .filter(|(_, path)| shut::keeps_out(name(path)))
+            .map(|(root, path)| shown(root, parent(&path)))
+            .collect();
+        open.sort();
+        open.dedup();
+        self.save("open_folders = ?2", &json!(open).to_string())?;
+        Ok(goes)
     }
 
     /// Sending can take hours, and what goes as a whole takes along what somebody put there meanwhile. So the site is listed
     /// once more right before the switch, and a folder with something in it now that the lists left out stays after all.
-    async fn look_again(&mut self, list: &List, start: &Start, plan: &mut Vec<Line>) -> Go<()> {
+    /// `guarded`: something is there that stays only for what is in it, so that is looked at again too.
+    async fn look_again(
+        &mut self,
+        list: &List,
+        start: &Start,
+        plan: &mut Vec<Line>,
+        guarded: bool,
+    ) -> Go<()> {
         let keeps = Keeps::of(list, &start.said["layout"]);
-        if keeps.is_empty() || !plan.iter().any(|l| l.kind == "gone") {
+        if keeps.is_empty() || !(guarded || plan.iter().any(|l| l.kind == "gone")) {
             return Ok(());
         }
         self.step("compare", 0)?;
         let now = self.listing(&start.roots).await?;
-        let new = self::plan(list, &now, self.config(), &keeps);
-        match new.clash.or_else(|| spare(plan, &new.lines, &now)) {
-            Some(m) => Err(End::Refused(m)),
-            None => Ok(()),
+        let mut new = self::plan(list, &now, self.config(), &keeps);
+        if let Some(m) = new.clash {
+            return Err(End::Refused(m));
         }
+        let goes = self.guard(&mut new.lines, new.guards).await?;
+        if let Some(m) = spare(plan, &new.lines, &now) {
+            return Err(End::Refused(m));
+        }
+        // It was one that stays, or wasn't there.
+        for l in goes {
+            if !plan.contains(&l) {
+                plan.push(l);
+            }
+        }
+        Ok(())
     }
 
     /// Written down with the restore: what it doesn't bring back.
@@ -2674,8 +2776,9 @@ mod tests {
         let mut now = Listing::default();
         (now.files, now.folders, now.problems) = (files, folders, problems.collect());
         let config = if config { Config::Asked } else { Config::Stays };
-        let Plan { lines, look, clash } =
-            plan(&list, &now, config, &Keeps::of(&list, &Value::Null));
+        let Plan {
+            lines, look, clash, ..
+        } = plan(&list, &now, config, &Keeps::of(&list, &Value::Null));
         assert_eq!(clash, None);
         let look: Vec<_> = look.into_iter().map(|l| l.path).collect();
         let out = lines.iter().map(|l| format!("{} {}", l.kind, l.path));
@@ -2844,6 +2947,80 @@ mod tests {
         ];
         let out = with_lists(&[], &["y/", "z/", "w/", "v/"], &odd).unwrap();
         assert_eq!(out, ["gone v", "gone w"]);
+    }
+
+    #[test]
+    fn only_a_folder_that_stays_for_the_lists_can_keep_its_guard() {
+        let guards = |had: &[&str], there: &[&str], odd: &[(&str, &str)], types: &[&str]| {
+            let (mut files, mut folders) = files_of(had);
+            let mut now = listed(there, odd);
+            let all = files.iter_mut().chain(&mut now.files).map(|f| &mut f.root);
+            let all = all.chain((folders.iter_mut().chain(&mut now.folders)).map(|f| &mut f.root));
+            let all = all.chain(now.problems.iter_mut().filter_map(|p| p.root.as_mut()));
+            all.for_each(|root| *root = "wordpress".into());
+            let list = List {
+                roots: json!([{ "id": "wordpress" }]),
+                leave_out: LeaveOut {
+                    types: types.iter().map(|t| (*t).into()).collect(),
+                    folders: vec!["x/old".into()],
+                },
+                files,
+                folders,
+                ..Default::default()
+            };
+            let keeps = Keeps::of(&list, &Value::Null);
+            let p = plan(&list, &now, Config::Stays, &keeps);
+            // Whoever doesn't ask the site takes them away.
+            assert!(p.guards.iter().all(|(l, _)| p.lines.contains(l)));
+            let all = p.guards.into_iter().map(|(l, n)| format!("{}:{n}", l.path));
+            all.collect::<Vec<_>>()
+        };
+        let there = [
+            ".htaccess",
+            "a/",
+            "a/.htaccess:13",
+            "a/b/",
+            "a/b/.htaccess:7",
+            "a/b/index.php",
+            "a/b/.user.ini",
+            "a/b/evil.php",
+            "a/b/c.zip",
+            "a/no/",
+            "a/no/.htaccess",
+            "g/",
+            "g/.htaccess",
+        ];
+        let zip: &[&str] = &[".zip"];
+        assert_eq!(
+            guards(&[], &there, &[], zip),
+            ["a/.htaccess:13", "a/b/.htaccess:7", "a/b/index.php:1"]
+        );
+        // The backup has the folder: it says whether there is one.
+        assert_eq!(
+            guards(&["a/"], &there, &[], zip),
+            ["a/b/.htaccess:7", "a/b/index.php:1"]
+        );
+        assert_eq!(
+            guards(&["a/", "a/b/", "a/b/.htaccess:7"], &there, &[], zip),
+            Vec::<String>::new()
+        );
+        // Also when it only has files in it.
+        assert!(guards(&["a/b/d/x.php"], &there, &[], zip).is_empty());
+        // Nothing of the lists is in it: without them it goes, or stays for another site.
+        assert!(guards(&[], &there, &[], &[]).is_empty());
+        let shop = [("a/b/shop", "other_site")];
+        assert!(guards(&[], &there[..10], &shop, &[]).is_empty());
+        assert_eq!(guards(&[], &there[..10], &shop, zip).len(), 3);
+        // Above a folder on the list, and a link, which is never known.
+        assert_eq!(
+            guards(
+                &[],
+                &["x/", "x/old/", "x/old/.htaccess"],
+                &[("x/.htaccess", "link")],
+                &[]
+            ),
+            ["x/.htaccess:0"]
+        );
     }
 
     #[test]

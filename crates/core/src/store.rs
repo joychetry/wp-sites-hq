@@ -37,6 +37,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0025_uptime_index.sql"),
     include_str!("../migrations/0026_restore_cache.sql"),
     include_str!("../migrations/0027_backup_leave_out.sql"),
+    include_str!("../migrations/0028_open_folders.sql"),
 ];
 
 /// Schema version this build writes.

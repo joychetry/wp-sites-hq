@@ -341,7 +341,7 @@ async fn a_backup_stopped_by_an_older_app_goes_on_without_lists() {
     // As the app before this one left it.
     let c = Connection::open(crate::paths::database(s.home.path())).unwrap();
     c.execute_batch(
-        "DROP TABLE backup_leave_out; ALTER TABLE backups DROP COLUMN leave_out; ALTER TABLE restores DROP COLUMN left_out;
+        "DROP TABLE backup_leave_out; ALTER TABLE backups DROP COLUMN leave_out; ALTER TABLE restores DROP COLUMN left_out; ALTER TABLE restores DROP COLUMN open_folders;
          UPDATE settings SET value = json_remove(value, '$.leave_out') WHERE key = 'backups'; PRAGMA user_version = 26;",
     )
     .unwrap();
@@ -537,6 +537,117 @@ async fn by_hand_too_and_on_an_emptied_site() {
             .keys()
             .all(|p| !p.ends_with(".zip") && !p.contains("/old/"))
     );
+}
+
+const DENY: &str = "deny from all";
+const EVIL: &str = "deny from all\nAddType application/x-httpd-php .zip";
+
+/// Files that keep visitors out, in folders that stay only for a .zip, and in one that the backup has. What is there after a
+/// restore is in `good`.
+async fn guarded() -> Shop {
+    let mut t = shop().await;
+    let new = "wp-content/plugins/new";
+    let all = [
+        (format!("{new}/data/.htaccess"), DENY, true),
+        (
+            format!("{new}/data/index.php"),
+            "<?php\n// Silence is golden.\n",
+            true,
+        ),
+        (format!("{new}/data/index.html"), "", true),
+        (format!("{new}/data/.user.ini"), "", false),
+        // Above it, up to the first folder that the backup has.
+        (
+            format!("{new}/.htaccess"),
+            "Order deny,allow\nDeny from all\n",
+            true,
+        ),
+        // Only a list of the folder is what this one could have kept from anybody.
+        (format!("{new}/index.php"), "<?php // mine", false),
+        (format!("{new}/evil/.htaccess"), EVIL, false),
+        (
+            format!("{new}/evil/index.php"),
+            "<?php // Silence is golden?",
+            false,
+        ),
+        (format!("{new}/byte/.htaccess"), "deny from al1", false),
+        (format!("{new}/byte/Web.config"), "<configuration/>", false),
+        (format!("{new}/goes/.htaccess"), EVIL, false),
+        ("wp-content/plugins/.htaccess".into(), DENY, false),
+    ];
+    let zips = [format!("{new}/evil/a.zip"), format!("{new}/byte/a.zip")];
+    t.s.fake(|f| {
+        for (path, text, _) in &all {
+            f.write(path, text.as_bytes().to_vec());
+        }
+        for path in &zips {
+            f.write(path, b"zip".to_vec());
+        }
+        f.folders.extend([
+            "wp-content/plugins/new/evil",
+            "wp-content/plugins/new/byte",
+            "wp-content/plugins/new/goes",
+        ]);
+    });
+    t.bad = now(&t.s);
+    let stays = all.iter().filter(|(_, _, stays)| *stays).map(|a| &a.0);
+    for path in stays.chain(&zips) {
+        t.good.0.insert(path.clone(), t.bad.0[path].clone());
+    }
+    t
+}
+
+const OPEN: [&str; 2] = ["wp-content/plugins/new/byte", "wp-content/plugins/new/evil"];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_only_refuses_everybody_stays_with_what_the_lists_left_out() {
+    let t = guarded().await;
+    let id = t.begun().await;
+    assert_eq!(t.row(id).state, "ready", "{}", t.row(id).message);
+    t.is(&t.good, "restored");
+    assert_eq!(t.row(id).open_folders, OPEN);
+    t.core.undo_restore(id).unwrap();
+    idle(&t.core).await;
+    t.is(&t.bad, "undone");
+    assert!(t.row(id).open_folders.is_empty(), "they are back");
+
+    // Through a file it is the same.
+    down(&t.s);
+    let h = Hand::start(&t.s, &t.core, t.backup, What::Files).await;
+    h.upload().await;
+    let look = t.core.look_at_hand(h.id, None, None).await.unwrap();
+    assert!(h.row().open_folders.is_empty(), "nothing is gone yet");
+    h.agree_to(look).await;
+    t.is(&t.good, "by hand");
+    h.done(Core::keep_restore).await;
+    assert_eq!(h.row().open_folders, OPEN);
+}
+
+/// The site has nothing else to change: only then it isn't listed again for another reason.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_is_changed_while_a_restore_is_sent_goes() {
+    let t = shop().await;
+    let id = t.begun().await;
+    t.core.keep_restore(id).unwrap();
+    idle(&t.core).await;
+    let path = "wp-content/plugins/new/data/.htaccess";
+    let clean = now(&t.s);
+    t.s.fake(|f| {
+        f.folders.retain(|p| !p.ends_with("/evil"));
+        f.write(path, DENY.into());
+        let mut once = true;
+        f.on_knock = Some(Box::new(move |f, ask| {
+            let now = ask["do"] == "put" && ask["items"][0]["id"] == "tables";
+            if now && std::mem::take(&mut once) {
+                f.write(path, EVIL.into());
+            }
+            Knock::None
+        }));
+    });
+    let id = t.begun().await;
+    assert_eq!(t.row(id).state, "ready", "{}", t.row(id).message);
+    assert_eq!(t.row(id).open_folders, ["wp-content/plugins/new/data"]);
+    t.is(&clean, "it is gone");
 }
 
 /// Put there while the restore is sent, or while it waits at the last step before the switch.
