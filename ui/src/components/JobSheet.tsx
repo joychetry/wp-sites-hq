@@ -3,7 +3,7 @@
 // review it, then watch it run, site by site.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, isQueued, oldPlugin, useBackups, useJob, type BackupFirst, type Backups, type Change, type JobItem, type Site, type SiteInventory } from "../api";
-import { backedUpFirst } from "../backups";
+import { backedUpFirst, lastGood, noted } from "../backups";
 import { FIRST } from "./BackupFolder";
 import { Select } from "./controls";
 import { toast } from "./feedback";
@@ -114,11 +114,13 @@ type First = { data: Backups | null; first: BackupFirst; setFirst: (f: BackupFir
 const isUpdate = ({ change: { action: a } }: PlanRow) => UPDATES.includes(a.do) || (a.do === "install_zip" && !!a.overwrite);
 
 /** Which sites are backed up before their updates, and the choice for this once. */
-function BackupLine({ on, data, first, setFirst }: First & { on: Site[] }) {
+export function BackupLine({ on, data, first, setFirst }: First & { on: Site[] }) {
   const can = on.filter((s) => s.mode !== "basic");
   if (!data || can.length === 0) return null;
   const will = backedUpFirst(can, data, first);
   const none = can.filter((s) => !data.backups.some((b) => b.site_id === s.id) && !will.includes(s));
+  const best = can.flatMap((s) => lastGood(data.backups.filter((b) => b.site_id === s.id)) ?? []);
+  const note = best.some(noted) ? (best.length === 1 ? ", with a note" : ", some with a note") : "";
   return (
     <div className="jobbackup">
       <Glyph name="history" />
@@ -129,7 +131,7 @@ function BackupLine({ on, data, first, setFirst }: First & { on: Site[] }) {
               ? "No site is backed up first."
               : none.length === can.length
                 ? `${can.length === 1 ? `${can[0].name} has` : "These sites have"} no backups, so none is made first.`
-                : `${can.length === 1 ? `${can[0].name} has` : "The sites you back up have"} a complete backup of the last 24 hours.`
+                : `${can.length === 1 ? `${can[0].name} has` : "The sites you back up have"} a complete backup of the last 24 hours${note}.`
             : `${will.length === 1 ? `${will[0].name} is` : `${will.length} sites are`} backed up first. If that fails, ${will.length === 1 ? "it isn't" : "that site isn't"} updated.`}
         </p>
         <label className="row">

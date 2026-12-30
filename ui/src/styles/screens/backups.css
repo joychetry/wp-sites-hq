@@ -94,3 +94,32 @@
 .bk-unlock { display: grid; gap: var(--sp-3); justify-items: start; }
 .bk-unlock .field-label { width: 100%; margin: 0; }
 .bk-unlock input { margin-top: 6px; }
+
+/* What backups leave out: the two lists, what they left out, and its names. */
+.lo, .lo-one, .lo-left, .lo-names { display: grid; gap: var(--sp-3); min-width: 0; }
+.lo p, .lo-left p, .lo-zip p { margin: 0; }
+.lo b, .lo-left b { font-weight: 600; }
+.lo .dim-2 { color: var(--text-2); font-size: var(--fs-sm); }
+.lo-one { gap: var(--sp-2); }
+.lo-one .field-label { margin: 0; }
+.lo-types, .lo-folders, .lo-by, .lo-files ul, .bk-notes ul.names { list-style: none; margin: 0; padding: 0; }
+.lo-types { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.lo bdi, .lo-by bdi, .lo-files bdi, .bk-notes bdi { overflow-wrap: anywhere; min-width: 0; }
+.lo-folders li, .lo-by li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); padding: var(--sp-2) 0; border-top: 1px solid var(--line); font-size: var(--fs-sm); }
+.lo-folders small, .lo-by small { display: block; margin-top: 2px; color: var(--text-2); font-size: var(--fs-sm); }
+.lo-by li > span:nth-child(2) { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.lo-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-2); }
+.lo-said { min-height: 1.5em; margin-top: var(--sp-1); color: var(--text-2); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.lo .err { overflow-wrap: anywhere; }
+.lo-zip { display: grid; gap: var(--sp-2); min-width: 0; overflow-wrap: anywhere; }
+.lo-switch { display: flex; align-items: flex-start; gap: var(--sp-3); }
+.lo-switch input { flex: none; margin-top: 1px; }
+.lo-switch label { font-weight: 600; color: var(--text); cursor: pointer; }
+.lo-names .row { align-items: center; }
+.lo-names .btn[aria-expanded="true"] .glyph { transform: rotate(180deg); }
+.lo-files { max-height: 240px; overflow: auto; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line-ui); border-radius: var(--radius); background: var(--bg); }
+.lo-files li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-3); padding: 2px 0; font-size: var(--fs-xs); color: var(--text-2); }
+.bk-notes ul.names { display: grid; gap: 2px; padding-left: 22px; color: var(--text-2); }
+.bk-notes ul.names li { display: block; }
+.bk-notes .lo-names { padding: var(--sp-1) 0 0 22px; }
+.bk-plan h3 { margin: 0; font: 600 var(--fs)/1.4 var(--sans); }

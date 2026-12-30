@@ -232,6 +232,12 @@ export type AppUpdate = {
   /** Bytes so far and the total, while downloading. */
   progress: [number, number | null] | null;
 };
+/** What backups leave out. types: ends of file names, like ".zip". folders: seen from the WordPress folder; "b64:..." when the name isn't UTF-8. */
+export type LeaveOut = { types: string[]; folders: string[] };
+/** What the lists left out of a backup. gone: so many of them aren't on the site now; null: not known. */
+export type LeftOut = { files: number; bytes: number; gone: number | null; gone_bytes: number | null };
+/** entry: as it is on the lists. name: to read. */
+export type LeftBy = { entry: string; name: string; files: number; bytes: number };
 /** Something a backup doesn't hold, in the core's words. bad: the site can't be rebuilt without it. */
 export type BackupNote = { level: "bad" | "miss" | "info"; title: string; why: string; names: string[]; more: number };
 export type Backup = {
@@ -263,6 +269,8 @@ export type Backup = {
   notes: BackupNote[];
   /** Why it failed. */
   message: string;
+  /** The lists it was begun with. One that goes on goes on with them. */
+  leave_out: LeaveOut;
 };
 /** A backup or a check that runs now. */
 export type BackupBusy = {
@@ -313,6 +321,11 @@ export type Backups = {
   plans: (BackupPlan & { site_id: number; next: number | null })[];
   keep: BackupKeep;
   first: BackupFirst;
+  /** For all sites, and of the sites with lists of their own. */
+  leave_out: LeaveOut;
+  leave_out_of: Record<string, LeaveOut>;
+  /** .zip files in the uploads of a site that its first backup left out and nobody was told of. 0 files: never say it. */
+  zip_hints: Record<string, { files: number; bytes: number }>;
   /** Why the folder wasn't moved the last time. */
   message: string;
   /** Bytes on the disk by site folder. */
@@ -323,6 +336,8 @@ export type RestoreWhat = "everything" | "files" | "database";
 export type Gained = { /** New ones, pages too. */ posts: number; /** New files. */ media: number; /** Posts, pages and media files that were there before. */ changed: number; comments: number; orders: number | null; users: number; /** Administrators among the users. */ admins: string[] };
 /** gained is null when the site couldn't count it. returning: who is an administrator again; null when the backup doesn't say. files_only: why only the files can be restored, or "". */
 export type RestoreLook = { backup_id: number; site_name: string; at: number; files: number; tables: number; gained: Gained | null; returning: string[] | null; files_only: string;
+  /** null: the lists left nothing out. */
+  left_out: LeftOut | null;
   /** So many sites of a network, or 0. */
   network: number;
   /** The site can't be asked, so a person puts a file there. reason: why. sign_in: the site works, so signing in may be all it needs. */
@@ -339,6 +354,7 @@ export type DbChosen = { which: "site" | "backup" | "typed"; name: string; host:
 export type HandLook = {
   site: DbLogin | null; backup: DbLogin | null; typed: DbLogin | null; database: DbChosen | null; error: string;
   tables: number; gained: Gained | null; admins: string[] | null; outside: string[]; others: string[]; files_only: string;
+  left_out: LeftOut | null;
 };
 export type DbTyped = { name: string; user: string; password: string; host: string };
 /** What an undo loses. gained null: the site couldn't count it. since: when it was switched, by the site's clock; 0 when not known. */
@@ -370,13 +386,25 @@ export type Restore = {
   hand: { base: string; config_up: boolean; file: string; path: string; database: DbChosen | null } | null;
   /** What became of the site's object cache at the last switch or undo. Empty: not known. */
   cache: "" | "cleared" | "nothing" | "failed";
+  /** What the lists left out of the backup, so it wasn't brought back. null: nothing, or not known yet. */
+  left_out: LeftOut | null;
+  /** Folders that stayed, but lost a file that may have kept visitors out. */
+  open_folders: string[];
   /** WP Sites HQ has to sign in to the site again. */
   signed_out: boolean;
   /** While it runs; doing is its step. */
   busy: { doing: string; done: number; total: number; message: string; stopping: boolean } | null;
 };
 /** What a site's backup would hold. least, most: seconds the first one may take. */
-export type BackupLook = { files: number; bytes: number; tables: number; least: number; most: number; slow: boolean; big: boolean; left_out: BackupNote[]; free: number | null };
+export type BackupLook = { files: number; bytes: number; tables: number; least: number; most: number; slow: boolean; big: boolean; left_out: BackupNote[]; free: number | null;
+  /** The lists that count for this backup, and what they leave out of it. */
+  leave_out: LeaveOut; left: { files: number; bytes: number; by: LeftBy[] };
+  /** It goes on with one that isn't finished, and so with the lists of that one. */
+  goes_on: boolean;
+  /** The largest folders in it that could be left out. */
+  biggest: LeftBy[];
+  /** .zip files in the uploads, on the lists or not. */
+  zips: number; zip_bytes: number };
 export type BundlePlugin = { source: string; name: string };
 export type Bundle = { id: number; name: string; plugins: BundlePlugin[] };
 /** A zip kept in WP Sites HQ for an install job. */
@@ -918,6 +946,17 @@ export const api = {
   backups: () => invoke<Backups>("backups_list"),
   backupsOf: (id: number) => invoke<SiteBackups>("backups_of", { id }),
   backupLook: (id: number) => invoke<BackupLook>("backup_look", { id }),
+  /** The last look with the lists as they are now. The site isn't asked; refused when that look is too old. */
+  backupLookAgain: (id: number) => invoke<BackupLook>("backup_look_again", { id }),
+  /** Both answer with the lists as they are kept, or say why something can't be on them. */
+  leaveOut: (lists: LeaveOut) => invoke<LeaveOut>("backups_leave_out", { lists }),
+  /** null: the site goes by those of all sites again. */
+  leaveOutOf: (id: number, lists: LeaveOut | null) => invoke<LeaveOut>("backup_leave_out", { id, lists }),
+  zipsSaid: (id: number) => invoke<void>("backup_zips_said", { id }),
+  /** The files the lists left out of a backup, a hundred from this one on. */
+  leftFiles: (backup: number, from: number, gone: boolean) => invoke<{ total: number; files: { path: string; bytes: number }[] }>("backup_left", { id: backup, from, gone }),
+  /** Opens the system's save dialog; false when it was closed. */
+  leftSave: (backup: number, gone: boolean) => invoke<boolean>("backup_left_save", { id: backup, gone }),
   /** Starts one, or goes on with the site's unfinished one. */
   backupLookStop: (id: number) => invoke<void>("backup_look_stop", { id }),
   backupStart: (id: number) => invoke<number>("backup_start", { id }),

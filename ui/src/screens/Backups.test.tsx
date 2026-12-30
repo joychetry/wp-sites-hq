@@ -25,10 +25,12 @@ const B = site({ id: 2, name: "Blog", url: "https://blog.test" });
 const BASIC = site({ id: 3, name: "Basic", url: "https://basic.test", mode: "basic" });
 const backup = (over: Partial<Backup> = {}): Backup => ({
   id: 1, site_id: 1, site_name: "Shop", site_url: "https://shop.test", folder: "shop", why: "you", state: "complete", files: 10, tables: 3, rows: 40, bytes: 2048, new_bytes: 1024,
-  started_at: NOW - 60, ended_at: NOW - 30, checked_at: NOW - 30, damaged: false, keep: false, odd_clock: false, notes: [], message: "", ...over,
+  started_at: NOW - 60, ended_at: NOW - 30, checked_at: NOW - 30, damaged: false, keep: false, odd_clock: false, notes: [], message: "", leave_out: { types: [], folders: [] }, ...over,
 });
 const busy = (over: Partial<BackupBusy> = {}): BackupBusy => ({ id: 9, site_id: 1, doing: "files", done: 42, total: 100, message: "", stopping: false, left: null, scheduled: false, ...over });
-const base: All = { folder: "/home/anna/Backups", ready: true, can_choose: false, free: 5e9, has_key: true, key_saved_at: 1, backups: [], busy: [], looks: {}, plans: [], keep: { days: 7, weeks: 4, months: 3, updates: 7 }, first: "day", message: "", used: {} };
+const base: All = { folder: "/home/anna/Backups", ready: true, can_choose: false, free: 5e9, has_key: true, key_saved_at: 1, backups: [], busy: [], looks: {}, plans: [], keep: { days: 7, weeks: 4, months: 3, updates: 7 }, first: "day", leave_out: { types: [".zip"], folders: [] }, leave_out_of: {}, zip_hints: {}, message: "", used: {} };
+
+const LISTED = { leave_out: base.leave_out, left: { files: 0, bytes: 0, by: [] }, goes_on: false, biggest: [], zips: 0, zip_bytes: 0 };
 
 let data: All;
 let refuse: Record<string, string>;
@@ -43,7 +45,7 @@ beforeEach(() => {
     if (cmd in answers) return answers[cmd];
     if (cmd === "backups_list") return data;
     if (cmd === "backups_of") return { backups: data.backups.filter((b) => b.site_id === (args as { id: number }).id), used: data.used };
-    if (cmd === "backup_look") return { files: 10, bytes: 2048, tables: 3, least: 120, most: 700, slow: false, big: false, left_out: [{ level: "info", title: "Caches", why: "Made again.", names: ["wp-content/cache"], more: 0 }], free: 5e9 };
+    if (cmd === "backup_look") return { files: 10, bytes: 2048, tables: 3, least: 120, most: 700, slow: false, big: false, left_out: [{ level: "info", title: "Caches", why: "Made again.", names: ["wp-content/cache"], more: 0 }], free: 5e9, ...LISTED };
     if (cmd === "backup_recovery_key") return KEY;
     if (cmd === "site_remove" || cmd === "site_remove_with_backups") return { signed_out: true, message: "Removed." };
     if (cmd === "inventory_list" || cmd === "rules_list") return [];
@@ -142,7 +144,7 @@ test("a first backup doesn't wait for the look at the site", async () => {
   expect(within(dialog).getByRole("button", { name: "Look again" })).toHaveFocus();
   fireEvent.click(within(dialog).getByRole("button", { name: "Look again" }));
   await waitFor(() => expect(calls("backup_look")).toHaveLength(2));
-  await act(async () => found({ files: 10, bytes: 2048, tables: 3, least: 120, most: 700, slow: false, big: false, left_out: [], free: 5e9 }));
+  await act(async () => found({ files: 10, bytes: 2048, tables: 3, least: 120, most: 700, slow: false, big: false, left_out: [], free: 5e9, ...LISTED }));
   expect(within(dialog).getByText("About 2 to 10 minutes")).toBeInTheDocument();
   expect(dialog).toContainElement(document.activeElement as HTMLElement);
   fireEvent.click(within(dialog).getByRole("button", { name: "Start the backup" }));

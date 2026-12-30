@@ -2,20 +2,20 @@
 // Backups: every site's files and database on this computer, encrypted. Made, checked and deleted here;
 // nothing outside this window can.
 import "../styles/screens/backups.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, noTools, useBackups, useRestores, type Backup, type BackupLook, type BackupNote, type BackupPlan, type Backups as All, type Restore, type Site } from "../api";
-import { between, bySite, clock, finished, keepWords, lastGood, NEEDS_PLUGIN, OFFLINE_BACKUPS, onDisk, openRestore, planWords, readWhole, restoreSaid, running, said, WEEKDAYS, when, type SiteBackups } from "../backups";
+import { between, bySite, clock, filesOf, finished, folderName, keepWords, lastGood, LEFT_BY_LISTS, listsOf, NEEDS_PLUGIN, noted, OFFLINE_BACKUPS, onDisk, openRestore, planWords, readWhole, restoreSaid, running, said, sameLists, WEEKDAYS, when, type SiteBackups } from "../backups";
 import { AskToDelete, OpenBackupFolder } from "../components/BackupFolder";
+import { LeaveOut, LeftNames, LeftRows, ZipHint } from "../components/LeaveOut";
 import { Select } from "../components/controls";
 import { Empty, Progress, Skeleton, toast } from "../components/feedback";
-import { fileSize } from "../components/MediaPicker";
 import { Page } from "../components/page";
 import { RecoveryKey, RecoveryKeySheet } from "../components/RecoveryKey";
 import { RestoreBackup } from "../components/Restore";
 import { Sheet } from "../components/Sheet";
 import { SiteTile } from "../components/SiteTile";
 import { AddSiteButton, Button, Glyph, Status } from "../components/ui";
-import { byName, dayTime } from "../format";
+import { byName, dayTime, fileSize } from "../format";
 
 const fail = (e: unknown) => toast(String(e), { tone: "danger" });
 const host = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
@@ -132,7 +132,7 @@ export function Backups({ sites, everySite = true, open, onAdd }: Props) {
             </table>
             <p className="card-foot legend-foot" id="backups-legend">
               <span>
-                <b>Checked</b> means everything in the backup was read back from the disk. <b>Complete</b> means nothing is missing, and what was new in it was read back when it was made. Size is the site&rsquo;s, before it is packed. Backups run while WP Sites HQ is open or in the tray. One that was missed is made once, when it is back.
+                <b>Checked</b> means everything in the backup was read back from the disk. <b>Complete</b> means nothing is missing, and what was new in it was read back when it was made. <b>With a note</b> means something isn&rsquo;t in it, such as what your lists leave out. Size is the site&rsquo;s, before it is packed. Backups run while WP Sites HQ is open or in the tray. One that was missed is made once, when it is back.
               </span>
             </p>
           </section>
@@ -219,7 +219,9 @@ function Callouts({ data, onKey, onFolder, onRetry }: { data: All; onKey: () => 
 
 function Stats({ rows, data }: { rows: SiteBackups[]; data: All }) {
   const mine = rows.filter((r) => r.site);
-  const good = mine.filter((r) => lastGood(r.all)).length;
+  const best = mine.flatMap((r) => lastGood(r.all) ?? []);
+  const good = best.length;
+  const notes = best.filter(noted).length;
   const since = Date.now() / 1000 - DAY;
   const lately = rows.flatMap((r) => r.all).filter((b) => (b.ended_at ?? 0) > since);
   const done = lately.filter((b) => b.state === "complete").length;
@@ -233,7 +235,10 @@ function Stats({ rows, data }: { rows: SiteBackups[]; data: All }) {
         <p className="stat-n">
           <strong>{good}</strong> of {mine.length}
         </p>
-        <p className="stat-note">{good === mine.length ? "Every site has a complete backup." : `${plural(mine.length - good, "site")} without a complete backup.`}</p>
+        <p className="stat-note">
+          {good === mine.length ? "Every site has a complete backup." : `${plural(mine.length - good, "site")} without a complete backup.`}
+          {notes > 0 && ` ${notes === 1 ? "1 backup has" : `${notes} backups have`} a note.`}
+        </p>
       </div>
       <div className="stat">
         <h2 className="label">Last 24 hours</h2>
@@ -353,8 +358,8 @@ function Row({ row: r, restore, plan, ready, onStart, onOpen }: { row: SiteBacku
   );
 }
 
-/** What isn't in a backup, the worst first. */
-function Notes({ notes }: { notes: BackupNote[] }) {
+/** What isn't in a backup, the worst first. `names`: under what the lists left out, a way to the files. */
+function Notes({ notes, names }: { notes: BackupNote[]; names?: ReactNode }) {
   if (!notes.length) return <p className="dim-2">Nothing was left out.</p>;
   const tone = { bad: "danger", miss: "warning", info: "info" } as const;
   return (
@@ -365,7 +370,19 @@ function Notes({ notes }: { notes: BackupNote[] }) {
             <b>{n.title}</b>
           </Status>
           <p>{n.why}</p>
-          {n.names.length > 0 && (
+          {n.title.startsWith(LEFT_BY_LISTS) ? (
+            <>
+              <ul className="mono names">
+                {n.names.map((x) => (
+                  <li key={x}>
+                    <bdi>{x}</bdi>
+                  </li>
+                ))}
+                {n.more > 0 && <li>and {n.more.toLocaleString("en")} more</li>}
+              </ul>
+              {names}
+            </>
+          ) : n.names.length > 0 && (
             <p className="mono names">
               {n.names.slice(0, 8).join(", ")}
               {n.names.length + n.more > Math.min(8, n.names.length) && ` and ${(n.names.length + n.more - Math.min(8, n.names.length)).toLocaleString("en")} more`}
@@ -393,6 +410,15 @@ function OneSite({ row: r, data, restore, onStart, onRestore, onClose }: OneSite
     left.current = null;
   }, [r.all.length]);
   const now = r.busy && running(r.busy);
+  // Said once: from here on the core doesn't name it any more, and it stays until this is closed.
+  const [zips, setZips] = useState<{ files: number; bytes: number } | null>(null);
+  const hint = r.site ? data.zip_hints[r.site.id] : undefined;
+  useEffect(() => {
+    if (!hint?.files) return;
+    setZips(hint);
+    api.zipsSaid(r.site!.id).catch(() => {});
+  }, [hint?.files]);
+  const begun = r.all.some((b) => ["running", "stopped", "failed"].includes(b.state) && !sameLists(b.leave_out, listsOf(data, r.site?.id)));
   return (
     <Sheet
       title={r.name}
@@ -411,7 +437,15 @@ function OneSite({ row: r, data, restore, onStart, onRestore, onClose }: OneSite
       }
     >
       <div className="bk-one">
+        {r.site && zips && <ZipHint {...zips} later site={r.site} data={data} />}
         {r.site && <Schedule key={r.site.id} site={r.site} data={data} why={why} />}
+        {r.site && !why && (
+          <section className="bk-plan" aria-label="Leave out">
+            <h3>Leave out</h3>
+            <LeaveOut site={r.site} data={data} />
+            {begun && <p className="dim-2">The backup that isn&rsquo;t finished goes on with the lists it began with. To begin again with these, delete it first.</p>}
+          </section>
+        )}
         {now && (
           <section className="bk-now" aria-label="Running now">
             <div>
@@ -627,7 +661,7 @@ function One({ b, all, busy, ready, onRestore, onLeave }: { b: Backup; all: Back
             </div>
           </dl>
           <h3>Not in it</h3>
-          <Notes notes={b.notes} />
+          <Notes notes={b.notes} names={<LeftNames id={b.id} />} />
         </div>
       )}
     </li>
@@ -653,11 +687,16 @@ function FirstBackup({ site: given, sites, data, onChoose, onClose }: { site: Si
   const [tried, setTried] = useState(0);
   const [stopped, setStopped] = useState(false);
   const what = useRef<HTMLDivElement>(null);
+  // Only what a person saw counts as said.
+  const zips = useRef(false);
+  const turn = useRef(0);
   const stop = useRef<HTMLButtonElement>(null);
   const id = site?.id;
   useEffect(() => {
     if (id == null || stopped) return;
     let on = true;
+    turn.current++;
+    zips.current = false;
     setLook(null);
     setError(null);
     const over = (then: () => void) => {
@@ -676,6 +715,14 @@ function FirstBackup({ site: given, sites, data, onChoose, onClose }: { site: Si
       void api.backupLookStop(id).catch(() => {});
     };
   }, [id, tried, stopped]);
+  // The same look with the lists as they are now. One that is too old is made again.
+  const again = async () => {
+    const n = ++turn.current;
+    const l = await api.backupLookAgain(id!).catch(() => null);
+    if (n !== turn.current) return;
+    if (l) setLook(l);
+    else setTried((t) => t + 1);
+  };
   const next = steps[steps.indexOf(step) + 1];
   const starts = step === "where" || (step === "what" && next !== "where");
   const now = data.busy.find((b) => b.site_id === id);
@@ -684,6 +731,7 @@ function FirstBackup({ site: given, sites, data, onChoose, onClose }: { site: Si
     setBusy(true);
     try {
       await api.backupStart(id!);
+      if (zips.current) api.zipsSaid(id!).catch(() => {});
       if (next) setStep(next);
       else {
         toast(`Backing up ${site!.name}. You can go on working.`);
@@ -765,7 +813,7 @@ function FirstBackup({ site: given, sites, data, onChoose, onClose }: { site: Si
               </Button>
             </div>
           ) : look ? (
-            <What look={look} />
+            <What key={id} look={look} site={site!} data={data} onChange={again} onZips={() => (zips.current = true)} />
           ) : (
             site && (
               <>
@@ -820,7 +868,42 @@ function FirstBackup({ site: given, sites, data, onChoose, onClose }: { site: Si
   );
 }
 
-function What({ look }: { look: BackupLook }) {
+/** So many of the largest folders are offered at first. */
+const FEW = 5;
+
+type WhatProps = { look: BackupLook; site: Site; data: All; onChange: () => void; onZips: () => void };
+
+function What({ look, site, data, onChange, onZips }: WhatProps) {
+  const [lists, setLists] = useState(false);
+  const [all, setAll] = useState(false);
+  // It stays while the switch in it is used, wherever that stands.
+  const [zips] = useState(look.zips > 0 && !look.goes_on && look.leave_out.types.includes(".zip") && data.zip_hints[site.id]?.files !== 0);
+  useEffect(() => {
+    if (zips) onZips();
+  }, [zips]);
+  const big = useRef<HTMLUListElement>(null);
+  const busy = useRef(false);
+  // The folder that was left out takes its button with it: focus goes to the one in its place.
+  const gone = useRef<number | null>(null);
+  useEffect(() => {
+    if (gone.current == null) return;
+    const rows = big.current?.querySelectorAll<HTMLElement>("button") ?? [];
+    rows[Math.min(gone.current, rows.length - 1)]?.focus();
+    gone.current = null;
+  }, [look]);
+  const leave = async (entry: string, at: number) => {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      await api.leaveOutOf(site.id, { ...look.leave_out, folders: [...look.leave_out.folders, entry] });
+      gone.current = at;
+      onChange();
+    } catch (e) {
+      fail(e);
+    }
+    busy.current = false;
+  };
+  const { left } = look;
   return (
     <>
       <dl className="dl">
@@ -857,8 +940,56 @@ function What({ look }: { look: BackupLook }) {
           </span>
         </p>
       )}
+      {zips && look.zips > 0 && <ZipHint files={look.zips} bytes={look.zip_bytes} site={site} data={data} onChange={onChange} />}
       <h3>Not in the backup</h3>
-      <Notes notes={look.left_out} />
+      <div className="lo-left">
+        <p role="status">
+          <b>{left.files ? `Left out by your lists: ${filesOf(left.files, left.bytes)}` : "Your lists leave nothing out of this site."}</b>
+        </p>
+        {left.by.length > 0 && <LeftRows by={left.by} />}
+        {look.goes_on ? (
+          <p className="dim-2">A backup of this site isn&rsquo;t finished. This one goes on with it, and with the lists it began with.</p>
+        ) : (
+          <div>
+            <Button small aria-expanded={lists} onClick={() => setLists(!lists)}>
+              Change the lists
+              <Glyph name="chevron-down" />
+            </Button>
+          </div>
+        )}
+        {lists && !look.goes_on && (
+          <section className="bk-plan" aria-label="Leave out">
+            <LeaveOut site={site} data={data} onChange={onChange} />
+          </section>
+        )}
+      </div>
+      {look.left_out.length > 0 && <Notes notes={look.left_out} />}
+      {!look.goes_on && look.biggest.length > 0 && (
+        <>
+          <h3>The biggest folders in it</h3>
+          <p className="dim-2">Each with everything inside, so one can be part of another. What you leave out here stays out of the backups of this site only.</p>
+          <ul className="lo-by" ref={big} aria-label="The biggest folders in the backup">
+            {look.biggest.slice(0, all ? undefined : FEW).map((b, i) => (
+              <li key={b.entry}>
+                <span>
+                  <bdi className="mono">{b.name}</bdi>
+                  <small>{filesOf(b.files, b.bytes)}</small>
+                </span>
+                <Button small aria-label={`Leave out ${folderName(b.entry)}`} onClick={() => leave(b.entry, i)}>
+                  Leave out
+                </Button>
+              </li>
+            ))}
+          </ul>
+          {look.biggest.length > FEW && (
+            <div>
+              <Button small aria-expanded={all} onClick={() => setAll(!all)}>
+                {all ? "Show fewer" : `Show ${look.biggest.length - FEW} more`}
+              </Button>
+            </div>
+          )}
+        </>
+      )}
     </>
   );
 }

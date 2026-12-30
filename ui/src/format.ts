@@ -114,3 +114,5 @@ export const STATUS_LABEL: Record<string, string> = {
   future: "Scheduled",
   trash: "In the trash",
 };
+/** Sizes as WordPress writes them (1 MB = 1024 KB), so "64 MB" here is the site's own "64 MB". */
+export const fileSize = (n: number) => (n >= 2 ** 30 ? `${+(n / 2 ** 30).toFixed(1)} GB` : n >= 2 ** 20 ? `${+(n / 2 ** 20).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} bytes`);

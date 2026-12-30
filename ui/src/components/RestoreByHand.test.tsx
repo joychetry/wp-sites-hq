@@ -17,17 +17,17 @@ const FILE = "wpshq-restore-0123456789abcdef0123456789abcdef.php";
 const HAND = { base: "https://shop.test/wp", config_up: false, file: FILE, path: `/home/you/Downloads/${FILE}`, database: null };
 const waits = (what: Restore["waits"], over: Partial<Restore> = {}): Restore => ({
   id: 3, backup_id: 5, backup_at: NOW - 60, site_id: 1, site_name: "Shop", site_url: "https://shop.test", what: "everything", step: "begin", state: "waiting", until: NOW + 86000, started_at: NOW,
-  switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: what, hand: HAND, cache: "cleared", signed_out: true, busy: null, ...over,
+  switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: what, hand: HAND, cache: "cleared", left_out: null, open_folders: [], signed_out: true, busy: null, ...over,
 });
 const DB = { name: "shop", host: "localhost", user: "shop", opens: true, tables: 12, why: "" };
 const FOUND: HandLook = {
   site: DB, backup: DB, typed: null, database: { which: "site", name: "shop", host: "localhost", user: "shop", config: "keep", agreed: false }, error: "", tables: 12,
-  gained: { posts: 0, media: 0, changed: 0, comments: 12, orders: 3, users: 0, admins: [] }, admins: ["old-agency"], outside: [], others: [], files_only: "",
+  gained: { posts: 0, media: 0, changed: 0, comments: 12, orders: 3, users: 0, admins: [] }, admins: ["old-agency"], outside: [], others: [], files_only: "", left_out: null,
 };
-const LOOK = { backup_id: 5, site_name: "Shop", at: NOW - 60, files: 10, tables: 3, gained: null, returning: [], files_only: "", network: 0, by_hand: true, reason: "The site answered with HTTP 500.", sign_in: false, older: false, clock: 0 };
+const LOOK = { backup_id: 5, site_name: "Shop", at: NOW - 60, files: 10, tables: 3, gained: null, returning: [], files_only: "", left_out: null, network: 0, by_hand: true, reason: "The site answered with HTTP 500.", sign_in: false, older: false, clock: 0 };
 const BACKUP = {
   id: 5, site_id: 1, site_name: "Shop", site_url: "https://shop.test", folder: "shop", why: "you", state: "complete", files: 10, tables: 3, rows: 40, bytes: 2048, new_bytes: 1024,
-  started_at: NOW - 60, ended_at: NOW - 30, checked_at: NOW - 30, damaged: false, keep: false, odd_clock: false, notes: [], message: "",
+  started_at: NOW - 60, ended_at: NOW - 30, checked_at: NOW - 30, damaged: false, keep: false, odd_clock: false, notes: [], message: "", leave_out: { types: [], folders: [] },
 };
 
 let restores: Restore[];
@@ -40,7 +40,7 @@ beforeEach(() => {
     if (a !== undefined) return typeof a === "function" ? a(args) : a;
     if (cmd === "restore_list") return restores;
     if (cmd === "backups_list")
-      return { folder: "/b", ready: true, can_choose: false, free: 5e9, has_key: true, key_saved_at: 1, backups: [BACKUP], busy: [], plans: [], keep: { days: 7, weeks: 4, months: 3, updates: 7 }, first: "day", message: "", used: {} };
+      return { folder: "/b", ready: true, can_choose: false, free: 5e9, has_key: true, key_saved_at: 1, backups: [BACKUP], busy: [], plans: [], keep: { days: 7, weeks: 4, months: 3, updates: 7 }, first: "day", leave_out: { types: [".zip"], folders: [] }, leave_out_of: {}, zip_hints: {}, message: "", used: {} };
     return null;
   });
 });

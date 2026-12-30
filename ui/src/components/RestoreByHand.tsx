@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, type DbChosen, type DbLogin, type DbTyped, type HandLook, type Restore } from "../api";
 import { LET_FINISH, restoreSaid, until, untouched, when } from "../backups";
 import { Skeleton, toast } from "./feedback";
+import { NotBack } from "./LeaveOut";
 import { Admins, Lost } from "./Restore";
 import { Sheet } from "./Sheet";
 import { Button, Glyph } from "./ui";
@@ -251,13 +252,14 @@ function Found({ look, d, r }: { look: HandLook; d: DbChosen; r: Restore }) {
   return (
     <>
       {files || look.tables > 0 ? (
-        <Lost what={r.what} gained={look.gained} since={when(r.backup_at)} />
+        <Lost what={r.what} gained={look.gained} since={when(r.backup_at)} listed={look.left_out != null} />
       ) : (
         <p className="callout">
           <Glyph name="info" />
           <span>There are no tables of the site in this database, so nothing in it is lost.</span>
         </p>
       )}
+      <NotBack left={r.what === "database" ? null : look.left_out} backup={r.backup_id} late="How many that is, you see when the restore is done." />
       <ul className="rs-list">
         {d.config !== "keep" && (
           <li>

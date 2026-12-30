@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // axe on every screen, in both themes and both row heights, plus the
 // keyboard and zoom checks axe can't do. Serious and critical issues fail.
-import { expect, test } from "@playwright/test";
+import { expect, type Locator, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { choose, SCREENS, show } from "./screens";
 
@@ -94,6 +94,44 @@ test("Tab stays inside the job sheet, and Esc gives focus back", async ({ page }
     expect(await page.evaluate(() => !!document.activeElement?.closest(".sheet"))).toBe(true);
   }
   await page.keyboard.press("Escape");
+  await expect(open).toBeFocused();
+});
+
+test("what backups leave out is changed from the keyboard, and Esc gives focus back", async ({ page }) => {
+  await show(page, SCREENS.find((s) => s.name === "backups")!, "light");
+  const open = page.getByRole("button", { name: "Backups of MC A" }).first();
+  await open.focus();
+  await page.keyboard.press("Enter");
+  const to = async (what: Locator) => {
+    for (let i = 0; i < 60 && !(await what.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press("Tab");
+    await expect(what).toBeFocused();
+  };
+  await to(page.getByRole("button", { name: "Give this site its own lists" }));
+  await page.keyboard.press("Enter");
+  // The first box to add to: the button that was pressed is gone.
+  const type = page.getByRole("textbox", { name: "A file type to leave out" });
+  await expect(type).toBeFocused();
+  await page.keyboard.type("mp4");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Added .mp4.")).toBeVisible();
+  await expect(type).toBeFocused();
+  const folder = page.getByRole("textbox", { name: "A folder to leave out" });
+  await to(folder);
+  for (const f of ["one", "two"]) {
+    await page.keyboard.type(f);
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(`Added ${f}.`)).toBeVisible();
+  }
+  const off = (f: string) => page.getByRole("button", { name: `Take ${f} off the list` });
+  await off("two").waitFor();
+  await page.keyboard.press("Shift+Tab");
+  await expect(off("two")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(off("one")).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(folder).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(open).toBeFocused();
 });
 

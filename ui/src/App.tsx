@@ -68,7 +68,7 @@ const PAGE_WORDS: Partial<Record<Section, string>> = {
   "Site tools": "broken links emails sent scheduled tasks cron snippets code",
   Monitoring: "uptime down speed certificate ssl domain expiry",
   Security: "vulnerabilities hacked scan safe",
-  Backups: "restore copy save schedule undo",
+  Backups: "restore copy save schedule undo exclude leave out",
   Clients: "customers costs charges hosting price renew invoice",
   Store: "woocommerce shop orders sales stock products",
   Reports: "pdf monthly client send email",
@@ -79,7 +79,7 @@ const PAGE_WORDS: Partial<Record<Section, string>> = {
 const CARDS: [string, string, string][] = [
   ["set-look", "Look: theme, density and text size", "dark light mode font bigger smaller appearance colours"],
   ["set-computer", "This computer: start with it", "autostart login tray background open"],
-  ["set-backups", "Backup folder, recovery key and how many are kept", "disk move restore encryption password delete old"],
+  ["set-backups", "Backup folder, recovery key, what is left out and how many are kept", "disk move restore encryption password delete old exclude leave zip file types folders"],
   ["set-data", "Your data", "export import file folder"],
   ["set-app", "Updates for WP Sites HQ", "new version upgrade app about"],
   ["set-rules", "Update rules", "ignore wait hours window schedule night automatic hold"],

@@ -13,7 +13,7 @@ import { ACF_FIELDS } from "./acf-fixture";
 import { PRO_TOOLS, proSites, siteTools } from "./site-tools-fixture";
 import { vulnTitle } from "../src/format";
 import { inWindow } from "../src/fleet";
-import type { Action, Backup, BackupBusy, BackupNote, Backups, ActivityRow, Alert, AppSettings, BackupFirst, BackupKeep, BackupPlan, Channel, ChannelEdit, OpenedBackups, HandLook, Restore, Held, Rule, UpdateWindow, ReportAsk, ReportBranding, ReportEdits, ReportMail, ReportRun, ReportSchedule, ScheduleEdit, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Kept, Media, Monitor, PicturePage, SitePictures, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
+import type { Action, Backup, BackupBusy, BackupNote, Backups, ActivityRow, Alert, AppSettings, BackupFirst, BackupKeep, BackupLook, LeaveOut, LeftOut, BackupPlan, Channel, ChannelEdit, OpenedBackups, HandLook, Restore, Held, Rule, UpdateWindow, ReportAsk, ReportBranding, ReportEdits, ReportMail, ReportRun, ReportSchedule, ScheduleEdit, OpenReport, PastReport, Bundle, Change, Check, CheckFix, CheckStep, Client, Comment, Cost, Controls, Entry, Item, Job, Kept, Media, Monitor, PicturePage, SitePictures, Post, PostType, Product, Advisory, SecurityReport, Site, SiteInventory, Summary, User } from "../src/api";
 
 const now = Math.floor(Date.now() / 1000);
 // Real tool names first, so the screens offer the actions a Classic Monks site has.
@@ -1113,7 +1113,9 @@ const changed = () => listeners.forEach((f) => f());
 // Backups (crates/core/src/backup), its words as the core says them. ?fixture=bk-none (no backups yet), bk-running,
 // bk-offline, bk-gone (the disk is away), bk-key (the recovery key isn't saved), bk-slow, bk-blind, bk-error, bk-loading,
 // bk-moving, bk-move-failed, bk-ask (a schedule or lower numbers would delete some), bk-alerts, bk-job-first and bk-job-none (a job that
-// backs up first, and one whose backup failed), bk-other (another computer's folder, its key opens a part), bk-other-all, bk-other-mine, bk-other-none.
+// backs up first, and one whose backup failed), bk-other (another computer's folder, its key opens a part), bk-other-all, bk-other-mine, bk-other-none,
+// bk-lists (a site with lists of its own, names of every kind, and a backup by them), bk-nothing (the lists leave nothing out), bk-goes-on (a look
+// at a site with an unfinished backup), bk-hint (.zip files its first backup left out, not said yet), bk-old-look (too old to answer for other lists).
 const LEFT: BackupNote[] = [
   { level: "miss", title: "Folders outside WordPress", why: "Only a setting or a plugin names them, so the site doesn't hand them out. If they hold uploads, copy them yourself.", names: ["/srv/shared/invoices"], more: 0 },
   { level: "info", title: "Caches", why: "The site makes them again by itself.", names: ["wp-content/cache"], more: 0 },
@@ -1121,11 +1123,11 @@ const LEFT: BackupNote[] = [
 ];
 const backup = (over: Partial<Backup>): Backup => ({
   id: 1, site_id: 1, site_name: "MC A", site_url: "https://mc-a.local", folder: "mc-a-1", why: "you", state: "complete", files: 14210, tables: 42, rows: 318_204,
-  bytes: 1_842_000_000, new_bytes: 21_400_000, started_at: now - 7200, ended_at: now - 6990, checked_at: now - 6990, damaged: false, keep: false, odd_clock: false, notes: LEFT.slice(1), message: "", ...over,
+  bytes: 1_842_000_000, new_bytes: 21_400_000, started_at: now - 7200, ended_at: now - 6990, checked_at: now - 6990, damaged: false, keep: false, odd_clock: false, notes: LEFT.slice(1), message: "", leave_out: { types: [".zip"], folders: [] }, ...over,
 });
 const BK = fixture.startsWith("bk-") ? fixture.slice(3) : "";
 let BACKUPS: Backup[] =
-  none || fixture.startsWith("ob-") || ["none", "slow", "blind", "looking"].includes(BK)
+  none || fixture.startsWith("ob-") || ["none", "slow", "blind", "looking", "nothing", "goes-on", "old-look"].includes(BK)
     ? []
     : [
         backup({ id: 9, why: "schedule", checked_at: now - 86400 * 12 }),
@@ -1150,6 +1152,62 @@ const atHour = (hour: number, days = 0) => {
   return d.getTime() / 1000 + (days + (d.getTime() / 1000 > now ? 0 : 1)) * 86400;
 };
 let BK_PLANS: Backups["plans"] = BACKUPS.length && BK !== "ask" ? [{ site_id: 1, every: "day", hour: 2, weekday: 1, next: atHour(2) }, { site_id: 6, every: "week", hour: 3, weekday: 7, next: atHour(3, (13 - new Date(now * 1000).getDay()) % 7) }] : [];
+/** Names a site may give: long, from right to left, not UTF-8, with markup in them. */
+const ODD = ["wp-content/uploads/client-files/2019/finished-projects-that-nobody-has-opened-since-the-move-to-the-new-office/print/high-resolution", "wp-content/uploads/صور-قديمة", `b64:${btoa("wp-content/uploads/caf\xe9")}`, "wp-content/uploads/<b>old</b> & \"new\""];
+let LISTS: LeaveOut = { types: BK === "nothing" ? [] : [".zip"], folders: [] };
+let OWN: Backups["leave_out_of"] = BK === "lists" ? { 1: { types: [".mp4", ".tar.gz", ".zip"], folders: [...ODD, "wp-content/plugins/shop-exports", "wp-content/uploads"] } } : {};
+let HINTS: Backups["zip_hints"] = BK === "hint" ? { 1: { files: 14, bytes: 1_288_490_189 } } : {};
+const byLists = (all: string, names: string[]): BackupNote => ({ level: "miss", title: `Left out by your lists: ${all}`, why: "They can't come back from this backup. A restore leaves those that are on the site then where they are.", names, more: 0 });
+if (BK === "hint") BACKUPS = [backup({ id: 9, notes: [byLists("14 files, 1.2 GB", [".zip: 14 files, 1.2 GB"]), ...LEFT.slice(1)] }), ...BACKUPS.filter((b) => b.site_id !== 1)];
+if (BK === "lists")
+  BACKUPS = [
+    backup({ id: 10, state: "stopped", files: 0, tables: 0, rows: 0, bytes: 0, started_at: now - 3000, ended_at: now - 2900, checked_at: null, notes: [] }),
+    ...BACKUPS.map((b) => (b.id === 9 ? { ...b, leave_out: OWN[1], notes: [byLists("312 files, 1.2 GB", [".zip: 14 files, 1.1 GB", "wp-content/uploads/صور-قديمة: 210 files, 64 MB", "wp-content/uploads/caf\ufffd: 80 files, 31 MB", `${ODD[0]}: 8 files, 12 MB`]), ...LEFT.slice(1)] } : b)),
+  ];
+/** As the core keeps a list, or its sentence on why not. */
+const cleaned = (l: LeaveOut): LeaveOut => {
+  const types = l.types.map((t) => `.${t.trim().toLowerCase().replace(/^\*?\.?/, "")}`);
+  const folders = l.folders.map((f) => f.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, ""));
+  for (const t of types) {
+    if (/^\.(php|css|js)$/.test(t)) throw `A site can't run without its ${t} files, so backups always have them.`;
+    if (/[\s/*?]/.test(t) || t === ".") throw `${t.slice(1)} isn't the end of a file name. Type one like .zip or .mp4.`;
+  }
+  for (const f of folders) {
+    if (f === "wp-content/plugins") throw "A site can't run without its plugins, so backups always have that folder. You can choose the folder of one plugin.";
+    if (/^wp-(admin|includes)/.test(f)) throw `${f.split("/")[0]} is WordPress itself, so backups always have it.`;
+  }
+  return { types: [...new Set(types)].sort(), folders: [...new Set(folders)].sort() };
+};
+/** What the last look listed: a folder, how it ends, files and bytes. */
+const LISTED: [string, string, number, number][] = [
+  ["wp-content/uploads/old-videos", ".mp4", 42, 940_000_000],
+  ["wp-content/uploads/2025", ".jpg", 5210, 412_000_000],
+  ["wp-content/uploads/2024", ".jpg", 3904, 301_000_000],
+  ["wp-content/plugins/shop-exports", ".csv", 380, 96_000_000],
+  [ODD[1], ".jpg", 210, 44_000_000],
+  [ODD[0], ".tif", 18, 21_000_000],
+  ["wp-content/themes/bakery", ".php", 640, 9_000_000],
+  ["wp-includes", ".php", 3806, 19_000_000],
+  ["wp-content/uploads/shop", ".zip", 306, 1_212_000_000],
+  ["wp-content/plugins/shop-exports", ".zip", 6, 76_000_000],
+];
+const lookNow = (id: number): BackupLook => {
+  const lists = BK === "goes-on" ? { types: [".zip"], folders: [] } : (OWN[id] ?? LISTS);
+  const of = ([at, end]: (typeof LISTED)[0]) => lists.folders.find((f) => at === f || at.startsWith(`${f}/`)) ?? lists.types.find((t) => t === end);
+  const sum = (all: typeof LISTED) => ({ files: all.reduce((n, x) => n + x[2], 0), bytes: all.reduce((n, x) => n + x[3], 0) });
+  const listed = BK === "nothing" ? LISTED.filter((x) => x[1] !== ".zip") : LISTED;
+  const [out, have] = [listed.filter(of), listed.filter((x) => !of(x))];
+  const by = [...new Set(out.map((x) => of(x)!))].map((entry) => ({ entry, name: entry, ...sum(out.filter((x) => of(x) === entry)) }));
+  const folders = ["wp-content/uploads", ...new Set(listed.map((x) => x[0]).filter((f) => f !== "wp-includes"))];
+  const biggest = folders.map((entry) => ({ entry, name: entry, ...sum(have.filter((x) => x[0] === entry || x[0].startsWith(`${entry}/`))) }));
+  const zips = sum(listed.filter((x) => x[1] === ".zip" && x[0].startsWith("wp-content/uploads") && !lists.folders.some((f) => x[0] === f || x[0].startsWith(`${f}/`))));
+  const big = BK === "slow";
+  return {
+    ...sum(have), ...(big ? { files: 214_000, bytes: 31 * GiB } : {}), tables: big ? 88 : 42, least: big ? 12 * 3600 : 1100, most: big ? 40 * 3600 : 2900, slow: big, big, left_out: LEFT, free: 212 * GiB,
+    leave_out: lists, left: { ...sum(out), by: by.sort((a, b) => b.bytes - a.bytes) }, goes_on: BK === "goes-on", biggest: biggest.filter((b) => b.bytes > 0).sort((a, b) => b.bytes - a.bytes), zips: zips.files, zip_bytes: zips.bytes,
+  };
+};
+const LEFT_NAMES = Array.from({ length: 312 }, (_, i) => ({ path: i < 4 ? [`${ODD[0]}/poster-final-final-2.zip`, `${ODD[1]}/صورة.zip`, "wp-content/uploads/caf\ufffd/menu.zip", `${ODD[3]}.zip`][i] : `wp-content/uploads/shop/pattern-${i}.zip`, bytes: 9_400_000 - i * 21_000 }));
 let BK_KEEP: BackupKeep = { days: 7, weeks: 4, months: 3, updates: 7 };
 let BK_FIRST: BackupFirst = "day";
 const elsewhere = (name: string, opens: boolean, n = 0): OpenedBackups["sites"][0] => ({
@@ -1164,7 +1222,7 @@ const openedFolder = (key?: string): OpenedBackups => {
   };
 };
 const backupsNow = (): Backups => ({
-  plans: BK_PLANS, keep: BK_KEEP, first: BK_FIRST, message: BK === "move-failed" ? "The new folder has no room left. Everything is still in the old one." : "",
+  plans: BK_PLANS, keep: BK_KEEP, first: BK_FIRST, leave_out: LISTS, leave_out_of: OWN, zip_hints: HINTS, message: BK === "move-failed" ? "The new folder has no room left. Everything is still in the old one." : "",
   folder: BACKUP_FOLDER, ready: BK !== "gone", can_choose: !BACKUPS.length, free: BK === "gone" ? null : 212 * GiB, has_key: BACKUPS.length > 0, key_saved_at: KEY_SAVED,
   backups: BACKUPS, busy: BUSY, looks: BK === "looking" ? { 1: 10_151 } : {}, used: BK === "gone" ? {} : Object.fromEntries([...new Set(BACKUPS.map((b) => b.folder))].map((f) => [f, f.startsWith("mc-a") ? 1.4 * GiB : 0.3 * GiB])),
 });
@@ -1175,13 +1233,16 @@ const RS = fixture === "rep-busy" ? "ready" : fixture.startsWith("rs-") ? fixtur
 if (RS === "hand-removed") BACKUPS = BACKUPS.map((b) => (b.site_id == null ? { ...b, damaged: false } : b));
 const restoreOf = (over: Partial<Restore>): Restore => ({
   id: 3, backup_id: 5, backup_at: now - 86400 * 3, site_id: 2, site_name: "Corner Bakery", site_url: "https://corner-bakery-and-cafe-downtown.local", what: "everything",
-  step: "send", state: "running", until: now + 86400 - 600, started_at: now - 900, switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: "", hand: null, cache: "cleared", signed_out: false, busy: null, ...over,
+  step: "send", state: "running", until: now + 86400 - 600, started_at: now - 900, switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: "", hand: null, cache: "cleared", left_out: null, open_folders: [], signed_out: false, busy: null, ...over,
 });
 const HAND_FILE = "wpshq-restore-7be01f94c2ad5063e81b9fd4427ac650.php";
 const HAND: NonNullable<Restore["hand"]> = { base: "https://corner-bakery-and-cafe-downtown.local", config_up: false, file: HAND_FILE, path: `/home/you/Downloads/${HAND_FILE}`, database: null };
 const TYPED = { which: "typed", name: "bakery_shop_new", host: "db-cluster-07.eu-west.hosting-provider.example:3307", user: "bakery_admin", config: "changed", agreed: true } as const;
 const waits = (what: Restore["waits"], over: Partial<Restore> = {}): Partial<Restore> => ({ step: "begin", state: "waiting", waits: what, hand: HAND, signed_out: true, ...over });
 const at = (doing: Restore["step"], done = 0, total = 0, message = ""): Partial<Restore> => ({ step: doing, state: "running", busy: { doing, done, total, message, stopping: false } });
+/** rs-left: some of what the lists left out isn't on the site any more. rs-left-all: all of it is there. rs-left-unknown: nobody knows yet. */
+const LEFT_OUT = { files: 312, bytes: 1_288_490_189, gone: null, gone_bytes: null };
+const GONE: Record<string, Partial<LeftOut>> = { left: { gone: 14, gone_bytes: 129_689_000 }, "left-all": { gone: 0, gone_bytes: 0 }, "left-unknown": {}, "hand-down-left": {} };
 const RS_STATES: Record<string, Partial<Restore>> = {
   look: at("look"),
   compare: at("compare", 700, 1600),
@@ -1193,6 +1254,8 @@ const RS_STATES: Record<string, Partial<Restore>> = {
   ready: { step: "check", state: "ready", switched_at: now - 600 },
   counting: { step: "check", state: "ready", switched_at: now - 600 },
   counted: { step: "check", state: "ready", switched_at: now - 600 },
+  "ready-left": { step: "check", state: "ready", switched_at: now - 600, left_out: { files: 312, bytes: 1_288_490_189, gone: 14, gone_bytes: 129_689_000 } },
+  "ready-open": { step: "check", state: "ready", switched_at: now - 600, left_out: { files: 312, bytes: 1_288_490_189, gone: 0, gone_bytes: 0 }, open_folders: ["wp-content/uploads/woocommerce_uploads", ODD[1]] },
   "ready-files": { step: "check", state: "ready", what: "files", switched_at: now - 600 },
   unreached: { step: "check", state: "ready", switched_at: now - 600, well: false, reach: false, message: "Undo can't be reached: the file on the site through which it works doesn't answer. A restored .htaccess or .user.ini, or a security plugin, may block it. Rename that file on the server, for example over FTP, then choose Check again." },
   "keep-stopped": { step: "keep", state: "stopped", switched_at: now - 90000, message: "The site didn't answer for ten minutes. The site hasn't confirmed that the restore is kept, so it stays open here. What was there before the restore may still be on the site and take room." },
@@ -1211,6 +1274,7 @@ const RS_STATES: Record<string, Partial<Restore>> = {
   "hand-asking": { ...waits("upload", at("begin")), state: "running" },
   "hand-confirm": waits("confirm", { step: "look" }),
   "hand-empty": waits("confirm", { step: "look" }),
+  "hand-left": waits("confirm", { step: "look" }),
   "hand-both": waits("confirm", { step: "look" }),
   "hand-none": waits("confirm", { step: "look" }),
   "hand-typed": waits("confirm", { step: "look" }),
@@ -1230,11 +1294,13 @@ const handLook = (which: string | null, typed: { name: string; host: string; use
   const none = { ...DB.site, opens: false, tables: 0, why: "There is no database bakery_wp1 on this server." };
   const look: HandLook = {
     site: DB.site, backup: DB.site, typed: null, database: { which: "site", name: DB.site.name, host: DB.site.host, user: DB.site.user, config: "keep", agreed: false }, error: "", tables: 31,
-    gained: { posts: 1, media: 2, changed: 4, comments: 12, orders: 3, users: 2, admins: ["lena"] }, admins: ["old-agency"], outside: [], others: [], files_only: "",
+    gained: { posts: 1, media: 2, changed: 4, comments: 12, orders: 3, users: 2, admins: ["lena"] }, admins: ["old-agency"], outside: [], others: [], files_only: "", left_out: null,
   };
   const empty = { tables: 0, gained: null, admins: ["maria", "old-agency"] };
   if (typed) return { ...look, ...empty, site: none, backup: none, typed: { ...typed, opens: true, tables: 0, why: "" }, database: { ...typed, which: "typed", config: "changed", agreed: false } };
   switch (RS) {
+    case "hand-left":
+      return { ...look, ...empty, site: null, database: { ...look.database!, which: "backup", config: "backup" }, left_out: { ...LEFT_OUT, gone: 312, gone_bytes: LEFT_OUT.bytes } };
     case "hand-empty":
       return { ...look, ...empty, site: null, database: { ...look.database!, which: "backup", config: "backup" }, outside: ["/home/bakery/domains/corner-bakery.local/private_html/app"], others: ["new_commentmeta", "new_comments", "new_links", "new_options", "new_postmeta", "new_posts", "new_users"] };
     case "hand-both": {
@@ -1638,8 +1704,31 @@ async function answer<T>(cmd: string, args: Record<string, unknown>): Promise<T>
     case "backup_look":
       if (BK === "looking") return new Promise<T>(() => {});
       if (BK === "blind") throw "This site's plugin can't make backups yet. Update WP Sites HQ on the site.";
-      if (BK === "slow") return r({ files: 214_000, bytes: 31 * GiB, tables: 88, least: 12 * 3600, most: 40 * 3600, slow: true, big: true, left_out: LEFT, free: 212 * GiB });
-      return r({ files: 14210, bytes: 1_842_000_000, tables: 42, least: 1100, most: 2900, slow: false, big: false, left_out: LEFT, free: 212 * GiB });
+      return r(lookNow(id));
+    case "backup_look_again":
+      if (BK === "old-look") throw "That look at the site is too old. Look at it again.";
+      return r(lookNow(id));
+    case "backups_leave_out":
+      LISTS = cleaned(args.lists as LeaveOut);
+      changed();
+      return r(LISTS);
+    case "backup_leave_out": {
+      const own = args.lists ? cleaned(args.lists as LeaveOut) : null;
+      const { [id]: _, ...rest } = OWN;
+      OWN = own ? { ...rest, [id]: own } : rest;
+      changed();
+      return r(own ?? LISTS);
+    }
+    case "backup_zips_said":
+      HINTS = { ...HINTS, [id]: { files: 0, bytes: 0 } };
+      changed();
+      return r(null);
+    case "backup_left": {
+      const names = args.gone ? LEFT_NAMES.slice(0, 14) : LEFT_NAMES;
+      return r({ total: names.length, files: names.slice(args.from as number, (args.from as number) + 100) });
+    }
+    case "backup_left_save":
+      return r(true);
     case "backup_start": {
       const s = sites.find((x) => x.id === id)!;
       BACKUPS = [backup({ id: 21, site_id: id, site_name: s.name, site_url: s.url, folder: `new-${id}`, state: "running", files: 0, tables: 0, rows: 0, bytes: 0, new_bytes: 0, started_at: now, ended_at: null, checked_at: null, notes: [] }), ...BACKUPS];
@@ -1666,7 +1755,7 @@ async function answer<T>(cmd: string, args: Record<string, unknown>): Promise<T>
       if (RS === "refused") throw "This site's plugin can't restore yet. Update WP Sites HQ on the site.";
       const b = BACKUPS.find((x) => x.id === id)!;
       const gained = RS === "blind" || RS.startsWith("hand") ? null : RS === "nothing" ? { posts: 0, media: 0, changed: 0, comments: 0, orders: 0, users: 0, admins: [] } : { posts: 1, media: 2, changed: 4, comments: 12, orders: 3, users: 2, admins: ["lena"] };
-      return r({ backup_id: b.id, site_name: b.site_name, at: b.started_at, files: b.files, tables: b.tables, gained, returning: RS === "blind" ? null : RS === "nothing" ? [] : ["old-agency"],
+      return r({ backup_id: b.id, site_name: b.site_name, at: b.started_at, files: b.files, tables: b.tables, gained, returning: RS === "blind" ? null : RS === "nothing" ? [] : ["old-agency"], left_out: GONE[RS] ? { ...LEFT_OUT, ...GONE[RS] } : null,
         files_only: RS === "ties" ? "Tables of another program point into this site's: crm_customers, crm_orders. The site's tables have triggers: stock_log on wp_postmeta. A restore of the database would break that, so only the files can be restored." : "",
         network: RS.endsWith("network") ? 14 : 0, by_hand: RS.startsWith("hand"), sign_in: RS === "hand-signin", older: RS === "hand-older", clock: RS === "hand-clock" ? 3 * 3600 + 40 : 0,
         reason: !RS.startsWith("hand") ? "" : RS === "hand-signin" ? "The site answers, but WP Sites HQ isn't signed in to it. Sign in again: then its restore needs no file."

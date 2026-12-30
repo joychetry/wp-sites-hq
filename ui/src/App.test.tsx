@@ -138,7 +138,7 @@ test.each([
   ["people", "Go to Users"],
   ["ssl certificate", "Go to Monitoring"],
   ["dark mode", "Look: theme, density and text size"],
-  ["recovery key", "Backup folder, recovery key and how many are kept"],
+  ["recovery key", "Backup folder, recovery key, what is left out and how many are kept"],
   ["slack", "Alerts by email, Slack, Discord or Telegram"],
   ["autostart", "This computer: start with it"],
 ])("the palette finds %s by a word a person would type", async (typed, label) => {

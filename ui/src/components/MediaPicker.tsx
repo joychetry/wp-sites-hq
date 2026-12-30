@@ -3,6 +3,7 @@
 // (the featured image now; the post editor's Add media and ACF fields later).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, fileBase64, type Library, type Media, type Site } from "../api";
+import { fileSize } from "../format";
 import { FilePicker, SearchInput } from "./controls";
 import { Progress, toast } from "./feedback";
 import { Button, Glyph } from "./ui";
@@ -13,8 +14,7 @@ const MAX_FILE = 256 * 1024 * 1024;
 /** "image/jpeg" -> "JPEG", "application/pdf" -> "PDF". */
 export const kind = (mime: string) => (mime.split("/")[1] ?? mime).replace(/^x-/, "").replace(/^vnd\..*/, "file").toUpperCase();
 
-/** Sizes as WordPress writes them (1 MB = 1024 KB), so "64 MB" here is the site's own "64 MB". */
-export const fileSize = (n: number) => (n >= 2 ** 30 ? `${+(n / 2 ** 30).toFixed(1)} GB` : n >= 2 ** 20 ? `${+(n / 2 ** 20).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} bytes`);
+export { fileSize };
 
 /** The largest file this site takes from WP Sites HQ. */
 export const limitOf = (lib: Library | null) => Math.min(lib?.limit || MAX_FILE, MAX_FILE);
