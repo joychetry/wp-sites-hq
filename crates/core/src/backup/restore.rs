@@ -184,12 +184,21 @@ impl LeftOut {
     }
 }
 
-/// Which of the files the lists left out aren't in this listing of the site.
+/// Which of the files the lists left out aren't in this listing of the site. One that can't be read now is there, and so is
+/// one in a folder the site doesn't look into: a restore leaves both.
 fn gone_of(list: &List, now: &Listing) -> Vec<usize> {
     let files = now.files.iter().map(|f| (f.root.as_str(), f.path.as_str()));
     let there: HashSet<_> = files.collect();
+    let mut odd: HashMap<&str, HashSet<Vec<u8>>> = HashMap::new();
+    for p in &now.problems {
+        let root = p.root.as_deref().unwrap_or_default();
+        odd.entry(root).or_default().insert(raw(&p.path));
+    }
     let all = list.left.iter().enumerate();
-    let gone = all.filter(|(_, f)| !there.contains(&(f.root.as_str(), f.path.as_str())));
+    let gone = all.filter(|(_, f)| {
+        !there.contains(&(f.root.as_str(), f.path.as_str()))
+            && !(odd.get(f.root.as_str())).is_some_and(|o| inside(&raw(&f.path), o))
+    });
     gone.map(|(i, _)| i).collect()
 }
 
@@ -2965,6 +2974,21 @@ mod tests {
         ];
         let out = with_lists(&[], &["y/", "z/", "w/", "v/"], &odd).unwrap();
         assert_eq!(out, ["gone v", "gone w"]);
+    }
+
+    #[test]
+    fn what_cant_be_read_now_is_not_gone() {
+        let left = |path: &str| store::LeftFile {
+            root: "abspath".into(),
+            path: path.into(),
+            size: 1,
+        };
+        let list = List {
+            left: ["a.zip", "b.zip", "c/d.zip", "e.zip"].map(left).into(),
+            ..Default::default()
+        };
+        let odd = [("b.zip", "unreadable"), ("c", "unreadable")];
+        assert_eq!(gone_of(&list, &listed(&["a.zip"], &odd)), [3]);
     }
 
     #[test]
