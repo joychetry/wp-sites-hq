@@ -50,7 +50,7 @@ use leave::LeaveOut;
 use notes::Note;
 use store::{SiteStore, StoreError};
 
-pub use leave::{BigFolder, Left, LeftBy};
+pub use leave::{BigFolder, Left, LeftBy, Zips};
 pub use opened::Opened;
 pub use plan::{Every, Keep, Plan, SitePlan};
 pub use restore::hand::{Chosen, Hand, HandLook, NewFile, Typed};
@@ -267,6 +267,8 @@ pub struct Overview {
     /// What the backups of all sites leave out, and of the sites with lists of their own.
     pub leave_out: LeaveOut,
     pub leave_out_of: HashMap<i64, LeaveOut>,
+    /// `.zip` files in the uploads of a site that its first backup left out and nobody was told of. 0 files: never say it.
+    pub zip_hints: HashMap<i64, Zips>,
     /// Why the folder wasn't moved the last time.
     pub message: String,
     /// Bytes on the disk by site folder.
@@ -408,6 +410,21 @@ fn own_lists(c: &Connection) -> rusqlite::Result<HashMap<i64, LeaveOut>> {
         .collect()
 }
 
+fn zip_hints(c: &Connection) -> rusqlite::Result<HashMap<i64, Zips>> {
+    c.prepare("SELECT site_id, files, bytes FROM backup_zip_hints")?
+        .query_map([], |r| {
+            let (files, bytes): (i64, i64) = (r.get(1)?, r.get(2)?);
+            Ok((
+                r.get(0)?,
+                Zips {
+                    files: files as u64,
+                    bytes: bytes as u64,
+                },
+            ))
+        })?
+        .collect()
+}
+
 /// What a backup of this site leaves out that begins now.
 fn lists_of(c: &Connection, site: i64) -> rusqlite::Result<LeaveOut> {
     match own_lists(c)?.remove(&site) {
@@ -537,6 +554,7 @@ impl Core {
             first: set.first,
             leave_out: set.leaves_out(),
             leave_out_of: self.db(own_lists)?,
+            zip_hints: self.db(zip_hints)?,
             message: self.backups.said.lock().unwrap().clone(),
             used,
         })
@@ -943,6 +961,19 @@ impl Core {
         })?;
         self.leave_out_changed(Some(site_id));
         Ok(now)
+    }
+
+    /// A person was told that the `.zip` files in this site's uploads aren't in its backups. It isn't said again.
+    pub fn zips_said(&self, site_id: i64) -> Result<(), SiteError> {
+        self.site(site_id)?;
+        self.db(|c| {
+            c.execute(
+                "INSERT INTO backup_zip_hints (site_id, files, bytes) VALUES (?1, 0, 0) ON CONFLICT (site_id) DO UPDATE SET files = 0, bytes = 0",
+                [site_id],
+            )
+        })?;
+        self.backups_changed();
+        Ok(())
     }
 
     fn leave_out_changed(&self, site: Option<i64>) {

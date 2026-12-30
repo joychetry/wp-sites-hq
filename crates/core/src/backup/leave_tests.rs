@@ -277,6 +277,44 @@ async fn a_look_answers_for_other_lists_without_asking_the_site() {
     assert!(core.look_again(s.id).is_err());
 }
 
+/// Said once for each site, of its first backup: before it or, if nobody was told then, after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn zips_in_the_uploads_are_named_once() {
+    let hint = |core: &Core, id| {
+        let all = core.backups().unwrap().zip_hints;
+        all.get(&id).map(|z| (z.files, z.bytes))
+    };
+    let (s, core) = Setup::new().await;
+    fill(&s);
+    assert_eq!(hint(&core, s.id), None);
+    made(&core, s.id).await;
+    // Not the one of a plugin.
+    assert_eq!(hint(&core, s.id), Some((2, 5300)));
+    core.zips_said(s.id).unwrap();
+    assert_eq!(hint(&core, s.id), Some((0, 0)));
+    s.fake(|f| f.put("wp-content/uploads/more.zip", vec![1; 9]));
+    s.later(1);
+    made(&core, s.id).await;
+    assert_eq!(hint(&core, s.id), Some((0, 0)));
+
+    // Told before it began, .zip files taken in, or their folder left out by the person: then there is nothing to say after it.
+    for case in 0..3 {
+        let (s, core) = Setup::new().await;
+        fill(&s);
+        match case {
+            0 => core.zips_said(s.id).unwrap(),
+            1 => _ = core.set_leave_out(&lists(&["mov"], &[])).unwrap(),
+            _ => {
+                _ = core
+                    .set_leave_out(&lists(&["zip"], &["wp-content/uploads"]))
+                    .unwrap()
+            }
+        }
+        made(&core, s.id).await;
+        assert_eq!(hint(&core, s.id), Some((0, 0)), "{case}");
+    }
+}
+
 /// Only the window gets at them: no request of an agent, the CLI or another program changes or shows them.
 #[tokio::test(flavor = "multi_thread")]
 async fn nobody_but_the_window_gets_at_the_lists() {
@@ -297,6 +335,7 @@ async fn nobody_but_the_window_gets_at_the_lists() {
         "backup.leave_out",
         "backups.leave_out",
         "backup_look_again",
+        "backup_zips_said",
         "backup_left",
         "backup_left_save",
         "settings.set",
@@ -341,7 +380,7 @@ async fn a_backup_stopped_by_an_older_app_goes_on_without_lists() {
     // As the app before this one left it.
     let c = Connection::open(crate::paths::database(s.home.path())).unwrap();
     c.execute_batch(
-        "DROP TABLE backup_leave_out; ALTER TABLE backups DROP COLUMN leave_out; ALTER TABLE restores DROP COLUMN left_out; ALTER TABLE restores DROP COLUMN open_folders;
+        "DROP TABLE backup_leave_out; DROP TABLE backup_zip_hints; ALTER TABLE backups DROP COLUMN leave_out; ALTER TABLE restores DROP COLUMN left_out; ALTER TABLE restores DROP COLUMN open_folders;
          UPDATE settings SET value = json_remove(value, '$.leave_out') WHERE key = 'backups'; PRAGMA user_version = 26;",
     )
     .unwrap();

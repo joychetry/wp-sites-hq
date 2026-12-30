@@ -21,7 +21,7 @@ use tokio::sync::watch;
 
 use super::guess::{self, Cost, Left, Still, Took, Work};
 use super::keys::{BackupKey, Kind};
-use super::leave::{BigFolder, LeaveOut, Left as LeftOut, Rules, raw};
+use super::leave::{BigFolder, LeaveOut, Left as LeftOut, Rules, Zips, raw};
 use super::notes::{self, Level, Note};
 use super::store::{
     self, FileEntry, FolderEntry, LeftFile, List, Missing, PIECE, Record, SiteStore, StoreError,
@@ -574,7 +574,8 @@ pub struct Look {
     pub goes_on: bool,
     /// The largest folders that are in it and don't have to be.
     pub biggest: Vec<BigFolder>,
-    /// How many `.zip` files are in the site's uploads, and how large they are, on the lists or not.
+    /// How many `.zip` files are in the site's uploads, and how large they are, `.zip` on the lists or not. Those in a folder
+    /// that is left out aren't counted.
     pub zips: u64,
     pub zip_bytes: u64,
 }
@@ -661,7 +662,7 @@ impl Core {
         let (least, most) = found.range(&rules);
         let (root, _) = self.backup_root()?;
         let all = left.iter().chain(&have).copied();
-        let zips = Rules::zips(all, &start.said["layout"], &start.said["roots"]);
+        let zips = rules.zips(all, &start.said["layout"], &start.said["roots"]);
         Ok(Look {
             files: have.len() as u64,
             bytes,
@@ -1607,6 +1608,17 @@ impl Run {
             });
             !*self.ask.stop.borrow()
         };
+        let zips = match list.leave_out.types.iter().any(|t| t == ".zip") {
+            true => {
+                let left = list.left.iter().map(|f| (&*f.root, &*f.path, f.size));
+                Rules::of(&list.leave_out, &[&list.layout], &list.roots).zips(
+                    left,
+                    &list.layout,
+                    &list.roots,
+                )
+            }
+            false => Zips::default(),
+        };
         let made = match w.finish(list, full, &go) {
             Ok(m) => m,
             Err(StoreError::Damaged) => {
@@ -1634,6 +1646,11 @@ impl Run {
                     serde_json::to_string(&notes).expect("plain data"),
                     odd,
                 ],
+            )?;
+            // Only the first one says it.
+            c.execute(
+                "INSERT OR IGNORE INTO backup_zip_hints (site_id, files, bytes) SELECT site_id, ?2, ?3 FROM backups WHERE id = ?1 AND site_id IS NOT NULL",
+                params![id, zips.files as i64, zips.bytes as i64],
             )
         })?;
         self.ask.could_die()?;

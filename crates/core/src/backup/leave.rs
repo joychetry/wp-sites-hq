@@ -387,6 +387,13 @@ pub struct BigFolder {
     pub bytes: u64,
 }
 
+/// `.zip` files in the uploads of a site.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Zips {
+    pub files: u64,
+    pub bytes: u64,
+}
+
 /// The lists as they are on one site.
 #[derive(Default)]
 pub(super) struct Rules {
@@ -552,21 +559,24 @@ impl Rules {
             .collect()
     }
 
-    /// The `.zip` files in the site's uploads, whatever the lists say.
+    /// The `.zip` files in the site's uploads, but for those in a folder that is left out: taking `.zip` off the lists brings
+    /// these into the backup.
     pub(super) fn zips<'a>(
+        &self,
         files: impl Iterator<Item = (&'a str, &'a str, u64)>,
         layout: &Value,
         roots: &Value,
-    ) -> Left {
+    ) -> Zips {
         let uploads = LeaveOut {
             types: vec![],
             folders: vec!["wp-content/uploads".into()],
         };
         let uploads = Self::of(&uploads, &[layout], roots);
-        let mut out = Left::default();
+        let mut out = Zips::default();
         for (root, path, size) in files {
             let path = raw(path);
-            if ends(&path, ".zip") && uploads.folder(root, &path).is_some() {
+            let there = ends(&path, ".zip") && uploads.folder(root, &path).is_some();
+            if there && self.folder(root, &path).is_none() {
                 (out.files, out.bytes) = (out.files + 1, out.bytes + size);
             }
         }
@@ -924,9 +934,17 @@ mod tests {
             .map(|b| (&*b.entry, b.files, b.bytes))
             .collect();
         assert_eq!(by, [(".zip", 2, 21), ("old", 2, 11)]);
-        let all = [("wp-content/uploads/a.ZIP", 7), ("wp-content/x.zip", 9)];
-        let all = all.iter().map(|(p, n)| ("wordpress", *p, *n));
-        let zips = Rules::zips(all, &Value::Null, &json!([{ "id": "wordpress" }]));
-        assert_eq!((zips.files, zips.bytes), (1, 7));
+        let zips = |r: &Rules| {
+            let all = [
+                ("wp-content/uploads/a.ZIP", 7),
+                ("wp-content/uploads/old/b.zip", 5),
+                ("wp-content/x.zip", 9),
+            ];
+            let all = all.iter().map(|(p, n)| ("wordpress", *p, *n));
+            let z = r.zips(all, &Value::Null, &json!([{ "id": "wordpress" }]));
+            (z.files, z.bytes)
+        };
+        assert_eq!(zips(&rules(&["zip"], &[])), (2, 12));
+        assert_eq!(zips(&rules(&[], &["wp-content/uploads/old"])), (1, 7));
     }
 }

@@ -489,6 +489,7 @@ async fn an_upgraded_folder_goes_on_working() {
             "backups",
             "backup_plans",
             "backup_leave_out",
+            "backup_zip_hints",
             "report_schedules",
             "report_runs",
             "pictures",

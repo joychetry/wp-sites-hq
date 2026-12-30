@@ -61,6 +61,12 @@ pub async fn backup_leave_out(
         .map_err(|e| e.to_string())
 }
 
+/// The person was told that .zip files in this site's uploads stay out. It is said once.
+#[tauri::command]
+pub async fn backup_zips_said(state: State<'_, AppCore>, id: i64) -> Res<()> {
+    core(&state)?.zips_said(id).map_err(|e| e.to_string())
+}
+
 /// The files that lists left out of a backup, a hundred at a time.
 #[tauri::command]
 pub async fn backup_left(state: State<'_, AppCore>, id: i64, from: usize) -> Res<LeftPage> {
