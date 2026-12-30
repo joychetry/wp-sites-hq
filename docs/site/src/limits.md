@@ -8,15 +8,23 @@ Honest limits of a desktop app, and of this first beta:
   sign in to your computer. While the computer is off, asleep or offline nothing
   is checked, and that time doesn't count as downtime. Sites can't send alerts to
   it on their own. For 24/7 alerts, use an external monitor alongside.
-- **Notices show only while the app runs,** on this computer. What it finds while it
-  runs without its window is told when the window next opens, if it is still true. Your
+- **On a desktop without a tray, closing the window quits the app.** Then nothing is checked, backed up or sent
+  until you open it again.
+- **An older version doesn't open what a newer one has changed.** To go back after an update,
+  use the copy the app kept: [how](install.md#the-copy-from-before-an-update-and-going-back).
+- **With hundreds of sites it needs room and a moment.** 300 sites with two months of checks
+  take about 325 MB on the disk and 110 MB of memory, a round of checks takes about 10 seconds,
+  and the longest lists open in about half a second. That was measured on one Linux computer. Hundreds of
+  sites, and the update of an earlier version's data, weren't tried on Windows or macOS.
+- **Notices show only while the app runs,** with its window or in the tray, on this computer. What is found
+  while only the `wpshq` command runs is told when the app next opens, if it is still true. Your
   system can hide notices (Do Not Disturb, or its settings for the app); the list under
   the bell always has them.
 - **Alerts by email, Slack, Discord and Telegram leave from this computer too,** so nobody gets one
   while it is off, asleep or offline. A message that can't get out is tried again for 24
   hours, then given up. If the app or the connection ends in the middle of sending, the
   same message can come twice.
-- **Email signs in with a user name and password only.** Outlook.com no longer allows
+- **Email signs in with a username and password only.** Outlook.com no longer allows
   that, and Microsoft 365 is ending it: it works only where the organisation still
   lets it. Use another mail server, Slack, Discord or Telegram there. Mail servers without encryption are refused, except on
   this computer itself.
@@ -59,8 +67,9 @@ Honest limits of a desktop app, and of this first beta:
 - **Undo of a replaced link puts the whole page back** as it was before the replacement. Text
   somebody changed on that page in the meantime is lost with it, but the site keeps it as a revision
   when revisions are on.
-- **A failed email goes to the same people, with the same words.** Attachments go along only if the
-  site still has the files. An email the site is going to try again by itself can't be sent from here.
+- **A failed email goes to the same people, with the same words.** An email the site is going to try again by
+  itself can't be sent from here.
+- **Content changes the words in text blocks.** Other blocks stay as they are; change them in WordPress.
 - **A few scheduled tasks can't be run or deleted from the app**: those that carry a whole number
   written with decimals, such as 1.0. The site reports it as 1 and then doesn't find the task. The app
   says so and changes nothing.
@@ -76,7 +85,7 @@ Honest limits of a desktop app, and of this first beta:
 - **One computer.** Your data lives on the computer you use. Export the site
   list (Settings) to move it; sign in to each site again on the new computer.
 - **No phone or network access.** WP Sites HQ listens only on your own
-  computer. Read-only access from other devices may come later.
+  computer.
 - **Restoring a site that is down needs a hand.** You put one file on it, at your hosting. A
   backup made by an older plugin doesn't say enough for that; see
   [restore by hand](https://github.com/joychetry/wp-sites-hq/blob/main/docs/restore-by-hand.md).
@@ -88,6 +97,19 @@ Honest limits of a desktop app, and of this first beta:
   that are there already, database views, and what a backup left out stay as they are.
 - **A database with triggers can't be restored**, and neither can one that tables of another
   program point into. Its files can.
+- **A restore can't clear every cache.** It clears the object cache of the site and the pages
+  that known caching plugins keep on it. Pages kept by your host, by a CDN such as Cloudflare,
+  or by a plugin it doesn't know can show the site as it was for a while: clear them there. It
+  was tried with Redis Object Cache, Docket Cache, SQLite Object Cache, the object cache of
+  LiteSpeed Cache, WP Super Cache, and W3 Total Cache on disk. Others are cleared the way
+  WordPress does it. If that didn't work, the app says so.
+- **A long request can bring an old list back.** Before the switch a restore waits up to ten
+  seconds for requests that are still running, such as an import. One that takes longer can write old settings
+  or users into the object cache afterwards. The WP Sites HQ plugin clears it once more
+  five minutes later. Without the plugin, clear it yourself if something old shows.
+  It can also write old lists into the database that is in use by then: which plugins are active,
+  roles, scheduled tasks. Clearing a cache doesn't mend that. Start a restore only when no
+  import or update is running on the site, and look at its plugins afterwards.
 - **Undo doesn't put back everything.** What changed after a restore and wasn't part of it,
   such as a plugin that was updated since, stays as it is. The app names it first.
 - **Backups run only while this computer is on** and WP Sites HQ is open or in the tray.
@@ -105,9 +127,9 @@ Honest limits of a desktop app, and of this first beta:
 - **Two computers with one backup folder** each see only the backups they made or took
   over. On a disk that is synced with a delay, use one folder per computer.
 - **WordPress updates are checked but not undone.** A plugin or theme that breaks
-  a page is put back. WordPress itself isn't: its update can change the
+  a page is rolled back. WordPress itself isn't: its update can change the
   database. The app says what broke and stops the other WordPress updates in that
-  job. Have a backup at your host before you update WordPress.
+  job. Make a [backup](backups.md) before you update WordPress; the app can do that for you.
 - **An update window needs this computer on,** awake and online, with WP Sites HQ running.
   If it isn't, the updates wait for the next window and Alerts says so. Update windows
   use this computer's time zone, not the site's.
@@ -123,9 +145,12 @@ Honest limits of a desktop app, and of this first beta:
 - **Pictures before and after need a browser** on this computer: Chrome, Edge, Chromium or
   Brave. Without one, the other checks still run. One installed from Flatpak isn't found, and
   Chromium from Snap may not be able to hand its picture over.
-- **Pictures were tried on Linux with Google Chrome and Chromium only;** on Windows and macOS not yet.
+- **Pictures were tried with a real browser on Windows, macOS and Linux,** of test pages. A real update of a real
+  site with pictures wasn't tried on Windows or macOS, and Edge and Brave weren't tried at all.
 - **What a picture shows** is the top 2400 pixels of a page, 1280 pixels wide, as a visitor who
   isn't signed in sees it. A phone's view, a menu that opens or the rest of a long page isn't in it.
+- **If the app itself crashes on Windows while a picture is taken,** the hidden browser stays until its
+  own time limit ends it, about half a minute. On Linux and macOS the next start ends it at once.
 - **A page that never finishes loading isn't compared.** One image or script that doesn't answer for
   25 seconds is enough.
 - **The words for a picture are a hint.** Two parts added in different places can count as
@@ -138,10 +163,12 @@ Honest limits of a desktop app, and of this first beta:
   run on this computer or in your own network.
 - **Sites with an older plugin get fewer checks.** Before connector 1.1.0 the site
   keeps no earlier copy, so a theme that breaks a page can't be put back, and a
-  plugin only with Classic Monks Pro. The review step names those sites.
+  plugin only with Classic Monks Pro. The review step says how many sites that is, and shows them.
 - **An AI app connected straight to a site**, without WP Sites HQ, is outside these
   checks. The site's own approvals are what holds it.
-- **Basic mode** sites can't update, roll back or log in with one click; install
-  Classic Monks for that.
-- **Windows** builds are made by the release workflow and not yet tested on
-  a Windows machine.
+- **Basic mode** sites can't update, roll back, back up or log in with one click; install
+  the WP Sites HQ plugin for that.
+- **Windows and macOS were tried less than Linux.** The automatic tests run on all three. The installed app was
+  used by a person only on Linux so far.
+- **With the AppImage, a theme you set yourself for GTK programs is lost.** The app, and programs it opens,
+  run without your own `GTK_THEME`.

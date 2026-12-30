@@ -10,6 +10,9 @@ use crate::security::Feeds;
 use crate::testsite::TestSite;
 use serde_json::json;
 
+/// Longer than anything takes on a busy computer.
+const PATIENCE: Duration = Duration::from_secs(60);
+
 const DECEMBER: &str = "2026-12";
 const ANNA: &str = "anna@bakery.example";
 
@@ -1106,6 +1109,46 @@ async fn a_core_without_a_window_makes_and_sends_nothing() {
 }
 
 #[tokio::test]
+async fn what_became_of_an_email_is_written_down_as_soon_as_it_can_be() {
+    let w = World::new().await;
+    w.save(&w.edit(false));
+    w.at("2027-01-05T10:00:00+01:00");
+    let id = w.ready(DECEMBER, 0);
+    // The disk is full between the mail and the note about it.
+    w.db(|c| {
+        c.execute_batch(
+            "CREATE TRIGGER full BEFORE UPDATE OF state ON report_runs WHEN NEW.state = 'sent'
+             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END",
+        )
+    });
+    w.press(id).await.unwrap_err();
+    assert_eq!((w.took(), &*w.run(id).state), (1, "sending"));
+    w.pass(1);
+    w.round().await;
+    assert_eq!(w.run(id).state, "sending", "still full");
+    let no = w.press(id).await.unwrap_err().to_string();
+    assert_eq!(no, "It is on its way already.");
+    w.db(|c| c.execute_batch("DROP TRIGGER full"));
+    w.pass(1);
+    w.round().await;
+    let r = w.run(id);
+    let sent_at = "2027-01-05T10:00:00+01:00".parse::<jiff::Timestamp>();
+    assert_eq!(
+        (&*r.state, r.sent_at),
+        ("sent", Some(sent_at.unwrap().as_second())),
+        "when it went out"
+    );
+    let told = w.core.activity_log(None).unwrap();
+    assert!(
+        told[0].what.starts_with("Sent the December 2026"),
+        "{told:?}"
+    );
+    w.round().await;
+    assert_eq!(w.took(), 1, "one email");
+    assert_eq!(w.core.activity_log(None).unwrap().len(), told.len());
+}
+
+#[tokio::test]
 async fn it_gives_way_to_a_restore_and_two_clients_are_read_at_once() {
     let w = World::new().await;
     let (_t, _) = w.add_site().await;
@@ -1128,10 +1171,19 @@ async fn it_gives_way_to_a_restore_and_two_clients_are_read_at_once() {
     assert!(w.core.reports.turns.try_acquire().is_err(), "2 at most");
     let core = w.core.clone();
     let round = tokio::spawn(async move { core.report_round().await });
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let begun = || w.core.reports.busy.lock().unwrap().contains(&r.id);
+    tokio::time::timeout(PATIENCE, async {
+        while !begun() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the first look has it");
     assert_eq!(w.run(r.id).state, "making", "two others are being read");
-    // A second look meanwhile doesn't make it twice.
-    w.round().await;
+    // A second look meanwhile doesn't make it twice, and so waits for nothing.
+    tokio::time::timeout(PATIENCE, w.round())
+        .await
+        .expect("a second look leaves it to the first");
     drop(turns);
     round.await.unwrap();
     assert_eq!(w.run(r.id).state, "ready");

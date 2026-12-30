@@ -7,7 +7,8 @@
 //! agent may propose a job (a plan); it runs only after a person confirms it
 //! there, and the socket has no way to confirm (plan 5.6).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -1116,10 +1117,10 @@ impl Core {
                         401 | 403 => Err(plain(
                             "This application password's user can't manage plugins. Use an administrator's application password.",
                         )),
-                        s => Err(plain(net::explain_status(r).map_or_else(
-                            || format!("The REST API answered {s}."),
-                            String::from,
-                        ))),
+                        s => Err(plain(
+                            net::explain_status(r)
+                                .unwrap_or_else(|| format!("The REST API answered {s}.")),
+                        )),
                     }
                 };
                 from_rest(&read(&plugins)?, &read(&themes)?)
@@ -1586,6 +1587,15 @@ impl Core {
     }
 
     pub fn job(&self, id: i64) -> Result<Job, SiteError> {
+        self.job_with(id, &mut HashMap::new())
+    }
+
+    /// `read` keeps each site's inventory, which many changes of many jobs ask about.
+    fn job_with(
+        &self,
+        id: i64,
+        read: &mut HashMap<i64, Option<Inventory>>,
+    ) -> Result<Job, SiteError> {
         let mut job = self
             .db(|c| get_job(c, id))?
             .ok_or_else(|| plain("That job isn't in WP Sites HQ any more."))?;
@@ -1598,7 +1608,7 @@ impl Core {
             if let Some(rules) = &rules
                 && item.state == ItemState::Waiting
                 && let (Some(site), Some((kind, package))) = (item.site_id, item.action.updates())
-                && let Some(inv) = self.inventory_of(site)?
+                && let Some(inv) = self.inventory_once(site, read)?
             {
                 let (runs, offered) = inv.version_of(kind, package);
                 item.held = rules.held(site, kind, package, runs, offered);
@@ -1607,10 +1617,10 @@ impl Core {
         for item in &mut job.items {
             if item.state == ItemState::Failed
                 && let Some(site) = item.site_id
-                && let Some(inv) = self.inventory_of(site)?
+                && let Some(inv) = self.inventory_once(site, read)?
             {
                 if item.action == Action::UpdateCore {
-                    item.blamed = blamed(&item.message, &inv).map(|p| Blamed {
+                    item.blamed = blamed(&item.message, inv).map(|p| Blamed {
                         plugin: p.id.clone(),
                         name: p.name.clone(),
                     });
@@ -1635,13 +1645,28 @@ impl Core {
         Ok(job)
     }
 
+    fn inventory_once<'a>(
+        &self,
+        site: i64,
+        read: &'a mut HashMap<i64, Option<Inventory>>,
+    ) -> Result<Option<&'a Inventory>, SiteError> {
+        Ok(match read.entry(site) {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => e.insert(self.inventory_of(site)?),
+        }
+        .as_ref())
+    }
+
     /// The latest jobs, newest first.
     pub fn jobs(&self, limit: u32) -> Result<Vec<Job>, SiteError> {
         let ids: Vec<i64> = self.db(|c| {
             let mut stmt = c.prepare_cached("SELECT id FROM jobs ORDER BY id DESC LIMIT ?1")?;
             stmt.query_map([limit], |r| r.get(0))?.collect()
         })?;
-        ids.into_iter().map(|id| self.job(id)).collect()
+        let mut read = HashMap::new();
+        ids.into_iter()
+            .map(|id| self.job_with(id, &mut read))
+            .collect()
     }
 
     async fn run_job(self: Arc<Self>, id: i64, sites: Vec<i64>) {
@@ -2098,8 +2123,7 @@ impl Core {
                     .json::<Value>()
                     .and_then(|v| v["message"].as_str().map(String::from));
                 Err(plain(said.unwrap_or_else(|| {
-                    net::explain_status(&reply)
-                        .map_or_else(|| format!("The site answered {s}."), String::from)
+                    net::explain_status(&reply).unwrap_or_else(|| format!("The site answered {s}."))
                 })))
             }
         }

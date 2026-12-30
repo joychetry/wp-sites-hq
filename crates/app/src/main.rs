@@ -34,6 +34,8 @@ use monks_core::security::{Advisory, Report};
 use monks_core::seo::GscStatus;
 use monks_core::shop::{Overview, ProductQuery, Products};
 use monks_core::sites::{Mode, Site};
+#[cfg(target_os = "linux")]
+use monks_core::surroundings;
 use monks_core::wporg::Kind;
 use monks_core::{Core, Options, paths, vault};
 use serde_json::Value;
@@ -74,7 +76,57 @@ fn browser(url: &str) -> std::io::Result<()> {
 }
 
 /// Hand a link, file or folder to the system's default app, without waiting for it.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn open_detached(target: &std::ffi::OsStr) -> std::io::Result<()> {
+    hand_over(
+        open::commands(target),
+        std::time::Duration::from_millis(250),
+    )
+}
+
+/// The first of these programs that starts and doesn't fail while we `look` has it. Not the `open` crate's own
+/// way: that hands on what this app's AppImage set for itself.
+#[cfg(target_os = "linux")]
+fn hand_over(ways: Vec<std::process::Command>, look: std::time::Duration) -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    use std::time::Instant;
+    let mut last = std::io::Error::other("There is no program to open it with.");
+    for mut c in ways {
+        surroundings::as_before(&mut c);
+        // A group of its own: it stays when this app ends.
+        c.process_group(0).stdin(Stdio::null());
+        let started = c.stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        let mut child = match started {
+            Ok(child) => child,
+            Err(e) => {
+                last = e;
+                continue;
+            }
+        };
+        let until = Instant::now() + look;
+        loop {
+            match child.try_wait()? {
+                Some(s) if s.success() => return Ok(()),
+                Some(s) => {
+                    last =
+                        std::io::Error::other(format!("The program to open it with failed ({s})."));
+                    break;
+                }
+                None if Instant::now() < until => {
+                    std::thread::sleep(std::time::Duration::from_millis(10))
+                }
+                None => {
+                    std::thread::spawn(move || child.wait());
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Err(last)
+}
+
+#[cfg(target_os = "macos")]
 fn open_detached(target: &std::ffi::OsStr) -> std::io::Result<()> {
     open::that_detached(target)
 }
@@ -534,8 +586,9 @@ fn job_get(state: State<'_, AppCore>, id: i64) -> Res<Job> {
 }
 
 #[tauri::command]
-fn jobs_list(state: State<'_, AppCore>) -> Res<Vec<Job>> {
-    core(&state)?.jobs(20).map_err(|e| e.to_string())
+async fn jobs_list(state: State<'_, AppCore>) -> Res<Vec<Job>> {
+    let core = core(&state)?;
+    blocking(move || core.jobs(20).map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
@@ -1308,8 +1361,9 @@ fn zip_stage(state: State<'_, AppCore>, name: String, data: String) -> Res<Stage
 }
 
 #[tauri::command]
-fn monitors_list(state: State<'_, AppCore>) -> Res<Vec<Monitor>> {
-    core(&state)?.monitors().map_err(|e| e.to_string())
+async fn monitors_list(state: State<'_, AppCore>) -> Res<Vec<Monitor>> {
+    let core = core(&state)?;
+    blocking(move || core.monitors().map_err(|e| e.to_string())).await
 }
 
 /// Check every home page and look up every domain now; with `id`, only that site's.
@@ -1485,12 +1539,11 @@ fn tray_shown() -> bool {
         ),
     ];
     asks.iter().any(|(cmd, args)| {
-        std::process::Command::new(cmd)
-            .args(*args)
-            .output()
-            .is_ok_and(|o| {
-                o.status.success() && String::from_utf8_lossy(&o.stdout).contains("true")
-            })
+        let mut c = std::process::Command::new(cmd);
+        surroundings::as_before(&mut c);
+        c.args(*args).output().is_ok_and(|o| {
+            o.status.success() && String::from_utf8_lossy(&o.stdout).contains("true")
+        })
     })
 }
 
@@ -1531,7 +1584,7 @@ fn show_window(app: &AppHandle) {
 /// sites from here; Quit stops it. Linux trays show only the menu, so the
 /// menu opens the window too.
 fn tray(app: &AppHandle, core: Arc<Core>) -> tauri::Result<()> {
-    let status = MenuItem::with_id(app, "status", "Checking your sites…", false, None::<&str>)?;
+    let status = MenuItem::with_id(app, "status", "Checking your sites", false, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open WP Sites HQ", true, None::<&str>)?;
     let check = MenuItem::with_id(app, "check", "Load every home page now", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit WP Sites HQ", true, None::<&str>)?;
@@ -1673,7 +1726,11 @@ fn notices_shown() -> Option<bool> {
         ),
     ];
     asks.iter()
-        .filter_map(|(cmd, args)| std::process::Command::new(cmd).args(*args).output().ok())
+        .filter_map(|(cmd, args)| {
+            let mut c = std::process::Command::new(cmd);
+            surroundings::as_before(&mut c);
+            c.args(*args).output().ok()
+        })
         .map(|o| o.status.success())
         .reduce(|a, b| a || b)
 }
@@ -1715,6 +1772,7 @@ fn notice_settings() -> Option<std::process::Command> {
     let paths = std::env::var_os("PATH")?;
     let found = std::env::split_paths(&paths).any(|d| d.join(cmd).is_file());
     let mut c = std::process::Command::new(cmd);
+    surroundings::as_before(&mut c);
     c.arg(page);
     found.then_some(c)
 }
@@ -2030,6 +2088,7 @@ fn main() {
             site_remove,
             site_remove_with_backups,
             backups::backups_list,
+            backups::backups_of,
             backups::backup_look,
             backups::backup_look_stop,
             backups::backup_start,
@@ -2176,6 +2235,7 @@ fn main() {
             site_tools::task_delete,
             site_tools::task_undo,
             site_tools::snippets_list,
+            site_tools::snippet_open,
             site_tools::site_tools_left,
             file_open,
             gsc_status,
@@ -2233,6 +2293,77 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// More than a busy computer needs for what these tests start.
+    #[cfg(target_os = "linux")]
+    const LONG: std::time::Duration = std::time::Duration::from_secs(60);
+
+    /// Runs this test again as a program inside an AppImage, with a list the start of that one added to.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_opens_a_link_has_nothing_of_the_appimage() {
+        const SAID: &str = "WPSHQ_TEST_SAID";
+        if std::env::var_os(SAID).is_some() {
+            let mut c = std::process::Command::new("/bin/sh");
+            c.args([
+                "-c",
+                "echo \"$XDG_CONFIG_DIRS|$APPDIR|\" > \"$WPSHQ_TEST_SAID\"",
+            ]);
+            return hand_over(vec![c], LONG).unwrap();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let said = dir.path().join("said");
+        let exe = std::env::current_exe().unwrap();
+        let mount = exe.parent().unwrap();
+        let ran = std::process::Command::new(&exe)
+            .args([
+                "--exact",
+                "tests::what_opens_a_link_has_nothing_of_the_appimage",
+            ])
+            .env("APPDIR", mount)
+            .env(
+                "XDG_CONFIG_DIRS",
+                format!("{}/etc:/etc/mine", mount.display()),
+            )
+            .env(SAID, &said)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        assert_eq!(std::fs::read_to_string(&said).unwrap(), "/etc/mine||\n");
+    }
+
+    /// What opens a link: one that isn't there and one that refuses give way to the next, and that one gets no more of
+    /// this app than its surroundings from before.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_goes_to_the_first_program_that_takes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let sh = |script: &str| {
+            let mut c = std::process::Command::new("/bin/sh");
+            c.args(["-c", script]).current_dir(dir.path());
+            c
+        };
+        let gone = || std::process::Command::new("/nowhere/opener");
+        let ways = vec![
+            gone(),
+            sh("touch refused; exit 3"),
+            sh("touch took"),
+            sh("touch too_many"),
+        ];
+        hand_over(ways, LONG).unwrap();
+        let is = |name: &str| dir.path().join(name).exists();
+        assert_eq!(
+            (is("refused"), is("took"), is("too_many")),
+            (true, true, false)
+        );
+        // One that stays, as a browser does, isn't waited for.
+        let since = std::time::Instant::now();
+        hand_over(vec![sh("exec sleep 90")], Default::default()).unwrap();
+        assert!(since.elapsed() < LONG);
+        let e = hand_over(vec![gone(), sh("exit 3")], LONG).unwrap_err();
+        assert!(e.to_string().contains("exit status: 3"), "{e}");
+        assert!(hand_over(vec![], LONG).is_err());
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

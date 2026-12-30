@@ -103,6 +103,8 @@ test("the top bar says when sites were checked and how many need attention, as p
   expect(await screen.findByText("Checked 2 min ago")).toHaveAttribute("aria-hidden", "true");
   expect(screen.getByText(/^Last checked: /)).toHaveClass("sr-only");
   const go = screen.getByRole("button", { name: "1 site needs attention, show on Sites" });
+  // The number beside Sites is the same one, not how many sites there are.
+  expect(within(screen.getByRole("navigation", { name: "Main" })).getByRole("button", { name: /^Sites/ })).toHaveTextContent(/^Sites1/);
   expect(go).toHaveTextContent(/^1 site needs attention/);
   fireEvent.click(go);
   expect(screen.getByRole("heading", { level: 1, name: /^Sites/ })).toBeInTheDocument();
@@ -114,7 +116,8 @@ test("shows the core error in plain words", async () => {
   mockInvoke.mockRejectedValue("WP Sites HQ is already running (pid 42).");
   render(<App />);
   expect(await screen.findByRole("heading", { name: "WP Sites HQ couldn't start" })).toBeInTheDocument();
-  expect(screen.getAllByRole("alert")[0]).toHaveTextContent("already running (pid 42)");
+  // What is wrong comes before what may help with anything.
+  expect(screen.getAllByRole("alert")[0]).toHaveTextContent(/couldn't start.*already running \(pid 42\).*Nothing was changed/);
 });
 
 test("Ctrl K opens the palette and runs a command", async () => {
@@ -128,6 +131,23 @@ test("Ctrl K opens the palette and runs a command", async () => {
   fireEvent.keyDown(input, { key: "Enter" });
   expect(screen.queryByRole("dialog", { name: "Search or run a command" })).not.toBeInTheDocument();
   expect(screen.getByRole("complementary", { name: "WP Sites HQ Test details" })).toBeInTheDocument();
+});
+
+test.each([
+  ["restore", "Go to Backups"],
+  ["people", "Go to Users"],
+  ["ssl certificate", "Go to Monitoring"],
+  ["dark mode", "Look: theme, density and text size"],
+  ["recovery key", "Backup folder, recovery key and how many are kept"],
+  ["slack", "Alerts by email, Slack, Discord or Telegram"],
+  ["autostart", "This computer: start with it"],
+])("the palette finds %s by a word a person would type", async (typed, label) => {
+  serve();
+  render(<App />);
+  await screen.findByText("Both sites are healthy.");
+  fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+  fireEvent.change(screen.getByRole("combobox", { name: "Search or run a command" }), { target: { value: typed } });
+  expect(screen.getByRole("option", { name: new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) })).toBeInTheDocument();
 });
 
 test("the theme is the system's until light or dark is picked", async () => {

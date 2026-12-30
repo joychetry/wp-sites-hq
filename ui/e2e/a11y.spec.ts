@@ -10,6 +10,8 @@ for (const s of SCREENS) {
     for (const density of ["comfortable", "compact"]) {
       test(`axe: ${s.name}, ${theme}, ${density}`, async ({ page }) => {
         await show(page, s, theme, density);
+        // A button that was just enabled fades in: its colours on the way are nobody's to read.
+        await page.evaluate(() => document.getAnimations().forEach((a) => a instanceof CSSTransition && a.finish()));
         const { violations } = await new AxeBuilder({ page })
           .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
           .analyze();
@@ -289,7 +291,7 @@ test("a feature is turned on, saved and undone from the keyboard", async ({ page
 
 test("an AI agent's plan is confirmed from the keyboard and its progress shows", async ({ page }) => {
   await show(page, SCREENS.find((s) => s.name === "ai")!, "light");
-  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "AI 1 plans to confirm" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "AI 1 plan to confirm" })).toBeVisible();
   await page.getByRole("button", { name: "Decline Update WooCommerce on 3 sites" }).focus();
   await page.keyboard.press("Tab");
   const confirm = page.getByRole("button", { name: "Confirm and make 3 changes: Update WooCommerce on 3 sites" });
@@ -388,7 +390,7 @@ test("AI agent access is turned on from the keyboard", async ({ page }) => {
   const access = page.getByRole("tabpanel").getByRole("switch", { name: "Access for Portfolio" });
   await access.focus();
   await page.keyboard.press("Space");
-  await expect(page.getByText("AI agents can change Portfolio now. The site asks you to approve each change.")).toBeVisible();
+  await expect(page.getByText("AI agents can change Portfolio now. The site asks you before one replaces or deletes something.")).toBeVisible();
   // The browser steps go once access is on.
   await expect(page.getByText(/Finish in your browser/)).toHaveCount(0);
   await expect(access).toBeChecked();
@@ -426,7 +428,9 @@ test("Tab stays inside the Add a user sheet, and Esc gives focus back", async ({
 
 test.describe("200% zoom", () => {
   test.use({ viewport: { width: 720, height: 450 }, deviceScaleFactor: 2 });
-  for (const name of ["overview", "sites", "settings", "add-site", "updates", "plugins", "updates-plan", "install", "content", "content-editor", "content-classic", "content-acf", "media", "users", "users-add", "comments", "classic-monks", "classic-monks-settings", "classic-monks-search", "classic-monks-activity", "classic-monks-approvals", "ai", "ai-access", "ai-activity", "ai-connect", "security", "updates-progress", "monitoring", "content-history", "content-bulk", "publish-many", "clients", "client-edit", "cost-add", "settings-exported", "install-zip", "install-bundle-edit", "palette-search", "store", "store-change", "classic-monks-reports", "reports", "reports-past", "reports-no-clients", "reports-preview", "reports-words", "reports-branding", "reports-partly", "settings-search-console"]) {
+  for (const name of ["overview", "sites", "settings", "add-site", "updates", "plugins", "updates-plan", "install", "content", "content-editor", "content-classic", "content-acf", "media", "users", "users-add", "comments", "classic-monks", "classic-monks-settings", "classic-monks-search", "classic-monks-activity", "classic-monks-approvals", "ai", "ai-access", "ai-activity", "ai-connect", "security", "updates-progress", "monitoring", "content-history", "content-bulk", "publish-many", "clients", "client-edit", "cost-add", "settings-exported", "install-zip", "install-bundle-edit", "palette-search", "store", "store-change", "classic-monks-reports", "reports", "reports-past", "reports-no-clients", "reports-preview", "reports-words", "reports-branding", "reports-partly", "settings-search-console", "rules-plugins",
+    // Every page with 0 to 300 sites, long names, Basic mode and signed out.
+    ...SCREENS.map((s) => s.name).filter((n) => /^(fleet\d+|long|first|basic|signed-out)-/.test(n))]) {
     test(`${name} loses nothing sideways`, async ({ page }) => {
       await show(page, SCREENS.find((s) => s.name === name)!, "light");
       const wide = await page.evaluate(() => document.documentElement.scrollWidth);
@@ -454,6 +458,54 @@ test.describe("200% zoom tables", () => {
           await expect(last).toBeInViewport({ ratio: 0.9 });
         });
       }
+    });
+  }
+});
+
+test.describe("between a small window and a wide one", () => {
+  for (const width of [960, 1101, 1280]) {
+    test(`at ${width} every table keeps room for a name and stays in its card`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 700 });
+      for (const name of ["sites", "updates", "users", "monitoring", "store", "backups", "clients", "reports"]) {
+        await show(page, SCREENS.find((s) => s.name === name)!, "light");
+        const [fill, over] = await page.locator("table.t").first().evaluate((t) => {
+          const i = [...t.querySelectorAll("col")].findIndex((c) => c.classList.contains("c-fill"));
+          const card = t.closest(".card, .page")!;
+          return [t.querySelectorAll("thead th")[i].getBoundingClientRect().width, t.getBoundingClientRect().right - card.getBoundingClientRect().right];
+        });
+        expect.soft(fill, name).toBeGreaterThanOrEqual(130);
+        expect.soft(over, name).toBeLessThanOrEqual(1);
+      }
+    });
+  }
+
+  // The longest names, addresses, errors and amounts: words may be shortened, and never run out of their card, cell or button.
+  for (const width of [960, 1440]) for (const s of SCREENS.filter((s) => s.name.startsWith("long-") || ["reports-reading", "ai-activity", "first-reports", "rep-review", "reports-past"].includes(s.name))) {
+    test(`${s.name} keeps its words in their boxes at ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 700 });
+      await show(page, s, "light");
+      const out = await page.locator("#content").evaluate((root) => {
+        const bad: string[] = [];
+        for (const e of root.querySelectorAll<HTMLElement>("*")) {
+          const words = [...e.childNodes].filter((n) => n.nodeType === 3 && n.textContent!.trim());
+          if (!words.length || e.closest("svg, .sr-only, iframe") || !e.checkVisibility()) continue;
+          const box = e.closest("button, td, th, .stat, .callout, .card, .rp-read li, .rp-scroll");
+          // A shortened line hides its own end.
+          let cut = getComputedStyle(e).overflowX !== "visible";
+          for (let a: Element | null = e; a && a !== box; a = a.parentElement) cut ||= getComputedStyle(a).overflowX !== "visible";
+          if (!box || cut) continue;
+          const r = document.createRange();
+          r.setStart(words[0], 0);
+          r.setEndAfter(words[words.length - 1]);
+          if (e.querySelector(".sr-only")) r.selectNodeContents(words[0]);
+          const [w, b] = [r.getBoundingClientRect(), box.getBoundingClientRect()];
+          if (w.right > b.right + 1 || w.left < b.left - 1) bad.push(`${box.tagName}.${box.className}: ${e.textContent!.trim().slice(0, 60)}`);
+        }
+        for (const p of root.querySelectorAll(".insp")) if (p.scrollWidth > p.clientWidth) bad.push("the side panel scrolls sideways");
+        for (const b of root.querySelectorAll("td .btn")) if (b.getBoundingClientRect().left < b.closest("td")!.getBoundingClientRect().left - 1) bad.push(`button over the next cell: ${b.textContent}`);
+        return bad;
+      });
+      expect(out).toEqual([]);
     });
   }
 });
@@ -520,6 +572,7 @@ test("a long reason in the activity log wraps, so Result stays in view", async (
 
 test("text grows with the browser's text size", async ({ page }) => {
   await show(page, SCREENS[0], "light");
+  await page.locator(".stat .label").first().waitFor();
   const at = (px: number) =>
     page.evaluate((px) => {
       document.documentElement.style.fontSize = `${px}px`;
@@ -651,6 +704,14 @@ test.describe("first steps", () => {
       for (const s of FIRST) {
         await show(page, s, "light");
         expect(await page.evaluate(() => document.documentElement.scrollWidth), s.name).toBeLessThanOrEqual(640);
+        // The theme switch stays beside the logo, and a button never touches the words above it.
+        const [bar, lead] = await page.evaluate(() => {
+          const box = (q: string) => document.querySelector(q)?.getBoundingClientRect();
+          const [steps, themes, words, act] = [".ob-top .jobsteps", ".ob-top > :last-child", ".fd-lead .ob-lead", ".fd-lead .btn"].map(box);
+          return [steps && themes ? steps.top - themes.bottom : 0, words && act ? act.top - words.bottom : 8];
+        });
+        expect.soft(bar, s.name).toBeGreaterThanOrEqual(0);
+        expect.soft(lead, s.name).toBeGreaterThanOrEqual(8);
         const buttons = page.locator(".ob-main button:visible, .ob-foot button:visible, .wel button:visible");
         for (const b of await buttons.all()) {
           await b.scrollIntoViewIfNeeded();
@@ -749,7 +810,7 @@ test("backups by keyboard: open a site, delete a backup, and focus stays in its 
   await expect(page.getByRole("button", { name: "Open the backups of MC A" })).toBeFocused();
 });
 
-test("a restore by keyboard: Enter does nothing before the site's name is there, and each step keeps the focus", async ({ page }) => {
+test("a restore by keyboard: Enter in the name never starts it, its button does, and each step keeps the focus", async ({ page }) => {
   await show(page, SCREENS.find((s) => s.name === "restore-what")!, "light");
   const dialog = page.getByRole("dialog", { name: "Restore Corner Bakery" });
   await dialog.getByRole("button", { name: "Next" }).focus();
@@ -760,6 +821,10 @@ test("a restore by keyboard: Enter does nothing before the site's name is there,
   await page.keyboard.press("Enter");
   await expect(dialog.getByRole("button", { name: "Restore Corner Bakery" })).toBeDisabled();
   await page.keyboard.type(" Bakery");
+  // What restores is only its own button.
+  await page.keyboard.press("Enter");
+  await expect(name).toBeFocused();
+  await dialog.getByRole("button", { name: "Restore Corner Bakery" }).focus();
   await page.keyboard.press("Enter");
   await expect(dialog.getByRole("list", { name: "Steps" })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Stop" })).toBeFocused();
@@ -787,4 +852,85 @@ test("a restore by hand by keyboard: the file, the login, and nothing is restore
   await page.keyboard.press("Enter");
   await expect(dialog.getByText("You typed its login in.")).toBeVisible();
   expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+});
+
+// Every dialog, sheet and question the screens above open, from the keyboard alone.
+test.describe("dialogs from the keyboard", () => {
+  // The page of a fixture opens no dialog of its own.
+  for (const s of SCREENS.filter((s) => !/^(fleet12|fleet300|first|signed-out|basic|long)-/.test(s.name))) {
+    test(`${s.name}: focus goes in, stays in, is seen, and comes back out`, async ({ page }) => {
+      await show(page, s, "light");
+      const open = page.locator('[aria-modal="true"]');
+      const n = await open.count();
+      test.skip(n === 0, "no dialog on this screen");
+      const at = () =>
+        page.evaluate(() => {
+          const e = document.activeElement as HTMLElement;
+          const top = [...document.querySelectorAll('[aria-modal="true"]')].pop()!;
+          const ring = (x: Element | null) => {
+            const c = x && getComputedStyle(x);
+            return !!c && ((c.outlineStyle !== "none" && parseFloat(c.outlineWidth) > 0) || c.boxShadow !== "none");
+          };
+          // A drawn control may put its ring on the box around the real one. The palette's field is its only stop.
+          return { name: `${e.tagName} ${e.getAttribute("aria-label") ?? e.textContent?.slice(0, 40)}`, inside: top.contains(e), seen: ring(e) || ring(e.parentElement) || ring(e.nextElementSibling?.querySelector("i") ?? null) || e.getAttribute("aria-controls") === "pal-list" };
+        });
+      expect((await at()).inside, "focus starts inside").toBe(true);
+      const stops = new Set<string>();
+      for (const key of ["Tab", "Shift+Tab"])
+        for (let i = 0; i < 12; i++) {
+          await page.keyboard.press(key);
+          const a = await at();
+          expect(a.inside, `${key} leaves for ${a.name}`).toBe(true);
+          expect(a.seen, `no focus ring on ${a.name}`).toBe(true);
+          stops.add(a.name);
+        }
+      expect(stops.size).toBeGreaterThan(0);
+      // What Enter does in a field is never the dangerous one.
+      expect(await open.last().locator("form").evaluateAll((forms) => forms.filter((f) => f.querySelector('button.danger:not([type="button"])')).length)).toBe(0);
+      // Escape leaves the dialog on top, and only that one. A filled search box is emptied first, and typed words are asked about.
+      const top = await open.last().elementHandle();
+      const gone = () => top!.evaluate((e) => !e.isConnected || !e.checkVisibility());
+      for (let i = 0; i < 2 && !(await gone()); i++) {
+        await page.keyboard.press("Escape");
+        const ask = page.getByRole("dialog", { name: "Close without saving?" });
+        if (await ask.count()) await ask.getByRole("button", { name: "Close without saving" }).click();
+      }
+      expect(await gone(), "Escape closes it").toBe(true);
+      expect(await open.count(), "only the top one closes").toBeGreaterThanOrEqual(n - 1);
+      expect(await page.evaluate(() => document.activeElement !== document.body), "focus has a place after").toBe(true);
+    });
+  }
+
+  // Where typing takes a while, Escape asks before it is thrown away, and the text is still there after.
+  for (const [name, field] of [["client-edit", "Notes"], ["cost-add", "Name"], ["channels-email", "From"], ["users-add", "Username"], ["rep-schedule", "Subject"], ["publish-many", "Title"], ["rep-look", "Subject"], ["settings-search-console", "Client ID"]]) {
+    test(`${name}: Escape asks before typed words are lost`, async ({ page }) => {
+      await show(page, SCREENS.find((s) => s.name === name)!, "light");
+      const box = page.getByRole("dialog").getByLabel(field).first();
+      await box.pressSequentially("words");
+      const was = await box.inputValue();
+      await page.keyboard.press("Escape");
+      const ask = page.getByRole("dialog", { name: "Close without saving?" });
+      await expect(ask.getByRole("button", { name: "Keep editing" })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(ask).toHaveCount(0);
+      await expect(box).toBeFocused();
+      expect(await box.inputValue()).toBe(was);
+      await page.keyboard.press("Escape");
+      await ask.getByRole("button", { name: "Close without saving" }).press("Enter");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    });
+  }
+
+  test("Enter in a text box of a dialog is its main button, and never a dangerous one", async ({ page }) => {
+    await show(page, SCREENS.find((s) => s.name === "client-edit")!, "light");
+    await page.getByRole("dialog").getByLabel("Name").press("Enter");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    // The name is right, so only the dangerous button is left to press.
+    await show(page, SCREENS.find((s) => s.name === "restore-name")!, "light");
+    const box = page.getByRole("dialog").getByRole("textbox").last();
+    await box.fill("Corner Bakery");
+    await expect(page.getByRole("dialog").locator(".btn.danger")).toBeEnabled();
+    await box.press("Enter");
+    await expect(page.getByRole("dialog").locator(".btn.danger")).toBeVisible();
+  });
 });

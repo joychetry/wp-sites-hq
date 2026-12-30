@@ -3,8 +3,8 @@
 // The strip over every page is the reminder of one that isn't finished, also after a start.
 import "../styles/screens/restore.css";
 import { useEffect, useRef, useState } from "react";
-import { api, useRestores, type Backup, type Gained, type Restore, type RestoreLook, type RestoreWhat, type Site } from "../api";
-import { gainedWords, restoreSaid, until, untouched, when } from "../backups";
+import { api, useRestores, type Backup, type Gained, type Restore, type RestoreLook, type RestoreWhat, type Site, type Tone } from "../api";
+import { gainedWords, KEPT_PAGES, LET_FINISH, restoreSaid, until, untouched, when } from "../backups";
 import { askSignIn, Progress, Skeleton, toast } from "./feedback";
 import { Guide, WaitingSheet } from "./RestoreByHand";
 import { Sheet } from "./Sheet";
@@ -59,8 +59,7 @@ export function RestoreStrip() {
 
 function sayEnd(r: Restore) {
   const s = restoreSaid(r);
-  const bad = r.state === "failed";
-  toast([s.title, s.detail].filter(Boolean).join(" "), { tone: bad ? "danger" : r.message ? "warning" : "ok", stay: bad || !!r.message });
+  toast([s.title, s.detail].filter(Boolean).join(" "), { tone: s.tone as Tone, stay: s.tone !== "ok" });
 }
 
 /** Restore one backup: what of it, then the site's name, then how it goes. */
@@ -117,11 +116,11 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
             <Button back onClick={() => setAsking(false)}>Back</Button>
             {byHand ? (
               <Button kind="primary" arrow disabled={!right || busy} onClick={go}>
-                {busy ? "Asking the site once more…" : "Next"}
+                {busy ? "Asking the site once more" : "Next"}
               </Button>
             ) : (
               <Button kind="danger" disabled={!right || busy} onClick={go}>
-                {busy ? "Starting…" : `Restore ${title}`}
+                {busy ? "Starting" : `Restore ${title}`}
               </Button>
             )}
           </>
@@ -151,13 +150,14 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
           </Button>
         </div>
       ) : !look ? (
-        <Skeleton label="Asking the site what is new since the backup… If the site is broken, this ends after 2 minutes at the most." rows={4} />
+        <Skeleton label="Asking the site what is new since the backup. If the site is broken, this ends after 2 minutes at the most." rows={4} />
       ) : asking ? (
         <form
           className="rs"
           onSubmit={(e) => {
             e.preventDefault();
-            if (right && !busy) go();
+            // Enter never starts a restore: that takes a press of the red button.
+            if (byHand && right && !busy) go();
           }}
         >
           <label className="field">
@@ -171,6 +171,7 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
           ) : (
             <Lost what={what} gained={look.gained} />
           )}
+          {!byHand && what !== "files" && <p>{LET_FINISH}</p>}
           {!byHand && <p className="dim-2">The site goes on running while the backup is sent. At the end visitors see a maintenance page for a short time. After that you have 24 hours to undo it. If something is wrong with the site then, it stays open for longer.</p>}
         </form>
       ) : (
@@ -303,7 +304,7 @@ export function Lost({ what, gained, since }: { what: RestoreWhat; gained: Gaine
   );
 }
 
-/** Who can sign in after a restore of the database. */
+/** Who can log in after a restore of the database. */
 function People({ look: { gained, returning } }: { look: RestoreLook }) {
   const goes = gained?.users ?? 0;
   const risky = !returning || returning.length > 0 || !!gained?.admins.length;
@@ -327,7 +328,7 @@ function People({ look: { gained, returning } }: { look: RestoreLook }) {
             .
           </p>
         )}
-        <p>Everybody has to sign in again, and login passwords are those of the backup.</p>
+        <p>Everybody has to log in to WordPress again, and login passwords are those of the backup.</p>
       </div>
     </div>
   );
@@ -360,7 +361,7 @@ function UndoAsk({ restore: r, checking, sent, onBack, onUndo }: { restore: Rest
     <div className="rs-sure" role="alertdialog" aria-label="Undo the restore">
       <p>
         What the restore replaced goes back to how it was right before, also what was broken then.
-        {!files && ` Everybody has to sign in again. ${UNCOUNTED}`}
+        {!files && ` Everybody has to log in to WordPress again. ${UNCOUNTED}`}
       </p>
       {!files && (
         <p role="status" className="rs-late">
@@ -458,7 +459,7 @@ export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClos
       <span className="sum">You can close this. It goes on while WP Sites HQ is open.</span>
       {untouched(r) && (
         <Button disabled={sent || r.busy?.stopping} onClick={() => press(api.restoreStop)}>
-          {r.busy?.stopping ? "Stopping…" : "Stop"}
+          {r.busy?.stopping ? "Stopping" : "Stop"}
         </Button>
       )}
       {checking && (
@@ -547,6 +548,7 @@ export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClos
             </Button>
           </div>
         )}
+        {ready && !ask && <p className="dim-2">{KEPT_PAGES}</p>}
         {ready && !ask && (
           <p className="dim-2">
             <b>Keep it</b> deletes what was there before the restore. After that it can&rsquo;t be undone{files ? "" : ", and what was new or changed since the backup is lost for good"}. {r.well ? `If you do nothing, it is kept at ${until(r.until)}.` : "It isn't kept by itself, because something may be wrong."} Updates of this site wait until then.

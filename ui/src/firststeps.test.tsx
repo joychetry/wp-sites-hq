@@ -105,10 +105,10 @@ test("Basic mode where the plugin is missing: a wrong password says why, a right
   await heading("Put the free plugin on the site");
   await press("Use Basic mode instead");
   await heading("Connect in Basic mode");
-  fireEvent.change(screen.getByLabelText("WordPress user name"), { target: { value: "rosa" } });
+  fireEvent.change(screen.getByLabelText("WordPress username"), { target: { value: "rosa" } });
   fireEvent.change(screen.getByLabelText("Application password"), { target: { value: "wrong" } });
   await press("Connect in Basic mode");
-  expect((await screen.findByText(/didn.t accept this user name and application password/)).closest("[role=alert]")).not.toBeNull();
+  expect((await screen.findByText(/didn.t accept this username and application password/)).closest("[role=alert]")).not.toBeNull();
   fireEvent.change(screen.getByLabelText("Application password"), { target: { value: "abcd efgh" } });
   await press("Connect in Basic mode");
   await heading("Corner Bakery is read");
@@ -229,7 +229,7 @@ test("someone who updated reads What's new once and never the first steps", asyn
   await start("news");
   expect(await heading("What's new in version 1")).toBeInTheDocument();
   expect(screen.queryByText(/Every WordPress site/)).toBeNull();
-  expect(document.body.textContent).not.toMatch(/automatic backups|schedule/i);
+  for (const page of ["Backups", "Updates", "Site tools"]) expect((await screen.findAllByRole("button", { name: new RegExp(`^Open ${page}: `) })).length).toBeGreaterThan(0);
   await press("Go to Overview");
   await heading("Overview");
   await waitFor(() => expect(saved().at(-1)).toMatchObject({ step: "done", news: false }));
@@ -256,7 +256,7 @@ test("a list of sites is shown as addresses and names only, and adding it says w
   await start("ob-at-found");
   await heading(/known vulnerability/);
   await press("Import them from a file");
-  const dialog = await screen.findByRole("dialog", { name: "Import sites" });
+  const dialog = await screen.findByRole("dialog", { name: "Import a list of sites" });
   const pick = (name: string, text: string) => {
     const f = new File([text], name, { type: "text/csv" });
     // jsdom's File has no text().

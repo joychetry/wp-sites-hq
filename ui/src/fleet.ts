@@ -168,3 +168,7 @@ export function planTitle(list: (PlanRow & { name: string })[]): string {
   return `${list.length === 1 ? list[0].label : `${list.length} updates`} on ${sites === 1 ? list[0].site : `${sites} sites`}`;
 }
 
+
+/** No site here tells its updates now: nothing may be called up to date then. */
+export const noneRead = (sites: Site[], inventory: Map<number, SiteInventory>) =>
+  sites.length > 0 && sites.every((s) => blocked(s, inventory.get(s.id)) || !inventory.get(s.id)!.inventory.updates_known);

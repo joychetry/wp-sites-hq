@@ -75,7 +75,7 @@ export function PublishMany({ sites, first, onClose, onPlan }: Props) {
   );
 
   return (
-    <Sheet title="Publish on several sites" intro="Write it once. Each site gets its own copy, made the same way." onClose={onClose} footer={footer}>
+    <Sheet asks title="Publish on several sites" intro="Write it once. Each site gets its own copy, made the same way." onClose={onClose} footer={footer}>
       <fieldset className="field">
         <legend>What to add</legend>
         <div className="segmented inline" role="group" aria-label="Kind">

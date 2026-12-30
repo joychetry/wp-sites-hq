@@ -93,7 +93,7 @@ export function Monitoring({ sites, monitors }: Props) {
     <Page className="mon">
       <HeadActions>
         <Button kind="primary" disc="refresh" disabled={checking !== false} onClick={() => check()}>
-          {checking === true ? "Checking…" : "Check all sites"}
+          {checking === true ? "Checking" : "Check all sites"}
         </Button>
       </HeadActions>
       {offline ? (
@@ -103,7 +103,7 @@ export function Monitoring({ sites, monitors }: Props) {
             <b>{OFFLINE}</b> The table shows what was last known. Checks start again by themselves when you are back online.
           </span>
           <Button small onClick={() => checking === false && check()}>
-            {checking === true ? "Trying…" : "Try again"}
+            {checking === true ? "Trying" : "Try again"}
           </Button>
         </div>
       ) : (
@@ -124,7 +124,7 @@ export function Monitoring({ sites, monitors }: Props) {
         <div className="stat">
           <h2 className="label">Uptime, 30 days</h2>
           <p className="stat-n">
-            <strong>{months.length ? pct(avg(months)) : "Not known"}</strong> {months.length > 0 && "across your sites"}
+            <strong>{months.length ? pct(avg(months)) : "Not known"}</strong> {months.length > 1 && "across your sites"}
           </p>
           <p className="stat-note">
             {down.length > 0
@@ -287,7 +287,7 @@ export function Monitoring({ sites, monitors }: Props) {
                   </td>
                   <td className="act">
                     {isDown ? (
-                      <button type="button" className="icon-btn" aria-label={mine ? `Checking ${s.name}…` : `Check ${s.name} again`} data-tip={mine ? "Checking…" : "Check again"} onClick={() => checking === false && check(s.id)}>
+                      <button type="button" className="icon-btn" aria-label={mine ? `Checking ${s.name}` : `Check ${s.name} again`} data-tip={mine ? "Checking" : "Check again"} onClick={() => checking === false && check(s.id)}>
                         <Glyph name={mine ? "loader" : "refresh"} />
                       </button>
                     ) : (
@@ -304,7 +304,7 @@ export function Monitoring({ sites, monitors }: Props) {
           </tbody>
         </table>
         <p className="card-foot" id="monitoring-legend">
-          <span role="status">{checking === true ? "Checking every site…" : last ? `Checked ${ago(last)}.` : "Not checked yet."}</span>
+          <span role="status">{checking === true ? "Checking every site" : last ? `Checked ${ago(last)}.` : "Not checked yet."}</span>
           <span>
             {down.length > 0 ? `${down.length === 1 ? "1 site is" : `${down.length} sites are`} down${down.length <= NAME_DOWN ? `: ${down.map((s) => s.name).join(", ")}` : "; each shows Down in the table"}. ` : ""}
             Each home page loads every 5 minutes. One that fails is tried twice more within about a minute before its site counts as down. You get a notice when a site goes

@@ -10,7 +10,7 @@
 .ob-main:focus { outline: none; }
 .ob h1 { margin: 0; font: 600 var(--fs-xl)/1.2 var(--display); letter-spacing: -0.025em; text-wrap: balance; }
 .ob-lead { margin: var(--sp-2) 0 0; font-size: var(--fs-md); line-height: 1.5; color: var(--text-2); max-width: 60ch; }
-.way p, .kw p, .how small, .ob-lead { text-wrap: pretty; }
+.way p, .kw p, ol.how small, .ob-lead { text-wrap: pretty; }
 .ob .link { color: var(--brand-text); font-weight: 600; }
 .ob h1:focus { outline: none; }
 .resumed { display: flex; align-items: center; justify-content: center; gap: var(--sp-3); padding: 10px var(--sp-6); background: var(--sel); font-size: var(--fs-sm); }
@@ -61,14 +61,14 @@
 .way > .callout, .way > .bare > .callout { margin-top: var(--sp-4); max-width: none; }
 .way .go-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-4); margin-top: var(--sp-5); }
 .way .lockline { margin: var(--sp-4) 0 0; font-size: var(--fs-sm); }
-.how { list-style: none; margin: var(--sp-4) 0 0; padding: 0; counter-reset: h; }
-.how > li { counter-increment: h; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: var(--sp-3); padding: 10px 0; }
-.how > li::before { content: counter(h); display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--line-2); font: 600 var(--fs-xs)/1 var(--mono); color: var(--text-2); }
-.how b { font-weight: 600; }
-.how li > div { padding-top: 1px; }
-.how li small { display: block; margin-top: 2px; color: var(--text-2); }
-.how li .btn { margin-top: var(--sp-2); }
-.how li .row .link { margin-top: var(--sp-2); }
+ol.how { list-style: none; margin: var(--sp-4) 0 0; padding: 0; counter-reset: h; }
+ol.how > li { counter-increment: h; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: var(--sp-3); padding: 10px 0; }
+ol.how > li::before { content: counter(h); display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--line-2); font: 600 var(--fs-xs)/1 var(--mono); color: var(--text-2); }
+ol.how b { font-weight: 600; }
+ol.how li > div { padding-top: 1px; }
+ol.how li small { display: block; margin-top: 2px; color: var(--text-2); }
+ol.how li .btn { margin-top: var(--sp-2); }
+ol.how li .row .link { margin-top: var(--sp-2); }
 .way .lockline { align-items: flex-start; } .way .lockline .glyph { margin-top: 3px; flex: none; }
 .way .fields-in { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3) var(--sp-5); margin-top: var(--sp-4); }
 .way .fields-in .field { margin: 0; }
@@ -82,21 +82,21 @@
 .rd { max-width: 1000px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 56px; align-items: start; }
 .rd .fav.lg { margin-bottom: var(--sp-4); }
 .rd .host { margin: var(--sp-2) 0 0; font: 400 var(--fs-sm)/1.4 var(--mono); color: var(--text-3); overflow-wrap: anywhere; }
-.log { list-style: none; margin: 0; padding: 0; }
-.log > li { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: var(--sp-4); padding-bottom: 28px; }
-.log > li:not(:last-child)::before { content: ""; position: absolute; left: 13.5px; top: 32px; bottom: 4px; width: 1px; background: var(--line-2); }
-.log .dot { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--bg); border: 1px solid var(--line-2); color: var(--text-3); }
-.log .dot .glyph, .log .dot .ico { width: 14px; height: 14px; }
-.log .done .dot { background: var(--ok-bg); border-color: transparent; color: var(--ok); }
-.log .warn .dot { background: var(--warn-bg); border-color: transparent; color: var(--warn); }
-.log .na .dot { background: var(--panel); border-color: transparent; }
-.log .now .dot { border-color: var(--accent); color: var(--accent); }
-.log .now .dot .glyph { animation: spin 1s linear infinite; }
-.log h2 { margin: 3px 0 0; font: 600 var(--fs-md)/1.45 var(--sans); }
-.log .wait h2 { color: var(--text-3); font-weight: 500; }
-.log ul { list-style: none; margin: var(--sp-2) 0 0; padding: 0; display: grid; }
-.log ul li { display: flex; justify-content: space-between; gap: var(--sp-4); padding: 6px 0; font-size: var(--fs-sm); color: var(--text-2); border-top: 1px solid var(--line); }
-.log ul li b { font-weight: 500; color: var(--text); text-align: right; }
+.rd .log { list-style: none; margin: 0; padding: 0; }
+.rd .log > li { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: var(--sp-4); padding-bottom: 28px; }
+.rd .log > li:not(:last-child)::before { content: ""; position: absolute; left: 13.5px; top: 32px; bottom: 4px; width: 1px; background: var(--line-2); }
+.rd .log .dot { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--bg); border: 1px solid var(--line-2); color: var(--text-3); }
+.rd .log .dot .glyph, .rd .log .dot .ico { width: 14px; height: 14px; }
+.rd .log .done .dot { background: var(--ok-bg); border-color: transparent; color: var(--ok); }
+.rd .log .warn .dot { background: var(--warn-bg); border-color: transparent; color: var(--warn); }
+.rd .log .na .dot { background: var(--panel); border-color: transparent; }
+.rd .log .now .dot { border-color: var(--accent); color: var(--accent); }
+.rd .log .now .dot .glyph { animation: spin 1s linear infinite; }
+.rd .log h2 { margin: 3px 0 0; font: 600 var(--fs-md)/1.45 var(--sans); }
+.rd .log .wait h2 { color: var(--text-3); font-weight: 500; }
+.rd .log ul { list-style: none; margin: var(--sp-2) 0 0; padding: 0; display: grid; }
+.rd .log ul li { display: flex; justify-content: space-between; gap: var(--sp-4); padding: 6px 0; font-size: var(--fs-sm); color: var(--text-2); border-top: 1px solid var(--line); }
+.rd .log ul li b { font-weight: 500; color: var(--text); text-align: right; }
 
 /* 4. What we found: one finding leads, the rest are lines */
 .fd { max-width: 1000px; margin: 0 auto; }
@@ -149,7 +149,7 @@
 .my-p .tag { position: absolute; top: 9px; left: 0; z-index: 1; background: var(--bg); border: 1px solid var(--line); }
 
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
-.way:not(.quiet), .log > li.done > div:last-child > ul, .fd-rows li { animation: rise 240ms var(--ease); }
+.way:not(.quiet), .rd .log > li.done > div:last-child > ul, .fd-rows li { animation: rise 240ms var(--ease); }
 
 /* Short window: the main action stays in sight while the steps scroll under it */
 @media (max-height: 860px) and (min-width: 901px) { .way:not(.quiet) .go-row { position: sticky; bottom: calc(-1 * var(--sp-6)); z-index: 1; margin-inline: -28px; padding: var(--sp-3) 28px; background: var(--bg); border-top: 1px solid var(--line); } .way:not(.quiet):has(.go-row:last-child) { padding-bottom: 0; } .way:not(.quiet) .go-row:last-child { border-radius: 0 0 var(--radius-lg) var(--radius-lg); } }
@@ -164,7 +164,8 @@
 }
 @media (max-width: 900px) {
   .ob, .wel { height: auto; min-height: 100vh; } .wel, .ad-grid, .rd, .kw, .my, .fd-lead, .way .fields-in { grid-template-columns: minmax(0, 1fr); }
-  .wel-r { min-height: 320px; } .ob-top { flex-wrap: wrap; padding-block: var(--sp-3); } .my-p { min-height: 520px; margin: 0; }
+  .wel-r { min-height: 320px; } .ob-top { flex-wrap: wrap; padding-block: var(--sp-3); } .ob-top .jobsteps { order: 1; width: 100%; margin: 0; } .ob-top > :last-child { margin-left: auto; }
+  .fd-lead { row-gap: var(--sp-3); justify-items: start; } .my-p { min-height: 520px; margin: 0; }
 }
 
 /* The picture of the app on Welcome */

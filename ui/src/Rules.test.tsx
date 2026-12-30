@@ -179,7 +179,7 @@ test("What's new: loading, the versions newest first as plain text, the maker wh
   shut();
   answer = () => ({ releases: [{ version: "9.1.2", date: "2026-12-14", text: "Fixes\n• <img src=x onerror=alert(1)> stays words\n• Two" }, { version: "9.1.1", date: "", text: "" }], note: "", link: "https://wordpress.org/plugins/woocommerce/#developers" });
   open();
-  expect((await screen.findAllByRole("heading", { level: 3 })).map((h) => h.textContent)).toEqual(["9.1.2 2026-12-14", "9.1.1 "]);
+  expect((await screen.findAllByRole("heading", { level: 3 })).map((h) => h.textContent)).toEqual(["9.1.2 14 Dec 2026", "9.1.1 "]);
   const first = screen.getByRole("region", { name: "Version 9.1.2" });
   expect(within(first).getAllByRole("listitem")[0]).toHaveTextContent("<img src=x onerror=alert(1)> stays words");
   expect(first.querySelector("img")).toBeNull();

@@ -11,7 +11,7 @@ import { ChangeTile } from "../components/PkgTile";
 import { Empty, toast } from "../components/feedback";
 import { Page, Toolbar } from "../components/page";
 import type { PlanRow } from "../components/JobSheet";
-import { heldOf, planTitle, updatesOf, type Kind, type Row } from "../fleet";
+import { heldOf, planTitle, noneRead, updatesOf, type Kind, type Row } from "../fleet";
 import { Menu } from "../components/controls";
 import { OnHold, packageOf, useRowRules } from "../components/Held";
 
@@ -178,6 +178,7 @@ export function Updates({ sites, inventory, reports = [], onPlan, onJob = () => 
   const chosen = rows.filter((r) => picked.has(r.key));
   const shown = rows.filter((r) => kind === "all" || r.kind === kind);
   const notes = unseen(sites, inventory);
+  const unread = noneRead(sites, inventory);
   const oldest = Math.min(...sites.map((s) => inventory.get(s.id)?.fetched_at ?? Infinity));
   const siteCount = (list: Row[]) => new Set(list.map((r) => r.change.site_id)).size;
   const count = (k: Kind) => rows.filter((r) => r.kind === k).length;
@@ -228,7 +229,7 @@ export function Updates({ sites, inventory, reports = [], onPlan, onJob = () => 
               <b className="cut" data-tip={r.name}>
                 {r.name}
               </b>
-              <small>{grouped ? r.kind : `${r.kind} · ${r.site}`}</small>
+              <small>{[r.kind !== r.name && r.kind, !grouped && r.site].filter(Boolean).join(" · ")}</small>
             </span>
           </div>
         </td>
@@ -268,7 +269,7 @@ export function Updates({ sites, inventory, reports = [], onPlan, onJob = () => 
           <h2 className="label">What's waiting</h2>
         </div>
         <p className="stat-n">
-          <strong>{rows.length}</strong> {rows.length ? `${rows.length === 1 ? "update" : "updates"} on ${plural(siteCount(rows), "site")}` : "nothing waiting"}
+          <strong>{unread ? "Not known" : rows.length}</strong> {unread ? "" : rows.length ? `${rows.length === 1 ? "update" : "updates"} on ${plural(siteCount(rows), "site")}` : "nothing waiting"}
         </p>
         {rows.length > 0 && (
           <>
@@ -348,12 +349,12 @@ export function Updates({ sites, inventory, reports = [], onPlan, onJob = () => 
     <Page className="updates" side={side}>
       <HeadActions>
         <Button disabled={reading} onClick={readAgain}>
-          {reading ? "Checking…" : "Check for updates"}
+          {reading ? "Checking" : "Check for updates"}
           <Glyph name="refresh" />
         </Button>
         {/* Follows the kind filter: what you see is what it updates. */}
         <Button kind="primary" arrow disabled={shown.length === 0} onClick={() => onPlan(planTitle(shown), [...shown, ...held.filter((r) => kind === "all" || r.kind === kind)])}>
-          {kind === "all" ? `Update all ${rows.length}` : `Update ${shown.length} shown`}
+          {kind === "all" ? `Update all${rows.length ? ` ${rows.length}` : ""}` : `Update ${shown.length} shown`}
         </Button>
       </HeadActions>
       <Toolbar>
@@ -371,10 +372,10 @@ export function Updates({ sites, inventory, reports = [], onPlan, onJob = () => 
       </Toolbar>
       <section className="card" aria-label="Pending updates">
         {rows.length === 0 ? (
-          <Empty picture="done" title="No updates waiting">
+          <Empty picture={unread ? "sites" : "done"} title={unread ? "Updates can't be read now" : "No updates waiting"}>
             <p>
-              {sites.length === 0
-                ? "Add a site to see its updates here."
+              {unread
+                ? "None of these sites can be read now. See why below."
                 : held.length > 0
                   ? "Everything a site offers is on hold by your update rules. See why below."
                 : "Every site that WP Sites HQ can read is up to date. Sites read their updates from WordPress.org about twice a day."}
@@ -439,7 +440,7 @@ export function Updates({ sites, inventory, reports = [], onPlan, onJob = () => 
           <div className="card-foot">
             <span className="dim grow" role="status">
               {reading
-                ? "Checking every site…"
+                ? "Checking every site"
                 : chosen.length
                   ? `${plural(chosen.length, "update")} selected`
                   : Number.isFinite(oldest)

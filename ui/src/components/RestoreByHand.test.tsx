@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import type { HandLook, Restore } from "../api";
-import { restoreSaid } from "../backups";
+import { LET_FINISH, restoreSaid } from "../backups";
 import { Backups } from "../screens/Backups";
 import { site } from "../test-fixtures";
 import { RestoreStrip } from "./Restore";
@@ -17,7 +17,7 @@ const FILE = "wpshq-restore-0123456789abcdef0123456789abcdef.php";
 const HAND = { base: "https://shop.test/wp", config_up: false, file: FILE, path: `/home/you/Downloads/${FILE}`, database: null };
 const waits = (what: Restore["waits"], over: Partial<Restore> = {}): Restore => ({
   id: 3, backup_id: 5, backup_at: NOW - 60, site_id: 1, site_name: "Shop", site_url: "https://shop.test", what: "everything", step: "begin", state: "waiting", until: NOW + 86000, started_at: NOW,
-  switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: what, hand: HAND, signed_out: true, busy: null, ...over,
+  switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: what, hand: HAND, cache: "cleared", signed_out: true, busy: null, ...over,
 });
 const DB = { name: "shop", host: "localhost", user: "shop", opens: true, tables: 12, why: "" };
 const FOUND: HandLook = {
@@ -135,6 +135,7 @@ test("what the file found is shown before the button that restores works, and th
   expect(d).toHaveTextContent("3 orders and 12 comments");
   expect(d).toHaveTextContent("Administrators again after this: old-agency.");
   expect(d).toHaveTextContent("Everybody signs in again, passwords for apps too, and WP Sites HQ as well.");
+  expect(d).toHaveTextContent(LET_FINISH);
   expect(d).not.toHaveTextContent(/A wp-config\.php is put/);
   // Whoever is typing another login doesn't mean this one.
   press(d, "Use another database");
@@ -158,7 +159,7 @@ test("nothing is chosen between two databases before a person does it", async ()
   // Another one is asked about: until its answer is there, neither can be agreed to.
   answers.restore_hand_look = () => new Promise(() => {});
   fireEvent.click(within(d).getByRole("radio", { name: /^tmp_x on/ }));
-  expect(await within(d).findByText("Asking the database…")).toBeInTheDocument();
+  expect(await within(d).findByText("Asking the database")).toBeInTheDocument();
   expect(within(d).getByRole("button", { name: "Restore Shop" })).toBeDisabled();
 });
 
@@ -210,9 +211,9 @@ test("the password is asked again after a restart, and a discard goes without it
   const database = { ...FOUND.database!, which: "typed", agreed: true } as const;
   const d = await strip(waits("login", { step: "load", hand: { ...HAND, database } }));
   expect(within(d).getByRole("alert")).toHaveTextContent("Type it again to go on.");
-  expect(within(d).getByRole("button", { name: "Go on" })).toBeDisabled();
+  expect(within(d).getByRole("button", { name: "Continue" })).toBeDisabled();
   fireEvent.change(within(d).getByLabelText("Password of the database"), { target: { value: "s3cret" } });
-  press(d, "Go on");
+  press(d, "Continue");
   expect(calls("restore_password")).toEqual([{ id: 3, password: "s3cret" }]);
   await now([waits("login", { step: "discard", hand: { ...HAND, database } })]);
   expect(d).toHaveTextContent("tables that begin with wpshqn_");

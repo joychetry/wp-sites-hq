@@ -88,7 +88,7 @@ function Preview(theme: Theme) {
   const { lead, rest } = summary(sites);
   const counts: Counts = {
     Overview: { n: toFix(needs, endings(sites, d.monitors).length, fixes, 0, waiting.length), say: "", alert: true },
-    Sites: { n: sites.length, say: "" },
+    Sites: { n: needs, say: "", alert: true },
     Updates: { n: waiting.length, say: "" },
     Monitoring: { n: sites.filter((s) => s.health === "down").length, say: "", alert: true },
     Security: { n: fixes, say: "", alert: true },

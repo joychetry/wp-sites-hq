@@ -5,7 +5,7 @@ import "../styles/screens/media.css";
 import { DateInput, FilePicker, SearchInput, Select } from "../components/controls";
 import { Empty, Progress, Skeleton, toast } from "../components/feedback";
 import { Blocked } from "../components/blocked";
-import { Page, SidePanel, Toolbar } from "../components/page";
+import { Page, SidePanel, Toolbar, showPanel } from "../components/page";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { fileSize, kind, limitOf, Pic, refusal, uploadKey, useProgress } from "../components/MediaPicker";
 import { api, contentBlocked, fileBase64, hasTool, type Library, type Media as Item, type MediaDetails, type Site } from "../api";
@@ -135,7 +135,7 @@ function Uploads({ site, lib, onUploaded, onClose, children }: { site: Site; lib
           <div className="row">
             {(busy || ready.length > 0) && (
               <Button arrow kind="primary" disabled={busy} onClick={send}>
-                {busy ? "Uploading…" : ready.length === 1 ? "Upload 1 file" : `Upload ${ready.length} files`}
+                {busy ? "Uploading" : ready.length === 1 ? "Upload 1 file" : `Upload ${ready.length} files`}
               </Button>
             )}
             {!busy && (
@@ -298,7 +298,7 @@ function Details({ site, item, fresh, onChanged }: { site: Site; item: Item; fre
           {!canEdit && <small className="dim">Changing details needs a newer Classic Monks on the site.</small>}
           <div className="row">
             <Button arrow kind="primary" type="submit" disabled={!dirty || saving || !canEdit}>
-              {saving ? "Saving…" : "Save"}
+              {saving ? "Saving" : "Save"}
             </Button>
             {dirty && (
               <Button className="quiet" onClick={() => setForm(was)}>
@@ -339,7 +339,7 @@ function Details({ site, item, fresh, onChanged }: { site: Site; item: Item; fre
           {cm && (
             <div>
               <dt>Used in</dt>
-              <dd className={usage ? undefined : "dim"}>{usage === undefined ? "Counting…" : usage === null ? "Not known" : usage === 0 ? "No posts or pages" : usage === 1 ? "1 post or page" : `${usage} posts and pages`}</dd>
+              <dd className={usage ? undefined : "dim"}>{usage === undefined ? "Counting" : usage === null ? "Not known" : usage === 0 ? "No posts or pages" : usage === 1 ? "1 post or page" : `${usage} posts and pages`}</dd>
             </div>
           )}
         </dl>
@@ -521,12 +521,12 @@ export function Media({ sites }: { sites: Site[] }) {
   // A grid tile: the picture picks it too, the name is the button, the tick sits beside it (never over it).
   const tile = (m: Item) => (
     <>
-      <span className="mpic" onClick={() => setPicked(m.id)}>
+      <span className="mpic" onClick={() => (setPicked(m.id), showPanel())}>
         <Pic m={m} fresh={fresh[m.id]} />
       </span>
       <div className="mfoot">
         {canTrash && tickBox(m)}
-        <button type="button" className="mthumb" aria-pressed={m.id === chosen?.id} onClick={() => setPicked(m.id)}>
+        <button type="button" className="mthumb" aria-pressed={m.id === chosen?.id} onClick={() => (setPicked(m.id), showPanel())}>
           <b data-tip={m.title || m.file_name}>{m.title || m.file_name || "No title"}</b>
           <small data-tip={m.date ? `${kind(m.mime)}, uploaded ${day(m.date) || m.date}` : undefined}>
             {kind(m.mime)}
@@ -548,7 +548,7 @@ export function Media({ sites }: { sites: Site[] }) {
       </Empty>
     );
   } else if (!items) {
-    body = <Skeleton label={`Reading ${site?.name}'s media library…`} />;
+    body = <Skeleton label={`Reading ${site?.name}'s media library`} />;
   } else if (items.length === 0) {
     body = (
       <Empty
@@ -621,7 +621,7 @@ export function Media({ sites }: { sites: Site[] }) {
                   <tr key={m.id} className={[m.id === chosen?.id && "focus", ticked.has(m.id) && "sel"].filter(Boolean).join(" ") || undefined}>
                     {canTrash && <td className="tick">{tickBox(m)}</td>}
                     <td className="name">
-                      <button type="button" className="mrow" aria-pressed={m.id === chosen?.id} onClick={() => setPicked(m.id)}>
+                      <button type="button" className="mrow" aria-pressed={m.id === chosen?.id} onClick={() => (setPicked(m.id), showPanel())}>
                         <Pic m={m} fresh={fresh[m.id]} />
                         <span>
                           <b className="cut" data-tip={m.title || m.file_name}>
@@ -751,7 +751,7 @@ export function Media({ sites }: { sites: Site[] }) {
               </div>
               <div>
                 <Button disc="download" type="submit" disabled={importing || !link.trim()}>
-                  {importing ? "Importing…" : "Import the image"}
+                  {importing ? "Importing" : "Import the image"}
                 </Button>
               </div>
             </div>

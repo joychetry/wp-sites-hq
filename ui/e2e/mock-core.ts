@@ -330,14 +330,14 @@ if (fixture === "closed")
     items: (
       [
         ["Update Yoast SEO", "26.1", "26.2", "done", "Updated. The home page and 1 more page work."],
-        ["Update WooCommerce", "10.2.0", "10.3.0", "failed", `WP Sites HQ closed during this change. 10.3.0 is installed now. /shop/ now answers 500: ${WOO_FATAL}. Put 10.2.0 back under Plugins.`],
+        ["Update WooCommerce", "10.2.0", "10.3.0", "failed", `WP Sites HQ closed during this change. 10.3.0 is installed now. /shop/ now answers 500: ${WOO_FATAL}. Roll back to 10.2.0 under Plugins.`],
         ["Update Akismet Anti-spam: Spam Protection", "5.3", "5.5", "skipped", "Not run: WP Sites HQ closed before it changed anything."],
       ] as const
     ).map(([label, from_version, to_version, state, message], i) => ({ id: i + 1, site_id: 1, site_name: "MC A", action: { do: "update_plugin", plugin: i === 1 ? WOO : "x/x.php" }, label, from_version, to_version, state, message, landed: state === "failed" })),
   });
 // Pictures before and after. ?fixture=shots: a finished job with one of each, and its alert; shots-gone: they were
 // deleted since; shots-running: they are being taken; shots-none: no browser on this computer.
-const shots = fixture.startsWith("shots");
+const shots = fixture.startsWith("shots") || fixture === "rep-busy";
 if (shots)
   jobs.push({
     id: 1, title: "Update WooCommerce on 5 sites", created_at: now - 900, finished_at: fixture === "shots-running" ? null : now - 60, proposed_by: "human", agent_app: null, confirmed_at: now - 900, declined_at: null, expired: false,
@@ -853,7 +853,7 @@ let SECURITY: SecurityReport[] =
           vulnerabilities: [],
           abandoned: [{ id: "hello-dolly/hello.php", name: "Hello Dolly", version: "1.7.2", last_updated: null, closed: true, reason: "author-request" }],
           checksums: null,
-          notes: ["Checksums need the WP Sites HQ plugin, Classic Monks or Classic Monks Pro on the site."],
+          notes: ["Comparing files with WordPress.org needs the WP Sites HQ plugin, Classic Monks or Classic Monks Pro on the site."],
         },
         { site_id: 6, checked_at: now - 2 * 3600, vulnerabilities: [], abandoned: [], checksums: { checked: 3, not_verifiable: [], changed: [] }, notes: [] },
       ];
@@ -965,11 +965,36 @@ let MONITORS: Monitor[] =
       ];
 
 // ?fixture=fleet300: the fleet repeated to 300 sites, to check every list stays quick at that size.
-if (fixture === "fleet300") {
+// fleet12: the same with 12, more than one screen of a small window and no more.
+if (fixture === "fleet300" || fixture === "fleet12") {
   const n = FLEET.length;
-  sites = Array.from({ length: 300 }, (_, i) => ({ ...FLEET[i % n], id: i + 1, name: `${FLEET[i % n].name} ${i + 1}`, url: `https://site-${i + 1}.local`, group: `Group ${i % 12}` }));
+  sites = Array.from({ length: fixture === "fleet12" ? 12 : 300 }, (_, i) => ({ ...FLEET[i % n], id: i + 1, name: `${FLEET[i % n].name} ${i + 1}`, url: `https://site-${i + 1}.local`, group: `Group ${i % 12}` }));
   inventory = sites.map((s, i) => ({ ...inventory[i % inventory.length], site_id: s.id }));
   MONITORS = sites.map((s, i) => ({ ...MONITORS[i % MONITORS.length], site_id: s.id }));
+}
+
+// ?fixture=signed-out: every site needs a new sign-in. ?fixture=basic: every site is in Basic mode.
+if (fixture === "signed-out") sites = sites.map((s) => ({ ...s, sign_in_again: true, capabilities: { abilities: [], hq_status: false, degraded: true } }));
+if (fixture === "basic") sites = sites.map((s) => ({ ...s, mode: "basic", username: "admin", cm_version: null, capabilities: {}, agent_access: false }));
+
+// ?fixture=long: the longest a person or a site may give: names, addresses, tags, errors and numbers.
+const LONG = {
+  site: "Bäckerei und Konditorei Süßkind-Oberhauser am Marktplatz in Garmisch-Partenkirchen",
+  host: "baeckerei-und-konditorei-suesskind-oberhauser-am-marktplatz.garmisch-partenkirchen.example",
+  client: "Van der Berg & Zonen Installatietechniek en Onderhoud Noord-Holland B.V.",
+  plugin: "Advanced Shipping, Returns and Warehouse Labels for WooCommerce (Business Edition, formerly Shipping Suite)",
+  error: "The site answered 503 (Service Unavailable) with the page \u201cScheduled maintenance of the hosting platform, back on Sunday\u201d after 3 tries in 60 seconds, at https://baeckerei-und-konditorei-suesskind-oberhauser-am-marktplatz.garmisch-partenkirchen.example/shop/.",
+};
+const long = fixture === "long";
+if (long) {
+  sites = sites.map((s) => ({ ...s, name: s.id === 3 ? "wpwebsitewithoutanyspaceinitsnamebecausesomebodytypeditthatway" : `${LONG.site} ${s.id}`, url: `https://${s.id === 1 ? "" : `site-${s.id}.`}${LONG.host}`, group: "Clients with a yearly maintenance contract", tags: ["woocommerce-with-subscriptions", "to be moved to the new server before spring", "bakery"], client: s.client_id ? LONG.client : null, health_detail: s.health === "down" ? LONG.error : s.health_detail }));
+  CLIENTS = CLIENTS.map((c) => ({ ...c, name: `${LONG.client} ${c.id}`, email: `administration.and.accounts.payable@${LONG.host}` }));
+  COSTS = COSTS.map((c) => ({ ...c, label: `${c.label} for the shop, the blog and the booking system, paid in advance`, cents: c.cents * 1_234 }));
+  inventory = inventory.map((x) => ({ ...x, inventory: { ...x.inventory, plugins: x.inventory.plugins.map((p, i) => (i === 1 ? { ...p, name: LONG.plugin, version: "2026.10.31.1845-beta.2", update: "2026.12.24.0915-beta.14" } : p)) } }));
+  MONITORS = MONITORS.map((m) => ({ ...m, ms: m.up ? (m.site_id === 1 ? 7 : 28_640) : m.ms, error: m.up === false ? LONG.error : m.error, uptime_month: m.uptime_month && (m.site_id === 1 ? 100 : 0.04), domain: m.domain && LONG.host }));
+  SECURITY = SECURITY.map((x) => ({ ...x, vulnerabilities: x.vulnerabilities.map((v) => ({ ...v, name: LONG.plugin, installed: "2026.10.31.1845-beta.2", fixed_in: v.fixed_in && "2026.12.24.0915-beta.14" })) }));
+  PRODUCTS.forEach((p, i) => Object.assign(p, { name: `${p.name}, baked in the wood-fired oven, sliced and packed for restaurants, hotels and markets`, sku: "SOURDOUGH-WOODFIRED-SLICED-0000000001", regular_price: i ? "1234567.89" : "0.05", sale_price: "", price: i ? "1234567.89" : "0.05", stock_quantity: p.stock_quantity && 1_234_567 }));
+  for (const list of Object.values(USERS)) list.forEach((u) => Object.assign(u, { name: `Maximiliane-Friederike ${u.name} von Hohenstein-Oberhauser`, email: `${u.username}.von.hohenstein-oberhauser@${LONG.host}` }));
 }
 
 // The monitoring states a healthy week never shows, each on the usual sites.
@@ -1017,7 +1042,7 @@ if (fixture === "missed") queueMicrotask(() => {
     { id: 802, kind: "missed", site_id: null, site: null, severity: "warning", title: "Updates missed their window", body: "Update WooCommerce on 2 sites: this computer was off, asleep or offline, or WP Sites HQ wasn't running. It waits for the next window.", opened_at: now - 3 * 3600, ...at },
   ];
 });
-if (fixture === "shots") queueMicrotask(() => {
+if (fixture === "shots" || fixture === "rep-busy") queueMicrotask(() => {
   ALERTS = [{ id: 803, kind: "looks", site_id: null, site: null, job: 1, severity: "warning", title: "MC A looks different after its updates", body: "They ran by themselves. Look at the pictures and decide.", opened_at: now - 60, resolved_at: null, hidden: false, seen: false }, ...ALERTS];
 });
 const BK_ALERTS = (): Alert[] =>
@@ -1028,7 +1053,7 @@ const BK_ALERTS = (): Alert[] =>
     { id: 814, site_id: null, site: null, severity: "warning" as const, title: "Backups are catching up", body: "This computer was off, asleep or offline, or WP Sites HQ wasn't running. 3 sites wait for a backup, and they are made now, one after another." },
   ].map((a, i) => ({ ...a, kind: "backup", opened_at: now - 1800 * (i + 1), resolved_at: null, hidden: false, seen: false }));
 let ALERTS: Alert[] = fixture === "bk-alerts" ? BK_ALERTS() : none || ["first", "alerts-none"].includes(fixture) ? [] : alertsOf().map((a, i) => (fixture === "alerts-hidden" ? { ...a, seen: true, hidden: i > 3 } : a));
-const PAST_ALERTS: Alert[] = !ALERTS.length
+let PAST_ALERTS: Alert[] = !ALERTS.length
   ? []
   : [
       { id: 901, kind: "down", site_id: 6, site: "Portfolio", severity: "danger", title: "Portfolio is back up", body: "It was down for 25 minutes.", opened_at: now - 7 * 3600, resolved_at: now - 6 * 3600, hidden: false, seen: true },
@@ -1146,11 +1171,11 @@ const backupsNow = (): Backups => ({
 // A restore (crates/core/src/backup/restore.rs), its words as the core says them. ?fixture=rs-<state>: one of Corner Bakery that is
 // there already, but rs-refused (the site can't), rs-ties (only its files), rs-blind (it couldn't count), rs-nothing (nothing new) and rs-failed (one that is begun).
 // rs-hand-<state>: a site that can't be asked. The first ones are what its dialog begins with, the others one that waits for a person.
-const RS = fixture.startsWith("rs-") ? fixture.slice(3) : "";
+const RS = fixture === "rep-busy" ? "ready" : fixture.startsWith("rs-") ? fixture.slice(3) : "";
 if (RS === "hand-removed") BACKUPS = BACKUPS.map((b) => (b.site_id == null ? { ...b, damaged: false } : b));
 const restoreOf = (over: Partial<Restore>): Restore => ({
   id: 3, backup_id: 5, backup_at: now - 86400 * 3, site_id: 2, site_name: "Corner Bakery", site_url: "https://corner-bakery-and-cafe-downtown.local", what: "everything",
-  step: "send", state: "running", until: now + 86400 - 600, started_at: now - 900, switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: "", hand: null, signed_out: false, busy: null, ...over,
+  step: "send", state: "running", until: now + 86400 - 600, started_at: now - 900, switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: "", hand: null, cache: "cleared", signed_out: false, busy: null, ...over,
 });
 const HAND_FILE = "wpshq-restore-7be01f94c2ad5063e81b9fd4427ac650.php";
 const HAND: NonNullable<Restore["hand"]> = { base: "https://corner-bakery-and-cafe-downtown.local", config_up: false, file: HAND_FILE, path: `/home/you/Downloads/${HAND_FILE}`, database: null };
@@ -1171,7 +1196,9 @@ const RS_STATES: Record<string, Partial<Restore>> = {
   "ready-files": { step: "check", state: "ready", what: "files", switched_at: now - 600 },
   unreached: { step: "check", state: "ready", switched_at: now - 600, well: false, reach: false, message: "Undo can't be reached: the file on the site through which it works doesn't answer. A restored .htaccess or .user.ini, or a security plugin, may block it. Rename that file on the server, for example over FTP, then choose Check again." },
   "keep-stopped": { step: "keep", state: "stopped", switched_at: now - 90000, message: "The site didn't answer for ten minutes. The site hasn't confirmed that the restore is kept, so it stays open here. What was there before the restore may still be on the site and take room." },
-  warned: { step: "check", state: "ready", switched_at: now - 600, well: false, message: "The home page doesn't load as it should: HTTP 500 from the server. Undo the restore if that isn't how it was." },
+  warned: { step: "check", state: "ready", switched_at: now - 600, well: false, message: "The home page doesn't load as it should: The home page answered 500. Undo the restore if that isn't how it was." },
+  uncached: { step: "check", state: "ready", switched_at: now - 600, cache: "failed" },
+  "uncached-warned": { step: "check", state: "ready", switched_at: now - 600, cache: "failed", well: false, message: "The home page doesn't load as it should: The home page answered 500. Undo the restore if that isn't how it was." },
   stopped: { step: "send", state: "stopped", message: "The site didn't answer for ten minutes." },
   halfway: { step: "switch", state: "stopped", message: "WP Sites HQ was closed." },
   undo: { ...at("undo", 80, 640), switched_at: now - 600 },
@@ -1357,7 +1384,7 @@ function startCheck(args: { url?: string; siteId?: number; folder?: { username: 
       });
       return tellCheck();
     }
-    Object.assign(mine, { now: n, said: `Checking… step ${n + 1} of ${rows.length}` });
+    Object.assign(mine, { now: n, said: `Checking, step ${n + 1} of ${rows.length}` });
     tellCheck();
     if ((fixture === "check-running" && n === 8) || (fixture === "ob-looking" && n === 14)) return;
     setTimeout(() => {
@@ -1429,7 +1456,7 @@ let PAST_REPORTS: PastReport[] = none || ["noclients", "nopast"].includes(fixtur
 const rep = fixture.startsWith("rep");
 if (rep && fixture !== "rep-no-mail") CHANNELS = [place(1, "email", { settings: { ...place(1, "email").settings, host: "smtp.studio-north.test", port: 465, user: "maya", from: "maya@studio-north.test", to: ["maya@studio-north.test"] } })];
 const REP_CLIENTS = ["Corner Bakery", "Studio North", "Lindqvist Joinery", "Harbour Dental", "Maple Street Yoga", "Old Mill Brewery", "Van der Berg & Zonen Installatietechniek Noord-Holland"];
-if (fixture === "rep") CLIENTS = REP_CLIENTS.map((name, i) => ({ id: i + 1, name, email: `anna@${name.toLowerCase().replace(/[^a-z]+/g, "")}.test`, notes: "" }));
+if (fixture === "rep" || fixture === "rep-busy") CLIENTS = REP_CLIENTS.map((name, i) => ({ id: i + 1, name, email: `anna@${name.toLowerCase().replace(/[^a-z]+/g, "")}.test`, notes: "" }));
 if (fixture === "rep-40") CLIENTS = Array.from({ length: 40 }, (_, i) => ({ id: i + 1, name: `${REP_CLIENTS[i % 7]} ${i + 1}`, email: `client${i + 1}@example.test`, notes: "" }));
 const firstOfNext = () => {
   const d = new Date();
@@ -1454,7 +1481,7 @@ const runOf = (id: number, state: ReportRun["state"], over: Partial<ReportRun> =
   id, client_id: id, client: CLIENTS.find((c) => c.id === id)?.name ?? "", month: monthsAgo(1), state, goes: false, report_id: state === "making" ? null : id, holes: [], message: "", next_at: null, made_at: now - 3600, sent_at: null, sent_to: "", maybe_at: null, ...over,
 });
 let RUNS: ReportRun[] =
-  fixture === "rep"
+  fixture === "rep" || fixture === "rep-busy" // everything that can wait for a person at once
     ? [
         runOf(1, "ready"),
         runOf(2, "ready", { holes: ["Studio North needs you to sign in again.", "Studio North wasn't checked for 3 days in November."] }),
@@ -1471,6 +1498,29 @@ let RUNS: ReportRun[] =
         : fixture === "rep-again"
           ? [runOf(1, "ready", { sent_at: now - 5 * 86400, sent_to: "rosa@corner-bakery.test" })]
           : [];
+// ?fixture=fleet300, continued: a year behind it, as crates/core/examples/fleet.rs makes for the core.
+if (fixture === "fleet300") {
+  CLIENTS = Array.from({ length: 60 }, (_, i) => ({ id: i + 1, name: `${REP_CLIENTS[i % 7]} ${i + 1}`, email: `client${i + 1}@example.test`, notes: "" }));
+  sites = sites.map((s, i) => ({ ...s, client_id: (i % 60) + 1 }));
+  COSTS = sites.flatMap((s, i) => [cost(i * 2 + 1, { site_id: s.id }, "cost", "Hosting", 24000, "EUR", "year", "2027-03-01"), cost(i * 2 + 2, { site_id: s.id }, "charge", "Care plan", 9900, "EUR", "month")]);
+  BACKUPS = Array.from({ length: 30 }, (_, day) =>
+    sites.map((s, i) => {
+      const at = now - day * 86400 - i * 60;
+      return backup({ id: 9000 - day * 300 - i, site_id: s.id, site_name: s.name, site_url: s.url, folder: `site-${s.id}`, why: "schedule", started_at: at, ended_at: at + 50, checked_at: at + 50 });
+    }),
+  ).flat();
+  BK_PLANS = sites.map((s) => ({ site_id: s.id, every: "day", hour: 2, weekday: 1, next: atHour(2) }));
+  PAST_REPORTS = Array.from({ length: 720 }, (_, i) => pastOf(720 - i, (i % 60) + 1, Math.floor(i / 60) + 1, Math.floor(i / 60) * 30 + 2));
+  RUNS = CLIENTS.map((c) => runOf(c.id, "ready", c.id % 9 === 0 ? { holes: ["The shop is down."] } : {}));
+  SCHEDULES = new Map(CLIENTS.map((c) => [c.id, { saved: true, on: true, reviewed: true, channel_id: 1, last_sent: now - 31 * 86400 }]));
+  PAST_ALERTS = Array.from({ length: 100 }, (_, i) => ({ ...PAST_ALERTS[0], id: 9000 - i, title: `${sites[i].name} is back up`, site_id: sites[i].id, site: sites[i].name }));
+  for (let id = 1; id <= 20; id++)
+    jobs.push({
+      id, title: "Update Yoast SEO on 300 sites", created_at: now - 86400 * (21 - id), finished_at: now - 86400 * (21 - id) + 900, proposed_by: "human", agent_app: null, confirmed_at: now - 86400 * (21 - id), declined_at: null, expired: false,
+      items: sites.map((s, i) => ({ id: id * 1000 + i, site_id: s.id, site_name: s.name, action: { do: "update_plugin", plugin: "x/x.php" }, label: "Update Yoast SEO", from_version: "26.1", to_version: "26.2", state: i % 9 ? "done" : "failed", message: i % 9 ? "Updated. The home page works." : "The update could not be installed." })),
+    });
+}
+if (long) BACKUPS = BACKUPS.map((b) => ({ ...b, site_name: b.site_id ? sites.find((s) => s.id === b.site_id)!.name : `${LONG.site} (old shop)`, site_url: `https://${LONG.host}`, message: b.message && LONG.error, bytes: b.bytes * 4_321 }));
 const mailOf = (r: ReportRun): ReportMail => {
   const s = scheduleOf(CLIENTS.find((c) => c.id === r.client_id)!);
   const [y, m] = r.month.split("-").map(Number);
@@ -1484,7 +1534,13 @@ const runTo = (id: number, over: Partial<ReportRun>) => {
   return RUNS.find((r) => r.id === id)!;
 };
 
+/** The real core answers in text: every answer is new, so a page that draws all of it again shows here too. */
 export async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  const v = await answer<T>(cmd, args);
+  return fixture === "fleet300" && v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v;
+}
+
+async function answer<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
   const id = args.id as number;
   const r = (v: unknown) => v as T;
   const pro = siteTools(cmd, args, sites, fixture);
@@ -1571,6 +1627,12 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       if (BK === "loading") return new Promise<T>(() => {});
       if (BK === "error") throw "The database is busy.";
       return r(JSON.parse(JSON.stringify(backupsNow())));
+    case "backups_of": {
+      if (BK === "loading") return new Promise<T>(() => {});
+      if (BK === "error") throw "The database is busy.";
+      const all = backupsNow();
+      return r({ backups: all.backups.filter((b) => b.site_id === id), used: all.used });
+    }
     case "backup_look_stop":
       return r(null);
     case "backup_look":
@@ -1776,7 +1838,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
     case "channel_save": {
       const c = args.channel as ChannelEdit;
       await new Promise((ok) => setTimeout(ok, 200));
-      if (args.test && /wrong/.test(String(args.secret))) throw c.kind === "email" ? "The server refused this user name and password. Gmail and some others need an app password." : "Slack doesn't know this address. Make a new one.";
+      if (args.test && /wrong/.test(String(args.secret))) throw c.kind === "email" ? "The server refused this username and password. Gmail and some others need an app password." : "Slack doesn't know this address. Make a new one.";
       const saved = place(c.id ?? CHANNELS.length + 1, c.kind, { ...c, id: c.id ?? CHANNELS.length + 1, name: c.name || c.kind, last_ok: args.test ? Math.floor(Date.now() / 1000) : null });
       CHANNELS = c.id ? CHANNELS.map((x) => (x.id === c.id ? saved : x)) : [...CHANNELS, saved];
       return r(null);
@@ -2201,7 +2263,7 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
     case "agent_access_off":
       return r(edit(id, { agent_access: false }));
     case "activity_list":
-      return r(args.before ? [] : later ? [entry(1, 60, "human", "Corner Bakery", "Added this site", "done")] : ENTRIES);
+      return r(args.before ? [] : later ? [{ ...entry(1, 60, "human", "Corner Bakery", "Added https://cornerbakery.example", "done"), site_id: null, site_name: "" }] : ENTRIES);
     case "security_list":
       return r(SECURITY);
     case "security_wordpress":
@@ -2214,10 +2276,11 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
       if (fixture.startsWith("ob-") && first.security) (SECURITY = [first.security]), changed();
       return r(null);
     case "link_open":
+    case "snippet_open":
       return r(null);
     case "site_add_basic":
       await new Promise((ok) => setTimeout(ok, 150));
-      if (args.password === "wrong") throw "WordPress didn't accept this user name and application password. Check them. If they are right, the host may be removing the Authorization header, which Basic mode needs: ask the host to pass it through, or install Classic Monks.";
+      if (args.password === "wrong") throw "WordPress didn't accept this username and application password. Check them. If they are right, the host may be removing the Authorization header, which Basic mode needs: ask the host to pass it through, or install Classic Monks.";
       return fixture.startsWith("ob-") ? r(addFirst(true)) : new Promise<T>(() => {});
     case "site_add_oauth":
       if (fixture.startsWith("ob-") && fixture !== "ob-browser") return r(addFirst());
@@ -2264,6 +2327,8 @@ export async function invoke<T>(cmd: string, args: Record<string, unknown> = {})
 }
 
 export async function listen(event: string, f: (e: { payload: unknown }) => void) {
+  // A test says that one kind of thing changed: window.dispatchEvent(new Event("core:monitors-changed")).
+  window.addEventListener(`core:${event}`, () => f({ payload: null }));
   const to = event === "media-progress" ? progress : event === "report-reading" ? readers : event === "check-step" ? checkers : listeners;
   to.push(f as () => void);
   return () => to.splice(to.indexOf(f as () => void), 1);

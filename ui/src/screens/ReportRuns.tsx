@@ -55,7 +55,7 @@ export function ToReview({ runs, schedules, onLook, onChange, onSchedule }: { ru
           </Empty>
         </section>
       );
-    return <Skeleton label="Loading the reports…" rows={4} />;
+    return <Skeleton label="Loading the reports" rows={4} />;
   }
   const saved = schedules.data.filter((s) => s.saved);
   // What a person has to do comes first.
@@ -350,6 +350,7 @@ export function ReviewSheet({ run, onClose, onChange, onSettings }: { run: Repor
   const word = before ? "Send again to" : "Send to";
   return (
     <Sheet
+      asks
       title={`${run.client}, ${monthOf(run.month)}`}
       intro="These are the pages of the file that is sent."
       onClose={onClose}
@@ -366,7 +367,7 @@ export function ReviewSheet({ run, onClose, onChange, onSettings }: { run: Repor
           </Button>
           {look && mail && !error && (
             <Button kind="primary" disc="send" className="rr-send" disabled={!mail.to.length || !mailOk(mail) || !!look.stops || busy} data-tip={mail.to.length > 1 ? mail.to.join(", ") : undefined} onClick={send}>
-              {busy ? "Sending…" : mail.to.length ? `${word} ${sendTo(mail.to)}` : "Say who gets it"}
+              {busy ? "Sending" : mail.to.length ? `${word} ${sendTo(mail.to)}` : "Say who gets it"}
             </Button>
           )}
         </>
@@ -386,7 +387,7 @@ export function ReviewSheet({ run, onClose, onChange, onSettings }: { run: Repor
           <p>{error}</p>
         </Empty>
       ) : !look || !mail ? (
-        <Skeleton label="Opening the report…" rows={8} />
+        <Skeleton label="Opening the report" rows={8} />
       ) : (
         <div className="rr-review">
           <Preview month={monthOf(run.month)} letter={isLetter(look.pages[0])} pages={look.pages} drawn={look} />
@@ -418,7 +419,7 @@ export function ReviewSheet({ run, onClose, onChange, onSettings }: { run: Repor
               <div className="callout warning">
                 <Glyph name="alert" />
                 <div>
-                  <b>Has a hole</b>
+                  <b>Something is missing</b>
                   <ul>
                     {r.holes.map((h) => (
                       <li key={h}>{h}</li>
@@ -506,6 +507,7 @@ function ScheduleForm({ s, channels, failed, onRetry, onClose, onSettings }: { s
   const ok = mailOk(mail) && !unknownWord(mail.subject) && !unknownWord(mail.message);
   return (
     <Sheet
+      asks
       title={`Report for ${s.client}`}
       intro={scheduleWords(s) && `Now: ${scheduleWords(s)}.`}
       onClose={onClose}
@@ -515,7 +517,7 @@ function ScheduleForm({ s, channels, failed, onRetry, onClose, onSettings }: { s
             Close without saving
           </Button>
           <Button kind="primary" arrow disabled={busy || !ok} onClick={save}>
-            {busy ? "Saving…" : "Save the schedule"}
+            {busy ? "Saving" : "Save the schedule"}
           </Button>
         </>
       }
@@ -592,7 +594,7 @@ function ScheduleForm({ s, channels, failed, onRetry, onClose, onSettings }: { s
               </Button>
             </p>
           ) : (
-            <Skeleton label="Loading your email accounts…" rows={1} />
+            <Skeleton label="Loading your email accounts" rows={1} />
           )
         ) : accounts.length === 0 ? (
           <p className="callout warning with-act">
@@ -623,7 +625,7 @@ function ScheduleForm({ s, channels, failed, onRetry, onClose, onSettings }: { s
         <p className="rp-kept">
           {"{client}, {month} and {business} are filled in. "}
           {example && <>The subject reads &ldquo;{filled(mail.subject, s, example)}&rdquo;. </>}
-          {!s.business && "Your business has no name yet, so {business} stays empty. Give it one in Settings."}
+          {!s.business && "Your business has no name yet, so {business} stays empty. Give it one under Reports: open a client’s report, then Branding."}
         </p>
       </div>
     </Sheet>

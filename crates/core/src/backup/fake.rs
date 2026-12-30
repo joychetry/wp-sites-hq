@@ -73,6 +73,8 @@ pub struct Site {
     pub free: u64,
     /// Visitors see the maintenance page.
     pub maintenance: bool,
+    /// When that page ends by itself.
+    pub page_ends: Option<std::time::Instant>,
     /// Who is an administrator, and the last user's number.
     pub people: Value,
     /// Tables and triggers a restore of the database would break.
@@ -90,6 +92,8 @@ pub struct Site {
     pub config: Option<&'static str>,
     /// A restore file can't delete itself.
     pub stuck: bool,
+    /// What it says of the object cache; empty: a file from before it knew of any. "dies": the request that clears it ends.
+    pub cache: &'static str,
     /// Every body that got to a restore file, as it came.
     pub bodies: Vec<String>,
     /// What a backup notes for a day on which the site is down. Null: an older plugin.
@@ -128,6 +132,7 @@ impl Default for Site {
             on_knock: None,
             free: 1 << 40,
             maintenance: false,
+            page_ends: None,
             people: json!({ "last": 7, "admins": [{ "id": 1, "login": "ada" }] }),
             ties: json!({ "tables": [], "triggers": [] }),
             waits: 0,
@@ -137,6 +142,7 @@ impl Default for Site {
             outside: vec![],
             config: None,
             stuck: false,
+            cache: "cleared",
             bodies: vec![],
             layout: Value::Null,
         };
@@ -401,6 +407,8 @@ pub struct Work {
     pub phase: char,
     /// The app said that the site is well.
     pub good: bool,
+    /// What became of the object cache since the last switch or undo.
+    pub cached: &'static str,
     /// Files and tables before the switch.
     before: Option<Had>,
     half: bool,
@@ -549,9 +557,11 @@ impl Site {
             Knock::Error(e, at) => return (200, json!({ "error": e, "at": at, "number": 0 })),
             Knock::None | Knock::Lost => {}
         }
-        let said = self
-            .restore(&what, &ask, base)
-            .unwrap_or_else(|e| json!({ "error": e, "at": "", "number": 0 }));
+        let said = self.restore(&what, &ask, base);
+        if said == Err("died") {
+            return (500, Value::Null);
+        }
+        let said = said.unwrap_or_else(|e| json!({ "error": e, "at": "", "number": 0 }));
         (if matches!(knock, Knock::Lost) { 0 } else { 200 }, said)
     }
 
@@ -590,7 +600,10 @@ impl Site {
             }
             let chosen = self.work.as_ref().unwrap().chosen.clone();
             let typed = chosen.as_ref().is_some_and(|c| c.0 == "typed");
-            let needs = !matches!(what, "put" | "compare" | "files" | "state" | "good");
+            let needs = !matches!(
+                what,
+                "put" | "compare" | "files" | "state" | "good" | "settle" | "clear"
+            );
             if needs && typed && ask["typed"].is_null()
                 || matches!(what, "look" | "tables") && chosen.is_none()
             {
@@ -678,18 +691,19 @@ impl Site {
                     // In two requests, like the way there.
                     Some(b) if !work.half => {
                         (work.half, work.phase, work.before) = (true, 'R', Some(b));
-                        self.maintenance = true;
+                        (self.maintenance, self.page_ends) = (true, None);
                         return Ok(json!({ "done": false, "phase": "R", "at": 1, "of": 2 }));
                     }
                     Some((files, tables)) => (self.files, self.tables) = (files, tables),
+                    None if work.phase == 'U' => return self.settle(),
                     None => {}
                 }
                 work.half = false;
-                if work.phase != '0' {
-                    work.phase = 'U';
+                if work.phase == '0' {
+                    return Ok(json!({ "done": true }));
                 }
-                self.maintenance = false;
-                json!({ "done": true })
+                (work.phase, work.cached) = ('U', "");
+                self.turned("U")
             }
             "keep" | "discard" => {
                 let fits = if what == "keep" { "SK" } else { "0UX" };
@@ -711,7 +725,53 @@ impl Site {
                 }
                 json!({ "done": true, "file_left": self.stuck })
             }
+            "settle" => {
+                if !"SU".contains(phase) {
+                    return Err("not_switched");
+                }
+                return self.settle();
+            }
+            "clear" if !self.cache.is_empty() => {
+                if !"SU".contains(phase) {
+                    return Err("not_switched");
+                }
+                json!({ "done": true, "cache": self.cache })
+            }
             _ => return Err("unknown"),
+        })
+    }
+
+    /// Visitors see the maintenance page now.
+    pub fn closed(&self) -> bool {
+        self.maintenance && self.page_ends.is_none_or(|t| std::time::Instant::now() < t)
+    }
+
+    /// Everything is in its place. With an object cache the next request opens the site.
+    fn turned(&mut self, phase: &str) -> Value {
+        if matches!(self.cache, "" | "nothing") {
+            return self.settle().unwrap();
+        }
+        self.page_ends = Some(std::time::Instant::now() + std::time::Duration::from_millis(300));
+        json!({ "done": false, "phase": phase, "at": 2, "of": 2 })
+    }
+
+    fn settle(&mut self) -> Result<Value, &'static str> {
+        let work = self.work.as_mut().unwrap();
+        if self.cache == "dies" && work.cached.is_empty() {
+            work.cached = "begun";
+            return Err("died");
+        }
+        if work.cached.is_empty() {
+            work.cached = self.cache;
+        }
+        if work.cached == "begun" {
+            work.cached = "failed";
+        }
+        let said = work.cached;
+        self.maintenance = false;
+        Ok(match said {
+            "" => json!({ "done": true }),
+            _ => json!({ "done": true, "cache": said }),
         })
     }
 
@@ -763,8 +823,7 @@ impl Site {
     fn switch(&mut self) -> Result<Value, &'static str> {
         let work = self.work.as_mut().unwrap();
         if work.phase == 'S' {
-            self.maintenance = false;
-            return Ok(json!({ "done": true }));
+            return self.settle();
         }
         let plan = String::from_utf8(work.parts.get("files").ok_or("missing_part")?.clone());
         let plan = plan.unwrap();
@@ -798,7 +857,7 @@ impl Site {
             work.before
                 .get_or_insert_with(|| (self.files.clone(), self.tables.clone()));
             (work.half, work.phase) = (false, 'F');
-            self.maintenance = true;
+            (self.maintenance, self.page_ends) = (true, None);
             return Ok(json!({ "done": false, "phase": "F", "at": 1, "of": 2 }));
         }
         if !names.is_empty() {
@@ -836,8 +895,8 @@ impl Site {
             }
         }
         (work.half, work.phase, work.since) = (false, 'S', self.now);
-        self.maintenance = false;
-        Ok(json!({ "done": true }))
+        work.cached = "";
+        Ok(self.turned("S"))
     }
 }
 

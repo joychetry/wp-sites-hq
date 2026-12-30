@@ -29,7 +29,7 @@ use super::store::{
 use super::{READ_ALL_EVERY, select};
 use crate::Core;
 use crate::activity::{Actor, Outcome};
-use crate::connect::{Grant, SiteError, plain, site_said, tool_output};
+use crate::connect::{Grant, SiteError, plain, site_said};
 use crate::net::{self, Retry};
 use crate::sites::{OAuthClient, Site};
 
@@ -335,7 +335,7 @@ impl Asking {
                 .as_str()
                 .unwrap_or_default()
                 .to_owned();
-            return match tool_output(result) {
+            return match self.core.tool_output(self.site_id, result) {
                 Ok(v) if v.is_object() => Ok(v),
                 Ok(_) => Err(again(
                     "The site's answer wasn't one WP Sites HQ could read.",
@@ -352,14 +352,7 @@ impl Asking {
             self.refused = true;
             return Err(Fault::End(refused(site_said(m))));
         }
-        let why = match reply.status {
-            // The body is what the host made of a request it ended.
-            413 | 500..=599 if !net::blocked(&reply) => "The host stopped the request.",
-            _ if net::php_fatal(&reply.body) => "The host stopped the request with a PHP error.",
-            200..=299 => "The site's answer wasn't one WP Sites HQ could read.",
-            _ => net::explain_status(&reply).unwrap_or("The site refused the request."),
-        };
-        Err(again(why))
+        Err(again(&net::why_not(&reply)))
     }
 
     /// Every page of every root.

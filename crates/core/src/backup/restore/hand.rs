@@ -47,7 +47,7 @@ pub struct Hand {
     pub config_up: bool,
     /// The name of the file that was saved last, or empty.
     pub file: String,
-    /// Its copy on this computer, until the site has answered through it.
+    /// Its copy on this computer, until the restore ends. It can be the very file on the site, saved straight into its folder.
     pub path: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     sha256: String,
@@ -241,7 +241,7 @@ fn not_the_file(address: &str, reply: &Reply) -> String {
         200 if body.contains("WPSHQ_RESTORE") => "The server shows the file as text instead of running it, so PHP doesn't run in this folder. Ask your host to turn PHP on for the site.".into(),
         _ if net::blocked(reply) => "A firewall of the site or its hosting refuses the file. Turn it off for this address until the restore is done, or ask your host to.".into(),
         401 | 403 => "The server refuses the file. Its rights should be 644 and it has to belong to the same user as the site's other files.".into(),
-        500..=599 => format!(
+        500 => format!(
             "The server answered with an error ({}). The site needs PHP 8.0 or newer. Your hosting shows the version, and its error log says more.",
             reply.status
         ),
@@ -249,7 +249,7 @@ fn not_the_file(address: &str, reply: &Reply) -> String {
             "Another page answered at {address}. The file may be in another folder, or the hosting shows a page of its own."
         ),
         s => net::explain_status(reply)
-            .map_or_else(|| format!("The server answered with an error ({s})."), String::from),
+            .unwrap_or_else(|| format!("The server answered with an error ({s}).")),
     }
 }
 
@@ -530,8 +530,7 @@ impl Core {
                 folder.display()
             ))
         })?;
-        // A second one beside it would only be mixed up with this one.
-        forget_copy(&mut hand);
+        let mut before = hand.clone();
         let address = format!("{}/{}", hand.base, file.name);
         hand.file.clone_from(&file.name);
         hand.path = path.display().to_string();
@@ -551,6 +550,8 @@ impl Core {
             let _ = std::fs::remove_file(&path);
             return Err(e);
         }
+        // A second one beside it would only be mixed up with this one.
+        forget_copy(&mut before);
         self.backups_changed();
         Ok(())
     }
@@ -747,9 +748,6 @@ impl Run {
             return wait(STRANGE.into());
         }
         self.hand().opened = true;
-        let mut hand = self.hand().clone();
-        forget_copy(&mut hand);
-        self.row.hand = Some(hand);
         self.save_hand()?;
         self.outside = rows(&said["outside"])
             .filter_map(Value::as_str)
@@ -1036,6 +1034,9 @@ impl Run {
         let opened = self.hand().opened;
         self.step(how, 0)?;
         self.ask.quick = !opened;
+        if opened {
+            self.clear().await?;
+        }
         let core = self.core().clone();
         let mut said = vec![];
         let over = self.row.expires_at().max(self.row.started_at + DAY) - BEFORE_END;

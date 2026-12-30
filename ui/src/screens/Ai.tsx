@@ -13,7 +13,8 @@ import { Button, Details, Glyph, HeadActions, Status } from "../components/ui";
 import { Sheet } from "../components/Sheet";
 import { SiteTile } from "../components/SiteTile";
 import { HeldPill } from "../components/Held";
-import { LostPage, useAttempts } from "../components/blocked";
+import { LostPage } from "../components/blocked";
+import { reopen, signIn, useSignIns } from "../signins";
 import { ChangeTile } from "../components/PkgTile";
 import { said } from "./Overview";
 import { showApprovals, toolLabel } from "./ClassicMonks";
@@ -34,6 +35,7 @@ function plainDetail(detail: string): string {
   const first = detail.split(/(?<=\.)\s+/)[0];
   return /https?:\/\//.test(first) ? "The site sent steps for the AI app." : first;
 }
+const INSTALL = "https://github.com/joychetry/wp-sites-hq/blob/main/docs/install.md";
 const CLAUDE = "claude mcp add wp-sites-hq -- wpshq mcp";
 const CONFIG = '{ "mcpServers": { "wp-sites-hq": { "command": "wpshq", "args": ["mcp"] } } }';
 
@@ -98,8 +100,8 @@ function OnSites({ sites, onApprovals }: { sites: Site[]; onApprovals?: () => vo
       <div className="card-body">
         <b id="onsites-t">Waiting for approval on a site</b>
         <p className="dim">
-          {n === 0 ? "Nothing waits on a site now." : n === 1 ? "1 change waits on a site." : `${n} changes wait on their sites.`} When an AI app asks to change one site, you approve
-          that single change on the site itself, not here.
+          {n === 0 ? "Nothing waits on a site now." : n === 1 ? "1 change waits on a site." : `${n} changes wait on their sites.`} When an AI app asks to replace or delete something on
+          one site, you approve that single change on the site itself, not here.
         </p>
         {n > 0 && onApprovals && (
           <div>
@@ -111,7 +113,6 @@ function OnSites({ sites, onApprovals }: { sites: Site[]; onApprovals?: () => vo
               }}
             >
               Open Classic Monks
-              <Glyph name="arrow" />
             </Button>
           </div>
         )}
@@ -253,7 +254,7 @@ function Plans({ plans: all, sites, onWatch, focusPlan, onConnect }: PlansProps)
                     Decline
                   </Button>
                   <Button kind="primary" arrow disabled={busy === p.id} aria-label={`Confirm and make ${plural(p.items.length, "change")}: ${p.title}`} onClick={() => decide(p, true)}>
-                    {busy === p.id ? "Starting…" : `Confirm and make ${plural(p.items.length, "change")}`}
+                    {busy === p.id ? "Starting" : `Confirm and make ${plural(p.items.length, "change")}`}
                   </Button>
                 </>
               )}
@@ -283,31 +284,23 @@ function accessWord(s: Site): string {
   if (s.mode === "basic") return "Needs the WP Sites HQ plugin";
   if (neverSignedIn(s)) return "Not signed in";
   if (s.sign_in_again) return neverSignedIn(s) ? "Not signed in" : "Sign-in expired";
-  return s.agent_access ? "Can change, with your approval on the site" : "Can read only";
+  return s.agent_access ? "Can change; the site asks before it replaces or deletes" : "Can read only";
 }
 
 /** Agent access per site: a switch each. `full` (the Agent access tab) says what each one means. */
 function Access({ sites, full }: { sites: Site[]; full?: boolean }) {
-  const [busy, setBusy] = useState<number | null>(null);
-  const { begin, reopen } = useAttempts();
+  const waits = useSignIns();
+  const key = (s: Site) => `agents-${s.id}`;
+  const busy = sites.some((s) => waits[key(s)]);
   const flip = async (s: Site) => {
-    const counts = begin();
-    setBusy(s.id);
     const steps = s.agent_access ? null : toast(`Finish in your browser: sign in to ${s.name} and press Connect. Leave “This is my WP Sites HQ app” unchecked.`, { tone: "info", stay: true });
-    try {
-      if (s.agent_access) {
-        await api.agentAccessOff(s.id);
-        note({ text: `AI agents can only read ${s.name} now.`, ok: true });
-      } else {
-        await api.agentAccessOn(s.id);
-        note({ text: `AI agents can change ${s.name} now. The site asks you to approve each change.`, ok: true });
-      }
-    } catch (e) {
-      if (counts()) note({ text: String(e), ok: false });
-    } finally {
-      if (steps != null) dismiss(steps);
-      if (counts()) setBusy(null);
-    }
+    await signIn(
+      key(s),
+      () => (s.agent_access ? api.agentAccessOff(s.id) : api.agentAccessOn(s.id)),
+      () => note({ text: s.agent_access ? `AI agents can only read ${s.name} now.` : `AI agents can change ${s.name} now. The site asks you before one replaces or deletes something.`, ok: true }),
+      (text) => note({ text, ok: false }),
+    );
+    if (steps != null) dismiss(steps);
   };
   return (
     <section className="card access" aria-label="Agent access">
@@ -322,7 +315,7 @@ function Access({ sites, full }: { sites: Site[]; full?: boolean }) {
       )}
       {full && (
         <p className="note" id="access-legend">
-          AI agents read every Classic Monks site. Where you turn on access, they may also change it, and the site asks you to approve each change first. Tools that other plugins add need this access too, even to read. Changes on many sites always wait for you under Plans to confirm.
+          AI agents read every site connected through a plugin. Where you turn on access, they may also change it. The site asks you first before one replaces or deletes something. New posts, comments and media can be added without asking. Tools that other plugins add need this access too, even to read. Changes on many sites always wait for you under Plans to confirm.
         </p>
       )}
       {sites.length === 0 ? (
@@ -331,7 +324,7 @@ function Access({ sites, full }: { sites: Site[]; full?: boolean }) {
         <ul aria-label="Agent access" aria-describedby={full ? "access-legend" : undefined}>
           {sites.map((s) => {
             const can = s.mode === "classic_monks" && !s.sign_in_again;
-            const waiting = busy === s.id && !s.agent_access;
+            const waiting = s.agent_access ? undefined : waits[key(s)];
             return (
               <li key={s.id}>
                 <SiteTile site={s} size="sm" />
@@ -341,15 +334,15 @@ function Access({ sites, full }: { sites: Site[]; full?: boolean }) {
                 </label>
                 {waiting ? (
                   <>
-                    <span className="dim">Waiting for the browser…</span>
-                    <Button small onClick={() => reopen(() => flip(s))}>
+                    <span className="dim">Waiting for the browser</span>
+                    <Button small onClick={() => reopen(key(s), api.cancelSignIn, () => flip(s))}>
                       Open the page again
                       <Glyph name="external" />
                     </Button>
                     <Button small onClick={() => api.cancelSignIn()}>
                       Cancel
                     </Button>
-                    <LostPage />
+                    <LostPage since={waiting.since} />
                   </>
                 ) : (
                   !can &&
@@ -365,7 +358,7 @@ function Access({ sites, full }: { sites: Site[]; full?: boolean }) {
                   id={`access-${s.id}`}
                   aria-label={`Access for ${s.name}`}
                   checked={s.agent_access}
-                  disabled={busy != null || (!can && !s.agent_access)}
+                  disabled={busy || (!can && !s.agent_access)}
                   onChange={() => flip(s)}
                 />
               </li>
@@ -385,7 +378,7 @@ function How() {
         <ul>
           <li>
             <Glyph name="check" />
-            An agent reads every Classic Monks site, and changes only sites you switch on. The site asks you first.
+            An agent reads every site connected through a plugin. By itself it changes only sites you switch on, and the site asks you before it replaces or deletes something.
           </li>
           <li>
             <Glyph name="check" />
@@ -393,7 +386,7 @@ function How() {
           </li>
           <li>
             <Glyph name="check" />
-            Everything an agent did or asked for shows under Activity on this page, beside your own changes.
+            Every change an agent made or asked for shows under Activity on this page, beside your own. Reading doesn&rsquo;t.
           </li>
         </ul>
       </div>
@@ -443,9 +436,9 @@ function Log() {
           <p>{error}</p>
         </Empty>
       ) : !rows ? (
-        <Skeleton label="Reading the activity log…" />
+        <Skeleton label="Reading the activity log" />
       ) : rows.length === 0 ? (
-        <p className="quiet">Nothing in the log yet. Changes you make here, and anything an AI app asks WP Sites HQ to do, show here with who started them.</p>
+        <p className="quiet">Nothing in the log yet. Changes you make here, and those an AI app makes or asks for, show here with who started them.</p>
       ) : (
         <ul className="feed" aria-label="Activity">
           {rows.map((r) => {
@@ -606,6 +599,15 @@ function Connect({ onClose, onAccess }: { onClose: () => void; onAccess: () => v
             </li>
           ))}
         </ol>
+        <p className="callout">
+          <Glyph name="info" />
+          <span>
+            The AI app has to find the <span className="mono">wpshq</span> command. The .deb and .rpm see to that. On macOS, on Windows and with the AppImage, put it on your PATH first.{" "}
+            <button type="button" className="link" onClick={() => api.openLink(INSTALL).catch((e) => note({ text: String(e), ok: false }))}>
+              How to install the command
+            </button>
+          </span>
+        </p>
         <p className="callout" role="status">
           <Glyph name={seen >= opened ? "check" : "clock"} />
           <span>
@@ -619,7 +621,7 @@ function Connect({ onClose, onAccess }: { onClose: () => void; onAccess: () => v
         <p className="callout">
           <Glyph name="lock" />
           <span>
-            Every change on several sites waits for you under Plans to confirm, and the app changes only the sites you switch on in{" "}
+            Every change on several sites waits for you under Plans to confirm. By itself, the app changes only the sites you switch on in{" "}
             <button type="button" className="link" onClick={onAccess}>
               Agent access
             </button>

@@ -113,6 +113,14 @@ test("a site without the store tools says what it needs", () => {
   expect(screen.getByRole("heading", { name: "Blog has no store WP Sites HQ can read" })).toBeInTheDocument();
 });
 
+test("a signed-out site asks to sign in, not to install a store", () => {
+  core();
+  render(<Store sites={[{ ...A, sign_in_again: true }]} onPlan={() => {}} />);
+  expect(screen.getByRole("button", { name: "Sign in again" })).toBeInTheDocument();
+  expect(screen.queryByText(/has no store/)).toBeNull();
+  expect(mockInvoke).not.toHaveBeenCalledWith("store_overview", expect.anything());
+});
+
 test("Classic Monks' reports show what the site has and name what failed", async () => {
   core();
   render(<ClassicMonks sites={[A]} />);

@@ -3,7 +3,7 @@
 // or to type the password of a database again.
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, type DbChosen, type DbLogin, type DbTyped, type HandLook, type Restore } from "../api";
-import { restoreSaid, until, untouched, when } from "../backups";
+import { LET_FINISH, restoreSaid, until, untouched, when } from "../backups";
 import { Skeleton, toast } from "./feedback";
 import { Admins, Lost } from "./Restore";
 import { Sheet } from "./Sheet";
@@ -125,7 +125,7 @@ function Upload(p: Press) {
           </li>
         </ol>
         <p className="dim-2">
-          The file works only with this app, for this site and this restore. It deletes itself when the restore is finished.
+          The file works only with this app, for this site and this restore. When the restore is finished it deletes itself, and WP Sites HQ deletes the copy it saved.
           {saved && ` Until ${until(r.until)} it can be used to begin.`} <Guide />
         </p>
       </div>
@@ -189,7 +189,7 @@ function Confirm(p: Press) {
           </div>
         )}
         {!look ? (
-          !error && <Skeleton label="Looking at what is on the site…" rows={4} />
+          !error && <Skeleton label="Looking at what is on the site" rows={4} />
         ) : (
           <>
             <p>
@@ -229,7 +229,7 @@ function Confirm(p: Press) {
               )}
             </section>
             {d && !form && !asking && <Found look={look} d={d} r={r} />}
-            {asking && <p role="status">Asking the database…</p>}
+            {asking && <p role="status">Asking the database</p>}
           </>
         )}
       </div>
@@ -292,6 +292,7 @@ function Found({ look, d, r }: { look: HandLook; d: DbChosen; r: Restore }) {
         )}
         {!files && <li>Everybody signs in again, passwords for apps too, and WP Sites HQ as well.</li>}
       </ul>
+      {!files && <p>{LET_FINISH}</p>}
       <p className="dim-2">At the end visitors see a maintenance page for a short time. After that you have 24 hours to undo it.</p>
     </>
   );
@@ -341,7 +342,7 @@ function LoginForm({ look, busy, onSend, onBack }: { look: HandLook; busy: boole
           </Button>
         )}
         <Button small kind="primary" type="submit" disabled={!ready}>
-          {busy ? "Asking the database…" : "Try this login"}
+          {busy ? "Asking the database" : "Try this login"}
         </Button>
       </div>
     </form>
@@ -370,7 +371,7 @@ function Password(p: Press) {
             <Discard {...p} />
           )}
           <Button kind="primary" disabled={!password || sent} onClick={go}>
-            Go on
+            Continue
           </Button>
         </>
       }

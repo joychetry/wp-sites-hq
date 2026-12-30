@@ -293,9 +293,9 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
               ["not checked", tone("unknown") - again, "k-off"],
             ]}
           />
-          <p className="stat-note">{plural(cm, "site")} on the WP Sites HQ plugin</p>
+          {cm > 0 && <p className="stat-note">{plural(cm, "site")} on the WP Sites HQ plugin</p>}
         </Stat>
-        <Stat label="Updates waiting" icon="download" n={waiting.length} unit={waiting.length ? `on ${plural(updateSites, "site")}` : "nothing waiting"}>
+        <Stat label="Updates waiting" icon="download" n={waiting.length} unit={waiting.length ? `on ${plural(updateSites, "site")}` : sites.length > 0 && sites.every((s) => s.sign_in_again) ? "known: no site can be read now" : "nothing waiting"}>
           <Mix
             label="Updates waiting"
             parts={[
@@ -354,7 +354,7 @@ export function Overview({ sites, waiting = [], plans = [], reports = [], monito
                         </Button>
                       ) : s.health === "down" ? (
                         <Button small onClick={() => check(s)}>
-                          {checking.has(s.id) ? "Checking…" : "Check again"}
+                          {checking.has(s.id) ? "Checking" : "Check again"}
                           <Glyph name="refresh" />
                         </Button>
                       ) : (

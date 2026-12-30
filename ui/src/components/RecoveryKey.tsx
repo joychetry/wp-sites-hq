@@ -53,7 +53,7 @@ export function RecoveryKey({ saved, onSaved }: { saved: boolean; onSaved?: (on:
           </div>
         </>
       ) : (
-        <Skeleton label="Reading the recovery key…" rows={2} />
+        <Skeleton label="Reading the recovery key" rows={2} />
       )}
       <p className="dim-2">Write it down, or put it in a password manager you can open on another device. Whoever has it can read your backups.</p>
       {onSaved && (

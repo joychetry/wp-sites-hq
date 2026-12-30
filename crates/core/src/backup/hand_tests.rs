@@ -128,7 +128,7 @@ async fn a_site_that_is_down_comes_back_through_a_file() {
     let look = t.core.look_at_restore(t.backup).await.unwrap();
     assert!(look.by_hand && !look.sign_in && !look.older);
     assert!(
-        look.reason.contains("stopped the request"),
+        look.reason.contains("an error of its own (500)"),
         "{}",
         look.reason
     );
@@ -156,8 +156,8 @@ async fn a_site_that_is_down_comes_back_through_a_file() {
     h.uploaded().await;
     h.is("look", "waiting", "confirm");
     assert!(
-        !Path::new(&second.path).exists(),
-        "it has done its work here"
+        Path::new(&second.path).exists(),
+        "it may be the file on the site itself"
     );
     t.is(&t.bad, "before a person agreed");
     t.s.fake(|f| assert_eq!(f.knocks, ["open"]));
@@ -200,15 +200,21 @@ async fn a_site_that_is_down_comes_back_through_a_file() {
     t.is(&t.bad, "undone");
     t.nothing_left();
     assert_eq!(h.row().message, "");
+    assert!(!Path::new(&second.path).exists(), "of no use any more");
 
     // Again, to keep it.
     let h = Hand::new(&t).await;
     h.upload().await;
+    t.s.fake(|f| f.cache = "dies");
     h.agree().await;
+    assert_eq!(h.row().cache, "failed");
+    t.s.fake(|f| f.cache = "cleared");
     h.done(Core::keep_restore).await;
     h.is("keep", "kept", "");
+    assert_eq!(h.row().cache, "cleared");
     t.is(&t.good, "kept");
     t.nothing_left();
+    t.s.fake(|f| assert!(f.knocks.ends_with(&["clear".into(), "keep".into()])));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -550,9 +556,13 @@ async fn a_typed_password_is_only_in_memory_and_goes_with_every_request() {
     t.is(&t.bad, "undone");
     t.s.fake(|f| {
         assert!(f.bodies.len() > 20);
+        // Not with those that run code of the site: it could read it there.
+        let bare = |b: &str| b.contains("\"settle\"") || b.contains("\"clear\"");
+        assert_eq!(f.bodies.iter().filter(|b| bare(b)).count(), 3);
         for b in f.bodies.iter().filter(|b| !b.contains("\"open\"")) {
-            assert!(
+            assert_eq!(
                 b.contains("\"DB_PASSWORD\":\"right\""),
+                !bare(b),
                 "{}",
                 &b[..b.len().min(200)]
             );
@@ -731,6 +741,21 @@ async fn only_the_database_brings_the_wp_config_it_needs() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn of_two_clicks_at_once_one_restore_begins() {
+    let t = shop().await;
+    let name = t.name();
+    let start = || {
+        t.core
+            .start_restore_by_hand(t.backup, What::Files, false, &name)
+    };
+    // Both ask the site before either of them begins.
+    let (one, two) = tokio::join!(start(), start());
+    assert!(one.is_ok() != two.is_ok());
+    let e = one.err().or(two.err()).unwrap().to_string();
+    assert_eq!(e, IN_THE_WAY);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_backup_whose_site_is_gone_from_the_app_adds_it() {
     let t = shop().await;
     t.core.remove_site(t.s.id).await.unwrap();
@@ -878,7 +903,49 @@ async fn a_file_that_cant_delete_itself_is_named() {
     );
 }
 
-/// The copy on this computer goes when it has done its work, but only while it is what the app wrote.
+/// Saved straight into the site's folder, the copy is the file the site runs: a site on this computer, or its folder as a drive.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_saved_into_the_sites_own_folder_stays_until_the_end() {
+    for (press, ends) in [
+        (
+            Core::keep_restore as fn(&Arc<Core>, i64) -> Result<(), SiteError>,
+            ("keep", "kept"),
+        ),
+        (Core::undo_restore, ("discard", "undone")),
+    ] {
+        let t = shop().await;
+        let h = Hand::new(&t).await;
+        let f = h.save();
+        let there = f.path.clone();
+        t.s.fake(|s| {
+            s.upload(&f.name, &f.text);
+            s.on_knock = Some(Box::new(move |_, _| match Path::new(&there).exists() {
+                true => Knock::None,
+                false => Knock::Status(404),
+            }));
+        });
+        h.uploaded().await;
+        h.agree().await;
+        h.is("check", "ready", "");
+        t.is(&t.good, "restored");
+        h.done(press).await;
+        h.is(ends.0, ends.1, "");
+        assert_eq!(h.row().message, "");
+        assert!(!Path::new(&f.path).exists());
+    }
+
+    // Thrown away before anything was sent.
+    let t = shop().await;
+    let h = Hand::new(&t).await;
+    let f = h.save();
+    t.s.fake(|s| s.upload(&f.name, &f.text));
+    h.uploaded().await;
+    h.done(Core::discard_restore).await;
+    h.is("discard", "discarded", "");
+    assert!(!Path::new(&f.path).exists());
+}
+
+/// The copy on this computer goes when the restore ends, but only while it is what the app wrote.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_saved_copy_goes_only_if_it_is_still_ours() {
     let t = shop().await;
@@ -887,13 +954,12 @@ async fn the_saved_copy_goes_only_if_it_is_still_ours() {
     std::fs::write(&f.path, "somebody's own notes").unwrap();
     t.s.fake(|s| s.upload(&f.name, &f.text));
     h.uploaded().await;
-    h.is("look", "waiting", "confirm");
+    h.done(Core::discard_restore).await;
+    h.is("discard", "discarded", "");
     assert_eq!(
         std::fs::read_to_string(&f.path).unwrap(),
         "somebody's own notes"
     );
-    h.done(Core::discard_restore).await;
-    h.is("discard", "discarded", "");
     t.nothing_left();
 
     // One that is held stays, and nothing waits for it.
@@ -902,11 +968,11 @@ async fn the_saved_copy_goes_only_if_it_is_still_ours() {
     t.s.fake(|s| s.upload(&f.name, &f.text));
     store_tests::hold(Path::new(&f.path), 0, u32::MAX);
     h.uploaded().await;
-    h.is("look", "waiting", "confirm");
+    h.done(Core::discard_restore).await;
+    h.is("discard", "discarded", "");
     assert!(Path::new(&f.path).exists());
 
     // A folder that isn't there: the one before stays good.
-    h.done(Core::discard_restore).await;
     let h = Hand::new(&t).await;
     let f = h.save();
     let new = t.core.new_restore_file(h.id).unwrap();

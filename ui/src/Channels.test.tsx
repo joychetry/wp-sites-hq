@@ -53,7 +53,7 @@ test("each state in its own words", async () => {
   await show(cases.map(([over], i) => place(i + 1, "slack", over)));
   const rows = within(screen.getByRole("list", { name: "Where alerts go" })).getAllByRole("listitem");
   cases.forEach(([, words], i) => expect(rows[i]).toHaveTextContent(words));
-  expect(rows[0]).toHaveTextContent("ends in …x4Tq");
+  expect(rows[0]).toHaveTextContent("ends in x4Tq");
 });
 
 test("with nothing yet there are four buttons and what to know", async () => {
@@ -82,7 +82,7 @@ test("a known mail provider fills the server in, and what was typed by hand stay
   type("From", "joe@gmail.com");
   expect(screen.getByLabelText("Server")).toHaveValue("smtp.gmail.com");
   expect(screen.getByLabelText("Port")).toHaveValue("465");
-  expect(screen.getByLabelText("User name")).toHaveValue("joe@gmail.com");
+  expect(screen.getByLabelText("Username")).toHaveValue("joe@gmail.com");
   expect(screen.getByText(/Google needs an app password here, not your normal one/)).toBeInTheDocument();
   click(/How to make one/);
   expect(mockInvoke).toHaveBeenCalledWith("link_open", expect.objectContaining({ url: "https://support.google.com/accounts/answer/185833" }));
@@ -187,7 +187,7 @@ test("the switch, a test and delete", async () => {
       throw "Slack didn't answer.";
     },
   });
-  fireEvent.click(screen.getByRole("switch", { name: "Send alerts to Slack, ends in …x4Tq" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Send alerts to Slack, ends in x4Tq" }));
   await told("No more alerts to Slack.");
   expect(calls("channel_set_on")).toEqual([{ id: 2, on: false }]);
   await waitFor(() => expect(screen.getByRole("switch")).toBeEnabled());

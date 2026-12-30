@@ -925,9 +925,10 @@ impl Core {
         } else {
             Retry::Write
         };
-        tool_output(rpc_result(
-            self.ability_reply(id, tool, &args, retry).await?,
-        )?)
+        self.tool_output(
+            id,
+            rpc_result(self.ability_reply(id, tool, &args, retry).await?)?,
+        )
     }
 
     /// `call_ability_inner`, for a caller that reads the answer itself or sends raw JSON.
@@ -955,6 +956,20 @@ impl Core {
         };
         self.mcp_reply(&site, Grant::Operator, "tools/call", call, retry)
             .await
+    }
+
+    /// `tool_output` of a site. What is turned off in Classic Monks is looked for there, not in this app.
+    pub(crate) fn tool_output(&self, id: i64, result: Value) -> Result<Value, SiteError> {
+        tool_output(result).map_err(|e| match e {
+            // Others with this code name a theme or plugin to activate.
+            SiteError::ModuleOff(m) if m.to_lowercase().contains("turn on ") => {
+                let site = self.site(id).map_or("the site".into(), |s| s.name);
+                SiteError::ModuleOff(format!(
+                    "{m} That is in Classic Monks on {site}, not in WP Sites HQ."
+                ))
+            }
+            e => e,
+        })
     }
 
     pub(crate) async fn mcp(
@@ -1057,7 +1072,7 @@ impl Core {
         let (username, password) = (username.trim(), password.trim());
         if username.is_empty() || password.is_empty() {
             return Err(plain(
-                "Enter the WordPress user name and an application password.",
+                "Enter the WordPress username and an application password.",
             ));
         }
         let (url, existing) = self.start_add(input, existing).await?;
@@ -1085,7 +1100,7 @@ impl Core {
         }
         if me.status == 401 || me.status == 403 {
             return Err(plain(
-                "WordPress didn't accept this user name and application password. Check them. If they are right, the host may be removing the Authorization header, which Basic mode needs: ask the host to pass it through, or install Classic Monks.",
+                "WordPress didn't accept this username and application password. Check them. If they are right, the host may be removing the Authorization header, which Basic mode needs: ask the host to pass it through, or install Classic Monks.",
             ));
         }
         let me: Value = rest_json(&me)?;
@@ -1315,10 +1330,10 @@ impl Core {
                             "WordPress no longer accepts the application password. Sign in again.",
                         ))
                     }
-                    s => Err(plain(net::explain_status(&me).map_or_else(
-                        || format!("The REST API answered {s}."),
-                        String::from,
-                    ))),
+                    s => Err(plain(
+                        net::explain_status(&me)
+                            .unwrap_or_else(|| format!("The REST API answered {s}.")),
+                    )),
                 }
             }
         }
@@ -1533,15 +1548,12 @@ fn rest_json(reply: &Reply) -> Result<Value, SiteError> {
     {
         return Ok(v);
     }
-    Err(plain(net::explain_status(reply).map_or_else(
-        || {
-            format!(
-                "The site's REST API answered {} and nothing WP Sites HQ could read.",
-                reply.status
-            )
-        },
-        String::from,
-    )))
+    Err(plain(net::explain_status(reply).unwrap_or_else(|| {
+        format!(
+            "The site's REST API answered {} and nothing WP Sites HQ could read.",
+            reply.status
+        )
+    })))
 }
 
 /// The `result` of a JSON-RPC reply, or its error in plain words.
@@ -1556,19 +1568,16 @@ pub(crate) fn rpc_result(reply: Reply) -> Result<Value, SiteError> {
         _ if net::php_fatal(&reply.body) => Err(plain(
             "The site answers with a PHP fatal error. Fix the error on the site (its PHP error log names it), then check again.",
         )),
-        _ => Err(plain(net::explain_status(&reply).map_or_else(
-            || {
-                if reply.status == 401 {
-                    "The site refused WP Sites HQ's sign-in.".to_string()
-                } else {
-                    format!(
-                        "The site answered {} and nothing WP Sites HQ could read.",
-                        reply.status
-                    )
-                }
-            },
-            String::from,
-        ))),
+        _ => Err(plain(net::explain_status(&reply).unwrap_or_else(|| {
+            if reply.status == 401 {
+                "The site refused WP Sites HQ's sign-in.".to_string()
+            } else {
+                format!(
+                    "The site answered {} and nothing WP Sites HQ could read.",
+                    reply.status
+                )
+            }
+        }))),
     }
 }
 
@@ -1587,7 +1596,7 @@ pub(crate) fn tool_names(list: &Value) -> (Vec<&str>, Vec<&str>) {
     (names, read_only)
 }
 
-/// A tool call's structured output, or its error text.
+/// A tool call's structured output, or its error text. With a site at hand, use `Core::tool_output`.
 pub(crate) fn tool_output(result: Value) -> Result<Value, SiteError> {
     if result["isError"] == true {
         let err = &result["structuredContent"];

@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::Core;
-use crate::connect::{Grant, SiteError, plain, tool_output};
+use crate::connect::{Grant, SiteError, plain};
 use crate::fleet::{Action, Inventory, Item, ItemState, JobItem, done_message, has_tool};
 use crate::monitor::{now, public_host, slept};
 use crate::net::{self, Retry};
@@ -637,7 +637,7 @@ impl Core {
             )
             .await;
         let (lost, e) = match reply {
-            Ok(r) => match tool_output(r) {
+            Ok(r) => match self.tool_output(site.id, r) {
                 Ok(out) => return Ok(Sent::Answered(out)),
                 Err(e @ SiteError::NeedsApproval { .. }) => return Err(e),
                 // The site's own words: it knows what it did.
@@ -1177,8 +1177,8 @@ impl Core {
                     .zip(inv.as_ref())
                     .and_then(|(k, i)| k.item(i)?.kept_version.clone());
                 let out = match (kept, kind) {
-                    (Some(v), Some(Kind::Theme(_))) => format!(" Put {v} back under Themes."),
-                    (Some(v), _) => format!(" Put {v} back under Plugins."),
+                    (Some(v), Some(Kind::Theme(_))) => format!(" Roll back to {v} under Themes."),
+                    (Some(v), _) => format!(" Roll back to {v} under Plugins."),
                     (None, Some(k)) => k.way_out().into(),
                     (None, None) => " Open the site, or ask your host.".into(),
                 };
@@ -2066,9 +2066,9 @@ pub(crate) mod tests {
                 plugin(),
                 "10.2.0",
                 "10.3.0",
-                "Put 10.2.0 back under Plugins.",
+                "Roll back to 10.2.0 under Plugins.",
             ),
-            (theme(), "1.2", "1.3", "Put 1.2 back under Themes."),
+            (theme(), "1.2", "1.3", "Roll back to 1.2 under Themes."),
             (
                 Action::UpdateCore,
                 "7.1.3",

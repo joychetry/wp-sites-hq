@@ -38,10 +38,11 @@ beforeEach(() => {
   data = base;
   refuse = {};
   answers = {};
-  mockInvoke.mockImplementation(async (cmd: string) => {
+  mockInvoke.mockImplementation(async (cmd: string, args?: unknown) => {
     if (refuse[cmd]) throw refuse[cmd];
     if (cmd in answers) return answers[cmd];
     if (cmd === "backups_list") return data;
+    if (cmd === "backups_of") return { backups: data.backups.filter((b) => b.site_id === (args as { id: number }).id), used: data.used };
     if (cmd === "backup_look") return { files: 10, bytes: 2048, tables: 3, least: 120, most: 700, slow: false, big: false, left_out: [{ level: "info", title: "Caches", why: "Made again.", names: ["wp-content/cache"], more: 0 }], free: 5e9 };
     if (cmd === "backup_recovery_key") return KEY;
     if (cmd === "site_remove" || cmd === "site_remove_with_backups") return { signed_out: true, message: "Removed." };
@@ -429,6 +430,9 @@ test("a site's panel names what its last backup lacks, and nothing of one that i
     data = { ...base, backups: [backup(over)] };
     const drawn = render(<Sites sites={[A]} groups={[]} focusId={1} setFocusId={() => {}} onAdd={() => {}} onSignInAgain={() => {}} onBackups={() => {}} />);
     const said = (await screen.findByText("Last backup")).nextElementSibling!;
+    // With 300 sites every site's backups are 9000: the panel asks for its own.
+    expect(calls("backups_of")).toContainEqual({ id: 1 });
+    expect(calls("backups_list")).toEqual([]);
     await waitFor(() => expect(said).toHaveTextContent(when(NOW - 60)));
     const text = said.textContent;
     drawn.unmount();

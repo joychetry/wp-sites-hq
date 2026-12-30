@@ -220,6 +220,167 @@ async fn a_disk_with_another_name_is_the_same_folder() {
     assert_eq!(contents(&core, &row), on_site(&s));
 }
 
+// --- With another app in the same folder
+
+/// Folders that crashes of another app left, one for each step of making one, all with names this site's could have.
+fn crashed_ones(root: &Path, name: &str, id: i64) -> Vec<PathBuf> {
+    let mut left: Vec<PathBuf> = vec![];
+    for step in 1.. {
+        let fresh = tempfile::tempdir().unwrap();
+        store::make_root(fresh.path()).unwrap();
+        let crash = move |n| match n == step {
+            true => panic!("a crash, as it should be"),
+            false => Ok(()),
+        };
+        let make = || store::make_site(fresh.path(), name, id, "https://b.test", &BackupKey::new());
+        if super::store_tests::stepwise(crash, make).is_some() {
+            break;
+        }
+        for e in std::fs::read_dir(fresh.path()).unwrap().flatten() {
+            if e.path().is_dir() && !e.path().join("about.json").exists() {
+                let mut to = e.file_name();
+                if !left.is_empty() {
+                    to.push(format!("-{}", left.len() + 1));
+                }
+                std::fs::rename(e.path(), root.join(&to)).unwrap();
+                left.push(root.join(to));
+            }
+        }
+    }
+    left
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_crash_left_in_the_folder_is_in_nobodys_way() {
+    let (s, core) = Setup::small().await;
+    let disk = tempfile::tempdir().unwrap();
+    let (root, next) = (disk.path().join("one"), disk.path().join("two"));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&next).unwrap();
+    core.set_backup_folder(&root).unwrap();
+    let left = crashed_ones(&root, &core.site(s.id).unwrap().name, s.id);
+    assert!(left.len() > 3, "{left:?}");
+    // Beside a whole one of another app.
+    store::make_site(&root, "Shop", 1, "https://b.test", &BackupKey::new()).unwrap();
+    let a = made(&core, s.id).await;
+    let b = made(&core, s.id).await;
+    assert_eq!(
+        (b.state.as_str(), &b.folder),
+        ("complete", &a.folder),
+        "{}",
+        b.message
+    );
+    assert!(!left.contains(&PathBuf::from(&b.folder)));
+    let seen = core.backups().unwrap();
+    assert!(seen.ready && seen.backups.len() == 2 && seen.used.len() == 1);
+    // Looked into: by its own key, by the one a person types, and when they pick such a folder itself.
+    let key = core.recovery_key().unwrap();
+    for typed in [None, Some(key.as_str())] {
+        let o = core.open_backup_folder(&root, typed).unwrap();
+        let sites: Vec<_> = o.sites.iter().map(|s| (s.opens, s.backups.len())).collect();
+        assert_eq!((sites, o.unreadable), (vec![(true, 2), (false, 0)], 0));
+    }
+    for l in &left {
+        let e = core.open_backup_folder(l, None).unwrap_err().to_string();
+        assert!(e.contains("no backups of WP Sites HQ"), "{e}");
+    }
+    core.check_backup(b.id).unwrap();
+    idle(&core).await;
+    core.delete_backup(a.id).unwrap();
+    // Moved: they stay behind, and the folder stays the other app's.
+    core.set_backup_folder(&next).unwrap();
+    idle(&core).await;
+    assert_eq!(core.backups().unwrap().message, "");
+    let b = core.backup_row(b.id).unwrap();
+    assert_eq!(contents(&core, &b), on_site(&s));
+    assert_eq!(
+        std::fs::read_dir(&next).unwrap().count(),
+        2,
+        "its mark and the site"
+    );
+    assert!(left.iter().all(|l| l.is_dir()) && store::root_ready(&root));
+    core.delete_backup(b.id).unwrap();
+    assert_eq!(std::fs::read_dir(&next).unwrap().count(), 1, "its mark");
+}
+
+/// The copy of a move is taken back, but not what another app has there by now.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_taken_back_leaves_the_other_apps_backups() {
+    for with_label in [true, false] {
+        let (s, core) = Setup::small().await;
+        let b = made(&core, s.id).await;
+        let disk = tempfile::tempdir().unwrap();
+        // Ends when it has said that it moves in there.
+        core.backups.test.lock().unwrap().die_after = Some(2);
+        core.set_backup_folder(disk.path()).unwrap();
+        idle(&core).await;
+        while Arc::strong_count(&core) > 1 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        drop(core);
+        store::make_root(disk.path()).unwrap();
+        let name = Path::new(&b.folder).file_name().unwrap();
+        let theirs = disk.path().join(name);
+        std::fs::create_dir(&theirs).unwrap();
+        if with_label {
+            let about = r#"{"format":1,"key":"another","url":"https://b.test"}"#;
+            std::fs::write(theirs.join("about.json"), about).unwrap();
+        }
+        let core = again(&s).await;
+        assert!(theirs.is_dir(), "{with_label}");
+        assert_eq!(theirs.join("about.json").exists(), with_label);
+        assert_eq!(store::root_ready(disk.path()), with_label);
+        assert!(core.db(settings).unwrap().moving.is_none());
+        let b = core.backup_row(b.id).unwrap();
+        assert_eq!(contents(&core, &b), on_site(&s));
+    }
+}
+
+/// Another app comes into the new folder in the moment before the move does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_goes_into_nothing_another_app_made() {
+    let (s, core) = Setup::small().await;
+    let b = made(&core, s.id).await;
+    let root = core.backup_root().unwrap().0;
+    let key = core.backup_key(false).unwrap().unwrap();
+    let name = Path::new(&b.folder).file_name().unwrap().to_owned();
+    for (theirs, says) in [
+        (
+            PathBuf::from("wp-sites-hq-moving.json"),
+            "Another WP Sites HQ",
+        ),
+        (PathBuf::from(name), "exists"),
+    ] {
+        let disk = tempfile::tempdir().unwrap();
+        let to = disk.path().to_owned();
+        let at = to.join(&theirs);
+        let there = at.clone();
+        let on = move |n| {
+            if n == 1 {
+                if there.extension().is_some() {
+                    std::fs::write(&there, "theirs").unwrap();
+                } else {
+                    std::fs::create_dir(&there).unwrap();
+                }
+            }
+            Ok(())
+        };
+        let (_stop, stopped) = tokio::sync::watch::channel(false);
+        let r = tokio::task::block_in_place(|| {
+            super::store_tests::stepwise(on, || core.do_move(&root, to, &key, &stopped)).unwrap()
+        });
+        let e = r.unwrap_err().to_string();
+        assert!(e.contains(says), "{e}");
+        if at.is_dir() {
+            assert_eq!(std::fs::read_dir(&at).unwrap().count(), 0);
+        } else {
+            assert_eq!(std::fs::read_to_string(&at).unwrap(), "theirs");
+        }
+        assert_eq!(core.backup_root().unwrap().0, root);
+        assert_eq!(contents(&core, &b), on_site(&s));
+    }
+}
+
 // --- On another computer
 
 /// Every file with its bytes and the time it was written.

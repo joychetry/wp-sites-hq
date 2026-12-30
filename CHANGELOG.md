@@ -6,105 +6,102 @@ All notable changes to WP Sites HQ. The format follows
 
 ## [Unreleased]
 
+Backups you can restore, safer updates, alerts that reach you, and new client reports. If you come from 0.7.2: your sites, settings and history stay, and update the WP Sites HQ plugin on your sites too, for backups and for putting a theme back.
+
 ### New
-- **First steps.** A new installation opens on a welcome, not an empty table: add one site, watch it being read for the first time, see what needs you, and choose how the app keeps watch and what your reports look like. The app looks at the address first and shows the one way to connect that fits. Every step can be skipped, and closing the window loses nothing: the next start carries on there.
-- **Demo sites.** Look around with five made-up sites before adding your own. They are marked on every page, are never saved, and send nothing anywhere.
-- **Import a list of sites** from a CSV file or a MainWP export. Only addresses, names, tags and clients are read; you then sign in to each site.
-- A short setup list on Overview, ticked by what is really done, and one sentence on the first visit to Updates, Reports and AI. Hide the list there, or bring it back in Settings.
-- **What's new in version 1**: one page, once, for people who update.
-- The installers for macOS and Windows carry the app's own artwork. On Linux, software centres show a proper description, and searching for "WordPress" finds the app.
-- **Connection check.** When adding a site fails, **Find out why** tries each step a connection needs, from this computer to the site's sign-in page, and stops where it fails. It says what to do and has the button for it: use the address the site really uses, fill in the folder password, download the plugin, use Basic mode, or copy a message for your host. It is also on a connected site that needs a look, in Settings under **Help**, and in the search box as "Check a connection".
-- **Copy the report** of a connection check to send it to your host or with a bug report. It has the site's address and no passwords, and you can read it first.
-- **Update rules.** Ignore one version or every version of a plugin or theme, on one site or on all; WordPress one version at a time. Let new versions wait up to 30 days, except those that fix a known vulnerability. Let updates run only between the hours and on the days you choose. Set them in Settings for every site, or for one site under Sites.
-- Outside your hours, updates are queued and start by themselves when the window opens, if this computer is on and WP Sites HQ is running. **Run now** and **Cancel** are on each queued job. Alerts lists a site that broke in the night, and updates that missed their window.
-- What a rule holds is under **On hold** on Updates with the reason, and is left out of every count and every "Update" button. Security still shows the problem, and that its fix is on hold.
+
+**Backups**
+- **Back up a site** to this computer, its files and its database, encrypted. Start one under **Backups**; the next one stores only what is new. **Continue** takes up one that stopped. It needs the WP Sites HQ plugin on the site.
+- **Restore a backup:** the whole site, only its files, or only its database. The app first says what is new on the site since, such as orders and comments, and names the administrators who come back or go. It starts only after you type the site's name. Visitors see a maintenance page only while the site is switched.
+- **Undo a restore** within 24 hours. If a restore stops on the way, the app reminds you at every start: continue, or put everything back.
+- **What the site keeps in its caches goes too.** After a restore, and after undoing one, old settings and people who were removed don't come back from an object cache such as Redis. If the site's cache couldn't be cleared, the app says so and what to do.
+- **Restore a site that is down or empty.** The app makes one file for you to put on it, and says where it goes. That also works for a site that isn't in the app any more. **Networks of sites** can be restored as a whole.
+- **On a schedule**, every day or every week. One that was missed while this computer was off is made once, when it is back. You decide how many are kept, and the app says how many will go before it deletes more than now.
+- **Before an update**, when there is none of the last 24 hours, always, or never. If that backup fails, the site isn't updated, unless you choose to continue without one.
+- **When a site answers with an error**, the app says which one, with its number: a broken plugin or file, no answer in time, maintenance, or a request that is too large. It names a firewall only when there is one, and shows PHP's own error if the site does.
+- What is new in a backup is read back from the disk before it is called complete. Each names what isn't in it and why.
+- **Recovery key.** The first backup makes one. Save it outside this computer: if the computer is lost, only that key opens your backups. With it another computer can open the backup folder, and [Restore by hand](https://github.com/joychetry/wp-sites-hq/blob/main/docs/restore-by-hand.md) says how to get a site back without the app.
+- Choose the backup folder, or move it to another disk.
+- After a restore of the database everybody logs in to WordPress again, with the passwords of the backup. A connection or an Application Password you ended since stays ended.
+
+**Safer updates**
+- **More pages are checked.** Under Sites, add up to five pages to check on each site, such as the shop. They are loaded before and after every plugin, theme and WordPress update. If one breaks, the plugin or theme is put back, and it is called rolled back only after the page was loaded again and works. Putting a theme back needs a current plugin on the site.
+- **WordPress updates** run after a site's plugins and themes, one site at a time. If one breaks a site, the WordPress updates not yet started are not run. WordPress itself can't be put back; the app says what broke and can turn off the plugin behind it.
+- **Pictures before and after an update.** Your own Chrome, Edge, Chromium or Brave takes a picture of each checked page, and the app says "Looks the same", "Small changes" or "Looks different" for each site. **Compare** shows both. The app never undoes an update because of a picture. They stay on this computer for 30 days, 500 MB at most, and Settings can turn them off or delete them.
+- **Update rules.** Ignore one version or every version of a plugin or theme; WordPress one version at a time. Let new versions wait up to 30 days, except those that fix a known vulnerability. Let updates run only between the hours and on the days you choose. Set them in Settings for every site, or for one site under Sites.
+- Updates says how many updates your rules hold, and **Show** lists them with the reason. They are left out of every count and every "Update" button. Outside your hours, updates are queued and start by themselves when the window opens, if WP Sites HQ is running. The app says when WordPress itself automatically updates something you hold back, and can turn that off for a plugin.
 - **What's new** on each update: what changed between your version and the offered one, in the maker's own words, from WordPress.org.
-- The app says when WordPress itself automatically updates a plugin or theme you hold back, and can turn that off for a plugin.
-- AI apps keep to the same rules and can't change them. `held` in their answers says which rule stops a change.
-- **AI apps can never back up or restore a site.** WP Sites HQ refuses every site tool called backup or restore when an AI app asks, and doesn't show them to it, whatever the site says about them. Bringing back an earlier version of a post still works as before.
-- **Backups.** Copy a site's files and database to this computer, encrypted. Start one under **Backups**; the next one copies only what changed. It goes on after a stop, a lost connection or a crash. The app says how long the first one may take, from what the site needs for small files, large ones and the database, and while one runs, about how much time is left. You can start without waiting for that look at the site. Needs the WP Sites HQ plugin on the site.
-- What is new in a backup is read back from the disk before it is called complete, and older parts again after 30 days. **Checked** means everything in it was read back. Each names what isn't in it and why. A backup something is missing from says **Not complete**.
-- **Recovery key.** The first backup makes one. Save it outside this computer: if the computer is lost, only that key opens your backups.
-- Choose the backup folder, also on another disk. The app leaves 100 MB free. Without a schedule it deletes nothing by itself. Removing a site asks whether its backups go too.
-- **Backups on a schedule.** Every day or every week at the hour you choose, for each site. One that was missed while this computer was off is made once, when it is back.
-- **How many are kept** is up to you, under Settings. Old ones are deleted only after a new complete backup. The newest complete one and those you mark **Keep** always stay. The app says how many will go before it deletes more than now.
-- **A backup before an update**, when there is none of the last 24 hours, always, or never. If it fails, that site isn't updated, unless you choose to go on without one.
-- **Move the backup folder** to another disk. The copy is read back before the old one is deleted.
-- **Open the backup folder of another computer** with its recovery key: look at what is in it, then use it on this one.
-- Alerts tells you when backups fail or stop happening, also by email, Slack or Discord. The kind is called **Backups**.
-- **Restore a backup.** Put a whole site back as it was, or only its files, or only its database. The app first says what is new on the site since, such as orders and comments, and how many older posts, pages and media files were changed. It starts only after you type the site's name. It also names the administrators who come back or go. The site goes on running until everything is there; then visitors see a maintenance page while it is switched.
-- **Undo a restore** within 24 hours, also when it didn't help. The app names what is lost with it and what stays as it is, as soon as the site has counted it, and you can undo without waiting for that, also while the restored site is still being checked. If the home page didn't load after the restore, or Undo can't be reached, the app says so and the restore stays open until you decide. If one stops on the way, the app reminds you at every start: go on, or put everything back. Updates and backups of that site wait until it is finished.
-- After a restore of the database everybody signs in again, with the passwords of the backup. The app and your AI apps stay connected, and a connection or an Application Password you ended since the backup stays ended.
-- **Restore a site that is down or empty.** When a site can't be asked, the app makes one file for you to put on it, says where it goes, and shows which database and folders it would write to before anything is sent. This works for a site without a file or a table, for a fresh WordPress in its place, with another database, and for a site that isn't in the app any more. Undo is there too. Everybody signs in again after it, WP Sites HQ as well.
-- **Networks of sites** can be restored, as a whole.
-- **Get a site back without the app.** [Restore by hand](docs/restore-by-hand.md) says how, with a small program that unpacks a backup with its recovery key.
-- If another program's tables point into the site's, or its tables have triggers, the app names them and restores only the files.
-- **Alerts.** The bell at the top lists what needs you until it is fixed: a site that is down, a known vulnerability, a certificate or domain close to its end, a site that needs a new sign-in. Each has one button to the place that fixes it.
-- Each problem is told once with a desktop notice, and new ones found together share one. A site that keeps going down and up is told as that, not each time. A certificate is told at 14 days, 3 days and when it has ended; a domain at 30 days, 7 days and when it has ended. The first start after this update tells everything already open in one notice.
-- Settings has a **Notices** card: a switch for each kind, and a test notice that says when your system blocks them. "Don't remind me" hides one problem until it is fixed.
-- **Alerts by email, Slack, Discord or Telegram.** Under **Alerts elsewhere** in Settings, add your own mail server, a Slack channel, a Discord channel or a Telegram chat, and choose which kinds go there. Problems found together are one message, and each is told once. They leave from this computer, straight to your service, so only while it is on and WP Sites HQ runs.
-- A message that can't get out is tried again for a day. If the site is back before then, one message says how long it was down. When a service refuses for good, that channel stops and Alerts says why.
-- Telegram works with a bot of your own. Paste its token, press Start in Telegram, and the app finds the chat by itself, also in a group. For a channel, type its name.
-- Passwords, webhook addresses and bot tokens are encrypted on this computer, are never shown again and are not in exports. Email is always encrypted on its way.
-- Certificates and domains close to their end are in the Overview's To do.
-- Start WP Sites HQ with this computer: a switch in Settings, off by default, and a button on Monitoring. It starts in the tray without its window and begins checking. On a desktop without a tray it opens its window instead.
-- Opening WP Sites HQ while it already runs brings its window forward, instead of saying it couldn't start.
-- Client reports are new from the ground up. Open **Reports**, pick a month and a client, and see the pages exactly as they will be saved. The report opens with a summary in plain sentences, then the month in figures, then each site: uptime by day, speed, updates, security, what was published, shop sales and Google searches. Choose what is in it and in which order, write a note and what you suggest next, and save a PDF and the same report as a web page.
-- Report branding is on the report itself, with each change shown on the pages: a PNG, JPG or SVG logo, name, colour and contact line, for every report or for one client. A colour too light to read is darkened for words only.
-- A report on many sites begins with one table of all of them. You can also pick sites from different clients, or from none.
-- **Past reports** lists every report you saved. Make one again and it says which numbers have changed since.
-- **A report every month.** Choose a day for a client under **Reports**, and last month's report is made then and waits under **To review**. See the very file that will be sent, change the email if you like, and send it from your own mail account. A copy can go to you; the client doesn't see that.
-- After you have reviewed and sent one report to a client, the next ones can go by themselves. One with something missing, such as a site that is down or wasn't checked, waits for you and says what. So does the first one to other people or from another account.
-- A client gets a month's report once. If the app is closed in the middle of sending, it says "Not sure it was sent" and leaves it to you. Sending one again takes your press, and the app says when it was sent before.
-- Alerts, Overview and the sidebar say when a report waits for you. The kind of alert is called **Client reports**. Clients shows when each one's report is made and was last sent.
-- AI apps can't see, schedule or send reports.
-- **Pictures before and after an update.** Your own Chrome, Edge, Chromium or Brave takes a picture of each checked page before the first update of a job and after the last, and the app says "Looks the same", "Small changes" or "Looks different" for each site. A page can answer and still have lost its menu or its styles. What moves by itself, such as a slider, is left out.
-- **Compare** shows both pictures side by side, one over the other with a line to drag, or with the changed parts outlined. From there you can open the page, or put the earlier version back if the site kept one. The app never undoes an update because of a picture.
-- When updates ran by themselves in an update window and a site looks different, Alerts says so. The kind belongs to **Updates** where you choose what goes to email, Slack, Discord or Telegram, and has its own switch under **Notices**.
-- The pictures stay on this computer for 30 days, 500 MB at most. Settings has a switch, the browser it uses, the room they take, and **Delete the pictures**. AI apps read only the words for a plan, never a picture.
-- **Site tools.** Broken links, emails, scheduled tasks and code snippets from every site with Classic Monks Pro, in one place. Search them, or pick one site. A line says which sites aren't listed and why.
-- **Replace a broken link** on a page, with Undo, or have the page checked again. Links that refuse a site's check but may work for people are apart, under **Maybe**.
-- **Send a failed email again** from the site's own log, after a question. Two clicks send one. If the site doesn't answer, the app says so and never repeats it by itself. Nothing of an email log is saved on this computer.
-- **Run or delete a scheduled task.** A deleted one can be put back as it was. Tasks that are late by the site's own clock are marked, and the app says when a site's tasks don't run.
-- **Code snippets** are listed with where they run, and open in the site's Code Manager. The app never reads or changes their code.
-- Reports are PDFs people can search, copy from and use with a screen reader, on A4 or US Letter. Names in any writing show as they are: before, letters outside Western European ones became question marks.
-- Every plugin, theme and WordPress update is now checked, on more than the home page. Under Sites, add up to five pages to check on each site, such as the shop and checkout. They are loaded before and after each update. If one breaks, the plugin or theme is put back, and it is called rolled back only after the page was loaded again and works. Putting a version back needs connector 1.1.0 on the site (or, for plugins, Classic Monks Pro); update the plugin on your sites first.
-- Put a theme back to the version from before its last update, under Themes.
-- WordPress updates run after a site's plugins and themes, one site at a time. If one breaks a site, the rest of that site's changes and every WordPress update not yet started are not run. WordPress itself can't be put back; the app says what broke and can turn off the plugin behind it.
+- **Roll back a theme** to the version from before its last update, under Themes.
 - If WP Sites HQ closes during a job, the next start says which changes were never sent, and looks at the site to say what a half-finished one left behind.
 
+**Alerts**
+- **The bell** at the top lists what needs you until it is fixed: a site that is down, a known vulnerability, a certificate or domain close to its end, a site that needs a new sign-in, an update that broke a page, a backup that failed, a report that waits. Each has a button to the place that fixes it.
+- Each is told with a desktop notice, and new ones found together share one. A certificate is told at 14 days, 3 days and when it has ended; a domain at 30 days, 7 days and when it has ended. The first start after this update tells everything already open in one notice. **Notices** in Settings has a switch for each kind, and a test.
+- **By email, Slack, Discord or Telegram** too, under **Alerts elsewhere** in Settings: your own mail server, a channel, or a Telegram bot of your own, and the kinds you choose for each. They leave from this computer, straight to your service, so only while it is on and WP Sites HQ runs. One that can't get out is tried again for a day. Passwords, webhook addresses and bot tokens are encrypted on this computer, are never shown again and are not in exports.
+- **Start WP Sites HQ with this computer:** a switch in Settings, off by default. It starts in the tray without its window and begins checking.
+
+**Client reports**
+- **New from the ground up.** Pick a month and a client, and see the pages exactly as they will be saved: a summary in plain sentences, the month in figures, then each site with uptime by day, speed, updates, security, what was published, shop sales and Google searches. Choose what is in it, write a note and what you suggest next, and save a PDF and the same report as a web page.
+- Logo, name, colour and contact line are set on the report itself, for every report or for one client.
+- The PDFs can be searched, copied from and read with a screen reader, on A4 or US Letter.
+- **Past reports** lists every report you saved. Make one again and it says which numbers have changed since.
+- **A report every month.** Choose a day for a client, and last month's report is made then and waits under **To review**. See the very file that will be sent, and send it from your own mail account. After you have reviewed and sent one, the next ones can go by themselves. One with something missing waits for you and says what. A client gets a month's report once.
+
+**Site tools**, for sites with Classic Monks Pro
+- Broken links, emails, scheduled tasks and code snippets from every site, in one place.
+- Replace a broken link and undo it, send a failed email again, run or delete a scheduled task. Snippets are listed and open in the site's Code Manager.
+
+**Getting started**
+- **First steps.** A new installation takes you through one site: it finds the way to connect that fits, reads the site for the first time, and shows what needs you. Every step can be skipped. A short setup list on Overview has the rest.
+- **Demo sites.** Look around with five made-up sites. They are never saved and send nothing anywhere.
+- **Import a list of sites** from a CSV file or a MainWP export. Only addresses, names, tags and clients are read; you then sign in to each site.
+- **Connection check.** When adding a site fails, **Find out why** tries each step a connection needs, says what to do and has the button for it. **Copy the report** is for your host or a bug report. It has the site's address and no passwords.
+- **What's new in version 1**: one page, once, for people who update.
+
+**This app's own updates**
+- **A copy before an update.** The first start of a version that changes the database keeps a copy of it as it was, so you can [go back](https://github.com/joychetry/wp-sites-hq/blob/main/docs/install.md#the-copy-from-before-an-update-and-going-back). Without room for the copy nothing is changed, and the app says how much it needs.
+
 ### Changes
-- Searching the settings of Classic Monks says "1 setting matches".
-- A site from a list that was never signed in says "Sign in", not "Sign in again".
-- The first window fits a 1280 by 720 screen.
-- `wpshq doctor <address>` now also checks WordPress, the REST API, the plugin and its sign-in page, and fails when the address isn't a WordPress site it can connect.
-- Monitoring marks a certificate from 14 days before its end (was 30) and as urgent from 3 (was 7), as the alerts do. Domains stay at 30 and 7.
-- When you remove or update a plugin with a known vulnerability, Security shows it as gone at once instead of after the next scan.
-- Reports say what was not measured. A day this computer was off is shown as "Not measured", something that couldn't be read says so in its place, and an update that was rolled back is not counted as made.
-- A report gives no uptime percentage or average speed for a site with less than a day of checks. It says since when the site is checked and whether it was up, and still tells when it was down.
-- Files that differ from WordPress.org's copies are not in the report. You are told beside its pages, with a link to Security.
-- WP Sites HQ keeps each day's uptime and each security problem for 25 months, so a report can cover any month since. Raw checks are still removed after 62 days.
-- Report branding moved from Settings to the report. What you set before is kept.
 - **AI agents can no longer update or roll back a single site with only the site's approval.** `run_ability` and `wpshq run` used to allow it; those updates skipped the app's checks. Updates and rollbacks now always go through `plan_changes`, and a person confirms them in the app. Other changes on one site work as before.
+- **AI apps can never back up or restore a site,** and can't see, schedule or send reports. They keep to your update rules and can't change them: `held` in their answers says which rule stops a change. Of pictures they read only the words.
+- **A site is called down only after three failed checks in a row,** over about a minute. Until then it says "Checking again" beside its last known state, sends no notice and counts nowhere.
+- When this computer is offline, checks pause: no site is marked down and no notice is sent. To tell the two apart, the app makes one small request to WordPress.org when a site doesn't answer and no other site has (see PRIVACY.md).
+- A home page that answers 404, 410 or most other 4xx errors now counts as down, with the reason in words. 401, 403 and 429 count as up with a note: a firewall or password may be blocking the check.
 - An update installs only the version you reviewed. If another one is offered by then, nothing is changed and the app says so.
 - A site whose host blocks its calls to itself can be updated: its pages are checked from this computer only, and the result says so.
-- A site is called down only after three failed checks in a row, over about a minute. Until then it says "Checking again" beside its last known state, sends no notice and counts nowhere. "Down since" is the first failed check.
-- When this computer is offline, checks pause: no site is marked down, no notice is sent, and Monitoring, Overview and the tray say so. To tell the two apart, the app makes one small request to WordPress.org when a site doesn't answer and no other site has (see PRIVACY.md).
-- A home page that answers 404, 410 or most other 4xx errors now counts as down, with the reason in words. 401, 403 and 429 count as up with a note: a firewall or password may be blocking the check.
-- "Check again" and "Check all sites" stay busy until the answer is settled.
+- On Security, **Show all** at WordPress itself opens the full list of its known vulnerabilities and says which version your site is offered, and how many known vulnerabilities that one still has. When you remove or update a plugin with one, it shows as gone at once instead of after the next scan.
+- Reports say what was not measured. A day this computer was off is shown as "Not measured", an update that was rolled back is not counted as made, and a site with less than a day of checks gets no uptime percentage. Files that differ from WordPress.org's copies are told to you beside the pages, not to the client.
+- Each day's uptime and each security problem are kept for 25 months, so a report can cover any month since. Raw checks are still removed after 62 days.
+- Report branding moved from Settings to the report. What you set before is kept.
+- With hundreds of sites the app no longer stands still while sites are checked. The monitoring list of 300 sites took 3.5 seconds to read and now takes a fraction of a second.
+- The number beside Sites in the sidebar is how many need you, not how many there are. Every number there now means the same.
+- The search box finds pages, actions and the cards of Settings by the words you would type, such as "restore", "dark mode" or "recovery key".
+- One word for one thing: a plugin or theme goes back with **Roll back**, "username" is one word, and what stopped goes on with **Continue**.
+- Monitoring marks a certificate from 14 days before its end (was 30) and as urgent from 3 (was 7), as the alerts do. Domains stay at 30 and 7. Those close to their end are also in the Overview's To do.
+- In a window narrower than 1200 pixels the details of what you pick are under the list, and come into view when you pick something. The first window fits a 1280 by 720 screen.
+- Opening WP Sites HQ while it already runs brings its window forward. When it can't start, the window says first what is wrong and what helps.
+- When a site shows another page after you logged in, the app says so after half a minute, and **Open the page again** goes back to the one that connects it.
+- `wpshq doctor <address>` now also checks WordPress, the REST API, the plugin and its sign-in page, and fails when the address isn't a WordPress site it can connect.
+- The installers for macOS and Windows carry the app's own artwork. On Linux, software centres show a proper description, and searching for "WordPress" finds the app.
 
 ### Fixes
-- A report on a shop is made when the month before can't be compared. It failed with "The report couldn't be laid out".
-- When a site shows another page after you signed in, the app says so after half a minute, and **Open the page again** goes back to the one that connects it.
-- A site with an older WP Sites HQ plugin (0.2.0 or before) whose connection is switched off was told it has no plugin. It now says where the switch is.
-- On Security, the row for WordPress itself opens to the full list of its known vulnerabilities, with a link for each, and says what to do: the version your site is offered, and how many known vulnerabilities that one still has.
-- Reports for months scanned by an earlier version don't say WordPress was compared. Make a saved report again if WordPress matters in it.
-- A site is no longer called clear when part of its scan had no usable answer: a version the list doesn't know, an entry that doesn't say which versions it affects, or a site that doesn't give its WordPress version. Security names what is missing.
+- When no site could be read, Updates said that everything was up to date and Comments that none are waiting. They now say they can't be read, and why. Users says the same, and Store asks you to sign in instead of to install WooCommerce.
+- A site is no longer called clear when part of its security scan had no usable answer. Security names what is missing.
 - A vulnerability list or domain registry that was busy, or answered with nothing, could make a known problem or date disappear. What was last known now stays until there is a real answer.
-- The bar at the top broke into two rows in a window under about 1200 pixels wide.
+- Security offered an update for a site you aren't signed in to. It now asks you to sign in first.
 - Overview, Sites, the sidebar and Monitoring could disagree about whether a site was down. They now show the same check.
-- The number beside Monitoring in the sidebar counted sites outside the group being shown.
 - A site that went down before the app was closed was announced again at the next start.
+- In reports, letters outside Western European ones became question marks. Names in any writing show as they are now.
+- Leaving **Agent access** or Settings while a sign-in waited in the browser made the app forget that it waits. It now still waits when you come back, and says how the sign-in ended wherever you are.
+- Closing the dialog of a sign-in by going to another site's ends the first one, so it can't finish unseen.
+- In a dialog, Enter in a text box is its main button, and Escape asks before it throws away what you typed.
+- **Close without changes** in the review of an entry for several sites threw the entry away. It asks first now.
+- When something is turned off in Classic Monks on a site, the message now says that it is there, and on which site.
+- Settings said that you have the newest version before it had looked for one.
+- With the keyboard, focus could fall out of a dialog when its content changed, or be nowhere after a dialog closed.
+- In windows between 900 and 1300 pixels wide, tables squeezed the name to a few letters. Long names, addresses and versions ran out of their cards, and on AI they pushed the switches of Agent access out of sight. At 200% zoom, Plugins and Updates could scroll the whole page sideways.
+- `wpshq doctor` no longer changes the database of an older version that may be running.
+- With the AppImage, a browser or file manager opened from the app got the app's own library and theme settings, and could look wrong or not start. It now gets yours.
 
 ## [0.7.2] - 2026-12-27
 

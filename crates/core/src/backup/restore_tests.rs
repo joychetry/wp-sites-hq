@@ -667,6 +667,12 @@ async fn nothing_else_runs_on_a_site_until_its_restore_is_finished() {
         .core
         .start_restore(t.backup, What::Everything, false, &t.name());
     assert_eq!(again.unwrap_err().to_string(), IN_THE_WAY);
+    // One that was looked at before the other began, as with two clicks at once.
+    let b = t.core.backup_row(t.backup).unwrap();
+    let again = t
+        .core
+        .begin_restore(&b, &t.core.site(t.s.id).unwrap(), What::Everything, false);
+    assert_eq!(again.unwrap_err().to_string(), IN_THE_WAY);
     // Updates a person starts say why they don't run.
     let action = crate::fleet::Action::UpdatePlugin {
         plugin: "akismet/akismet.php".into(),
@@ -998,6 +1004,179 @@ async fn it_says_when_undo_cant_be_reached() {
     idle(&t.core).await;
     let r = t.row(id);
     assert!(r.reach && r.well && r.message.is_empty(), "{}", r.message);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_became_of_the_object_cache_is_kept_and_said() {
+    let t = Shop::new().await;
+    let logged = || serde_json::to_string(&t.core.activity_log(None).unwrap()).unwrap();
+    // An older file on the site says nothing of it, and doesn't know "clear".
+    for (says, kept) in [("cleared", "cleared"), ("nothing", "nothing"), ("", "")] {
+        t.s.fake(|f| f.cache = says);
+        let id = t.begun().await;
+        assert_eq!((&*t.row(id).state, &*t.row(id).cache), ("ready", kept));
+        t.is(&t.good, says);
+        t.core.undo_restore(id).unwrap();
+        idle(&t.core).await;
+        assert_eq!((&*t.row(id).state, &*t.row(id).cache), ("undone", kept));
+        t.is(&t.bad, says);
+        t.nothing_left();
+    }
+    assert!(!logged().contains("object cache"));
+
+    // The request that clears it ends in the middle, and the site opens without.
+    t.s.fake(|f| (f.cache, f.maintenance) = ("dies", false));
+    let id = t.begun().await;
+    let r = t.row(id);
+    assert_eq!((&*r.state, &*r.cache), ("ready", "failed"), "{}", r.message);
+    assert!(r.well && r.reach && r.message.is_empty(), "{}", r.message);
+    t.is(&t.good, "restored");
+    t.s.fake(|f| assert!(!f.maintenance));
+    assert!(logged().contains("couldn't be cleared"));
+    // The way back is counted for itself.
+    t.s.fake(|f| f.cache = "cleared");
+    t.core.undo_restore(id).unwrap();
+    idle(&t.core).await;
+    assert_eq!(
+        (&*t.row(id).state, &*t.row(id).cache),
+        ("undone", "cleared")
+    );
+    t.is(&t.bad, "undone");
+    t.nothing_left();
+}
+
+/// The rules of the backup, or a broken file of it, can be in the way of the request that opens the site.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_site_that_is_switched_and_says_no_more_is_restored() {
+    for status in [403, 404, 500] {
+        let t = Shop::new().await;
+        t.s.fake(|f| {
+            f.on_knock = Some(Box::new(move |f, ask| match &f.work {
+                Some(w) if w.phase == 'S' && ask["do"] == "settle" => Knock::Status(status),
+                _ => Knock::None,
+            }));
+        });
+        let id = t.begun().await;
+        let r = t.row(id);
+        assert_eq!((&*r.state, &*r.cache), ("ready", "failed"), "{}", r.message);
+        assert!(
+            r.switched_at.is_some() && r.well,
+            "it opened by then: {}",
+            r.message
+        );
+        t.is(&t.good, "restored");
+        let mut n = 0;
+        t.s.fake(|f| n = f.knocks.iter().filter(|k| *k == "settle").count());
+        assert!((1..=4).contains(&n), "{n} times for {status}");
+    }
+}
+
+/// The app ends right after it heard that the site is switched, and the rules that came in shut the file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_switch_that_only_missed_its_end_is_known_after_a_restart() {
+    let t = Shop::new().await;
+    let c = t.core.clone();
+    t.s.fake(|f| {
+        f.on_knock = Some(Box::new(move |f, ask| match &f.work {
+            Some(w) if w.phase == 'S' => {
+                if ask["do"] == "settle" {
+                    c.backups.test.lock().unwrap().die_after = Some(1);
+                }
+                Knock::Status(403)
+            }
+            _ => Knock::None,
+        }));
+    });
+    let id = t.begun().await;
+    t.core.backups.test.lock().unwrap().die_after = None;
+    let Shop { s, core, good, .. } = t;
+    s.fake(|f| {
+        f.on_knock = Some(Box::new(|f, _| match &f.work {
+            Some(w) if w.phase == 'S' => Knock::Status(403),
+            _ => Knock::None,
+        }));
+    });
+    drop(core);
+    let c = s.start().await;
+    c.restores_at_start();
+    let r = c.restore_row(id).unwrap();
+    assert_eq!((&*r.step, &*r.state), ("switch", "stopped"));
+    c.continue_restore(id).unwrap();
+    idle(&c).await;
+    let r = c.restore_row(id).unwrap();
+    assert_eq!((&*r.state, &*r.cache), ("ready", "failed"), "{}", r.message);
+    assert!(r.message.contains("Undo can't be reached"), "{}", r.message);
+    assert!(now(&s) == good, "restored");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_object_cache_is_cleared_once_more_before_the_file_goes() {
+    let t = Shop::new().await;
+    let ends = |t: &Shop, want: &[&str]| {
+        t.s.fake(|f| {
+            assert!(
+                f.knocks
+                    .ends_with(&want.iter().map(|k| (*k).into()).collect::<Vec<_>>()),
+                "{:?}",
+                f.knocks
+            );
+            f.knocks.clear();
+        });
+    };
+    let id = t.begun().await;
+    t.core.undo_restore(id).unwrap();
+    idle(&t.core).await;
+    ends(&t, &["undo", "undo", "settle", "clear", "discard"]);
+
+    // What didn't work while the site was closed can work now.
+    t.s.fake(|f| f.cache = "dies");
+    let id = t.begun().await;
+    assert_eq!(t.row(id).cache, "failed");
+    t.s.fake(|f| f.cache = "cleared");
+    t.core.keep_restore(id).unwrap();
+    idle(&t.core).await;
+    assert_eq!((&*t.row(id).state, &*t.row(id).cache), ("kept", "cleared"));
+    ends(&t, &["good", "clear", "keep"]);
+
+    // Whatever becomes of it: the restore ends as a person wants.
+    for (now, status) in [("dies", 500), ("dies", 404), ("cleared", 500)] {
+        damage_again(&t.s, &t.bad);
+        t.s.fake(|f| f.cache = now);
+        let id = t.begun().await;
+        let was = t.row(id).cache;
+        assert_eq!(was, if now == "dies" { "failed" } else { "cleared" });
+        t.s.fake(|f| {
+            f.on_knock = Some(Box::new(move |_, ask| match ask["do"] == "clear" {
+                true => Knock::Status(status),
+                false => Knock::None,
+            }));
+        });
+        t.core.keep_restore(id).unwrap();
+        idle(&t.core).await;
+        let r = t.row(id);
+        assert_eq!((&*r.state, &*r.cache), ("kept", &*was), "{}", r.message);
+        t.is(&t.good, "kept");
+        t.nothing_left();
+        ends(&t, &["clear", "keep"]);
+        t.s.fake(|f| f.on_knock = None);
+    }
+    let log = serde_json::to_string(&t.core.activity_log(None).unwrap()).unwrap();
+    assert_eq!(
+        log.matches("couldn't be cleared").count(),
+        5,
+        "three restores and two that were kept"
+    );
+
+    // No database came, so there is nothing to clear.
+    damage_again(&t.s, &t.bad);
+    let id = t
+        .core
+        .start_restore(t.backup, What::Files, false, &t.name())
+        .unwrap();
+    idle(&t.core).await;
+    t.core.keep_restore(id).unwrap();
+    idle(&t.core).await;
+    ends(&t, &["good", "keep"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

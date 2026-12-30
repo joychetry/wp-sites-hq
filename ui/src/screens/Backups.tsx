@@ -53,7 +53,7 @@ export function Backups({ sites, everySite = true, open, onAdd }: Props) {
               <p>{error}</p>
             </Empty>
           ) : (
-            <Skeleton label="Reading the backups…" />
+            <Skeleton label="Reading the backups" />
           )}
         </section>
       </Page>
@@ -305,7 +305,7 @@ function State({ row, restore }: { row: SiteBackups; restore?: Restore }) {
 }
 
 /** "Back up now", or what goes on from the last try. */
-const startWord = (all: Backup[]) => (all[0]?.state === "failed" ? "Try again" : all[0]?.state === "stopped" ? "Go on" : "Back up now");
+const startWord = (all: Backup[]) => (all[0]?.state === "failed" ? "Try again" : all[0]?.state === "stopped" ? "Continue" : "Back up now");
 
 function Row({ row: r, restore, plan, ready, onStart, onOpen }: { row: SiteBackups; restore?: Restore; plan?: BackupPlan; ready: boolean; onStart: (s: Site) => void; onOpen: () => void }) {
   const why = blocked(r.site);
@@ -572,7 +572,7 @@ function One({ b, all, busy, ready, onRestore, onLeave }: { b: Backup; all: Back
               Keep it
             </Button>
             <Button small kind="danger" disabled={going} onClick={remove}>
-              {going ? "Deleting…" : "Delete this backup"}
+              {going ? "Deleting" : "Delete this backup"}
             </Button>
           </div>
         </div>
@@ -587,7 +587,7 @@ function One({ b, all, busy, ready, onRestore, onLeave }: { b: Backup; all: Back
             <>
               <Button small aria-expanded={inside} aria-label={`What’s in it: the backup from ${at}`} onClick={() => setInside(!inside)}>
                 What&rsquo;s in it
-                <Glyph name={inside ? "arrow-up" : "chevron-down"} />
+                <Glyph name="chevron-down" />
               </Button>
               <Button small disabled={busy || !ready} aria-label={`Check the backup from ${at}`} onClick={() => api.backupCheck(b.id).catch(fail)}>
                 Check
@@ -735,7 +735,7 @@ function FirstBackup({ site: given, sites, data, onChoose, onClose }: { site: Si
           <>
             <Button onClick={step === "where" ? () => setStep("what") : onClose}>{step === "where" ? "Back" : "Cancel"}</Button>
             <Button kind="primary" arrow={!starts} disabled={!site || error != null || busy || (starts && !data.ready)} onClick={go}>
-              {starts ? (busy ? "Starting…" : look?.big ? "Back it up anyway" : "Start the backup") : "Next"}
+              {starts ? (busy ? "Starting" : look?.big ? "Back it up anyway" : "Start the backup") : "Next"}
             </Button>
           </>
         )
@@ -775,7 +775,7 @@ function FirstBackup({ site: given, sites, data, onChoose, onClose }: { site: Si
                     {stopped ? "Look again" : "Stop looking"}
                   </Button>
                 </div>
-                {!stopped && <Skeleton label={`Looking at ${site.name}…`} rows={4} />}
+                {!stopped && <Skeleton label={`Looking at ${site.name}`} rows={4} />}
                 <p className="dim-2">{stopped ? "The backup can start anyway. It counts by itself, and stops when there isn’t enough room." : "This says how big the site is and how long the first backup takes. If you know that, go on without waiting."}</p>
               </>
             )

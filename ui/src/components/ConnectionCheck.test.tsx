@@ -62,10 +62,10 @@ async function open(props: Partial<Parameters<typeof ConnectionCheck>[0]> = {}) 
 test("while it runs every line has its place, and Stop stops it", async () => {
   await open();
   const waiting = (s: CheckStep) => ({ ...s, level: null, detail: "" });
-  tell(check({ state: "running", said: "Checking… step 2 of 3", now: 1, steps: check().steps.map((s, i) => (i ? waiting(s) : s)) }));
-  expect(document.querySelector(".ck-said")).toHaveTextContent("Checking… step 2 of 3");
+  tell(check({ state: "running", said: "Checking, step 2 of 3", now: 1, steps: check().steps.map((s, i) => (i ? waiting(s) : s)) }));
+  expect(document.querySelector(".ck-said")).toHaveTextContent("Checking, step 2 of 3");
   const site = screen.getByRole("region", { name: "example.com" });
-  expect(within(site).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["Checking…Name", "WaitingPlugin"]);
+  expect(within(site).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["CheckingName", "WaitingPlugin"]);
   expect(screen.queryByRole("button", { name: "Copy the report" })).toBeNull();
   fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
   expect(calls("check_stop")).toEqual([{ id: 7 }]);

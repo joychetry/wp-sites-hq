@@ -72,7 +72,7 @@ test("with no browser the switch is off and says what is needed", async () => {
   const sw = await screen.findByRole("switch", { name: "Take pictures before and after" });
   expect(sw).toBeDisabled();
   expect(sw).not.toBeChecked();
-  expect(sw).toHaveAccessibleDescription("Needs Chrome, Edge or Chromium on this computer. The other checks still run.");
+  expect(sw).toHaveAccessibleDescription("Needs Chrome, Edge, Chromium or Brave on this computer. The other checks still run.");
 });
 
 test("a change that is no update has no switch", async () => {
@@ -93,7 +93,7 @@ test("a line per site: the pictures being taken, the word, and why there is none
     { job_get: job({ finished_at: null }) },
   );
   const rows = within(await screen.findByRole("region", { name: "Before and after" })).getAllByRole("listitem");
-  expect(rows[0]).toHaveTextContent("AlphaTaking pictures…");
+  expect(rows[0]).toHaveTextContent("AlphaTaking pictures");
   expect(rows[1]).toHaveTextContent("The after pictures follow when its updates are done.");
   expect(rows[2]).toHaveTextContent("GammaNo pictures: this site is behind a folder password.");
   expect(rows[2]).not.toHaveTextContent(/Looks/);
@@ -187,10 +187,10 @@ test("a picture that can't be read any more says so", async () => {
 test("the old version is put back only from a kept copy, and only after asking", async () => {
   const calls = open([pics({ looks: "different" })], { job_start: job({ id: 10 }) }, "2.3");
   fireEvent.click(await screen.findByRole("button", { name: "Compare: Alpha" }));
-  fireEvent.click(screen.getByRole("button", { name: "Put 2.3 back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Roll back to 2.3" }));
   expect(calls("job_start")).toEqual([]);
-  const ask = screen.getByRole("dialog", { name: "Put WooCommerce 2.3 back?" });
-  fireEvent.click(within(ask).getByRole("button", { name: "Put 2.3 back" }));
+  const ask = screen.getByRole("dialog", { name: "Roll back WooCommerce to 2.3?" });
+  fireEvent.click(within(ask).getByRole("button", { name: "Roll back to 2.3" }));
   await waitFor(() => expect(calls("job_start")).toMatchObject([{ title: "Roll back WooCommerce on Alpha", changes: [{ site_id: 1, action: { do: "rollback_plugin", plugin: WOO, version: "2.3" } }] }]));
   cleanup();
   // A copy from another update, or none, isn't this job's to put back.
@@ -200,6 +200,20 @@ test("the old version is put back only from a kept copy, and only after asking",
     expect(screen.queryByRole("button", { name: /^Put/ })).toBeNull();
     cleanup();
   }
+});
+
+test("two versions to put back are one button with one arrow, and a line each", async () => {
+  const two = job();
+  two.items.push({ ...two.items[0], id: 7, action: { do: "update_plugin", plugin: "a/a.php" } });
+  const both = inv("2.3");
+  both.get(1)!.inventory.plugins.push({ ...both.get(1)!.inventory.plugins[0], id: "a/a.php", name: "Akismet" });
+  core({ job_get: two, pictures_of: [pics({ looks: "different" })], picture: data });
+  render(<JobSheet state={{ title: "Updates", jobId: 9 }} sites={[A, B]} inventory={both} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Compare: Alpha" }));
+  const back = screen.getByRole("button", { name: "Roll back" });
+  expect(back.querySelectorAll("svg")).toHaveLength(1);
+  fireEvent.click(back);
+  expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Roll back WooCommerce to 2.3", "Roll back Akismet to 2.3"]);
 });
 
 test("when the pictures were taken, with the day when it wasn't today", () => {
@@ -227,5 +241,5 @@ test("Settings names the browser and the room used, and asks before it deletes",
 test("Settings says what is needed when there is no browser", async () => {
   core({ pictures_browser: { browser: null, bytes: 0 } });
   render(<PictureSettings on busy={false} onChange={vi.fn()} />);
-  expect(await screen.findByText("Needs Chrome, Edge or Chromium on this computer. The other checks still run.")).toBeInTheDocument();
+  expect(await screen.findByText("Needs Chrome, Edge, Chromium or Brave on this computer. The other checks still run.")).toBeInTheDocument();
 });

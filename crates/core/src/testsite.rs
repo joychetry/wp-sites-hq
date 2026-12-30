@@ -541,6 +541,20 @@ impl State {
         }
     }
 
+    /// A sign-in given out before this site was started, as an older app has it.
+    pub fn gave(&mut self, access: Option<&str>, refresh: &str, client_name: &str) {
+        let family = self.families.len() as u32 + 1;
+        let client = format!("cmc_test_{family}");
+        self.client_names
+            .insert(client.clone(), client_name.to_string());
+        self.families.insert(family, client);
+        self.refresh_tokens
+            .insert(refresh.to_string(), (false, family));
+        if let Some(access) = access {
+            self.access_tokens.insert(access.to_string(), family);
+        }
+    }
+
     /// Grants that still have a live refresh token.
     pub fn live_grants(&self) -> usize {
         let mut live: Vec<u32> = self
@@ -991,7 +1005,7 @@ async fn revoke(Ax(s): Ax<Shared>, Form(f): Form<HashMap<String, String>>) -> Re
 async fn home(Ax(s): Ax<Shared>, Query(q): Query<HashMap<String, String>>) -> Response {
     held(&s, "home").await;
     let mut s = s.lock().unwrap();
-    if s.backup.as_ref().is_some_and(|b| b.maintenance) {
+    if s.backup.as_ref().is_some_and(|b| b.closed()) {
         return (StatusCode::SERVICE_UNAVAILABLE, "Briefly unavailable").into_response();
     }
     if q.contains_key("feed") {
@@ -1150,7 +1164,7 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, sent: String) -> Response {
     };
     held(&s, req["params"]["name"].as_str().unwrap_or_default()).await;
     let mut s = s.lock().unwrap();
-    if s.backup.as_ref().is_some_and(|b| b.maintenance) {
+    if s.backup.as_ref().is_some_and(|b| b.closed()) {
         return (StatusCode::SERVICE_UNAVAILABLE, "Briefly unavailable").into_response();
     }
     if s.php_fatal {
@@ -1308,7 +1322,7 @@ async fn mcp(Ax(s): Ax<Shared>, h: HeaderMap, sent: String) -> Response {
                 }
                 Err("The update could not be installed.".to_string())
             } else if s.module_off.iter().any(|t| *t == name) {
-                let err = json!({ "error": "Turn it on under Core first.", "code": "cm_module_disabled" });
+                let err = json!({ "error": "Turn on \"Enable Broken Link Detection\" under Core first.", "code": "cm_module_disabled" });
                 return Json(json!({ "jsonrpc": "2.0", "id": req["id"], "result": {
                     "content": [{ "type": "text", "text": err.to_string() }], "structuredContent": err, "isError": true,
                 } })).into_response();

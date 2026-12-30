@@ -345,7 +345,7 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; table-layou
 .fixes, .feed { list-style: none; margin: 0; padding: 0; }
 .fix { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 14px 20px; border-top: 1px solid var(--line); }
 .fix:first-child { border-top: 0; }
-.fix > div { display: grid; gap: 2px; min-width: 0; }
+.fix > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .fix b { font-weight: 600; }
 .fix span:not(.tile) { font-size: var(--fs-sm); color: var(--text-2); }
 .fixes:not(:empty) + .quiet { border-top: 1px solid var(--line); }
@@ -680,7 +680,7 @@ fieldset.field legend { font-size: var(--fs-sm); color: var(--text); font-weight
 .vto s { color: var(--text-3); text-decoration: none; }
 .vto .glyph { width: 12px; height: 12px; color: var(--text-3); }
 .vto b { color: var(--brand-text); font-weight: 600; }
-@media (max-width: 1100px) {
+@media (max-width: 1200px) {
   .split-r { grid-template-columns: minmax(0, 1fr); }
   /* The right panel drops below the content, so tables keep their width; the whole page scrolls. */
   .page.with-side { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; align-content: start; overflow: auto; }
@@ -757,7 +757,7 @@ fieldset.field legend { font-size: var(--fs-sm); color: var(--text); font-weight
   /* A table keeps room for its names and grows past the card, which then scrolls sideways (clip would cut it off). */
   table.t { width: max-content; min-width: 100%; }
   .t col.c-fill { width: 12rem; }
-  :has(> table.t) { overflow-x: auto; }
+  :has(> table.t) { overflow-x: auto; position: relative; }
 }
 
 /* Security and Monitoring: titled tables on one page */

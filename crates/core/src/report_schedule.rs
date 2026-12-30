@@ -63,6 +63,17 @@ pub struct Making {
     pub(crate) wake: Arc<Notify>,
     busy: Mutex<HashSet<i64>>,
     turns: Semaphore,
+    /// Emails whose end couldn't be written down yet: a full disk, or a database another program holds.
+    unwritten: Mutex<Vec<Ended>>,
+}
+
+/// What became of an email with a report, and when.
+struct Ended {
+    row: Row,
+    mail: Mail,
+    review: Option<Reviewed>,
+    sent: Mailed,
+    at: Zoned,
 }
 
 impl Default for Making {
@@ -71,6 +82,7 @@ impl Default for Making {
             wake: Default::default(),
             busy: Default::default(),
             turns: Semaphore::new(AT_ONCE),
+            unwritten: Default::default(),
         }
     }
 }
@@ -762,6 +774,10 @@ impl Core {
         if self.headless {
             return;
         }
+        let unwritten = std::mem::take(&mut *self.reports.unwritten.lock().unwrap());
+        for e in unwritten {
+            let _ = self.run_ended(e);
+        }
         // Before the first checks nobody knows which sites are well, or whether this computer is online.
         let early = self.starting.load(Ordering::SeqCst) > 0;
         if !early {
@@ -1244,9 +1260,30 @@ impl Core {
             who,
             sites: row.sites.clone(),
         });
-        self.run_settle(&row, &mail, review, &sent)?;
-        let what = format!("Sent the {month} report to {}", tidy(&row.run.client, NAME));
-        let (outcome, detail) = match &sent {
+        let at = self.clock.now();
+        self.run_ended(Ended {
+            row,
+            mail,
+            review,
+            sent,
+            at,
+        })?;
+        self.run(id)
+    }
+
+    /// Write down what became of an email and tell it. When that fails, each round tries again:
+    /// until then the run says it is on its way, and nobody can send it a second time.
+    fn run_ended(&self, e: Ended) -> Result<(), SiteError> {
+        if let Err(why) = self.run_settle(&e) {
+            self.reports.unwritten.lock().unwrap().push(e);
+            return Err(why);
+        }
+        let month = month_words(&e.row.run.month);
+        let what = format!(
+            "Sent the {month} report to {}",
+            tidy(&e.row.run.client, NAME)
+        );
+        let (outcome, detail) = match &e.sent {
             Mailed::Sent { refused } => (Outcome::Done, refused_words(refused)),
             Mailed::NotSent(why)
             | Mailed::Refused(why)
@@ -1255,19 +1292,18 @@ impl Core {
         };
         self.record(Actor::Human, None, &what, outcome, &detail);
         self.reports_changed();
-        self.run(id)
+        Ok(())
     }
 
-    /// Write down what became of an email.
-    fn run_settle(
-        &self,
-        row: &Row,
-        mail: &Mail,
-        review: Option<Reviewed>,
-        sent: &Mailed,
-    ) -> Result<(), SiteError> {
+    fn run_settle(&self, e: &Ended) -> Result<(), SiteError> {
+        let Ended {
+            row,
+            mail,
+            review,
+            sent,
+            at: zoned,
+        } = e;
         let id = row.run.id;
-        let zoned = self.clock.now();
         let now = zoned.timestamp().as_second();
         // Sent before, or maybe: whatever happens now, a person decides.
         let once = row.run.sent_at.is_none() && row.run.maybe_at.is_none();
@@ -1293,14 +1329,14 @@ impl Core {
                             params![row.run.report_id, now, got],
                         )?;
                     }
-                    review_done(&tx, row.run.client_id, review)?;
+                    review_done(&tx, row.run.client_id, review.clone())?;
                 }
                 Mailed::NotSent(why) => {
                     let tries = row.tries + 1;
                     let next = match tries {
                         _ if !once => None,
                         1 => Some(now + 3600),
-                        2 => Some(next_morning(&zoned)),
+                        2 => Some(next_morning(zoned)),
                         _ => None,
                     };
                     tx.execute(

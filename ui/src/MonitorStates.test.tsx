@@ -124,7 +124,7 @@ test("Check again on the Overview stays busy until the site is settled", async (
   serve(SITES.slice(0, 2), MONITORS.slice(0, 2), { site_check: () => new Promise<void>((ok) => (settle = ok)) });
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Check again" }));
-  const busy = await screen.findByRole("button", { name: "Checking…" });
+  const busy = await screen.findByRole("button", { name: "Checking" });
   fireEvent.click(busy);
   expect(mockInvoke.mock.calls.filter(([c]) => c === "site_check")).toEqual([["site_check", { id: 2 }]]);
   settle();

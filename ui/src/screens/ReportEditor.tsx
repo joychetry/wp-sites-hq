@@ -205,11 +205,11 @@ export function ReportEditor({ ask, again, name, sites, onHead, onSaved, onBack,
         )}
         {run ? (
           <Button kind="primary" arrow disabled={!ready || saving} onClick={use}>
-            {saving ? "Making the file…" : "Use this report"}
+            {saving ? "Making the file" : "Use this report"}
           </Button>
         ) : (
           <Button kind="primary" disc="download" disabled={!ready || saving} onClick={() => save()}>
-            {saving ? "Saving…" : saved ? "Save again" : "Save as PDF"}
+            {saving ? "Saving" : saved ? "Save again" : "Save as PDF"}
           </Button>
         )}
       </HeadActions>
@@ -228,7 +228,7 @@ export function ReportEditor({ ask, again, name, sites, onHead, onSaved, onBack,
           </div>
         </div>
         <div className="rp-in" key={panel}>
-          {!open && !r.error && <Skeleton label="Waiting for the sites…" rows={7} />}
+          {!open && !r.error && <Skeleton label="Waiting for the sites" rows={7} />}
           {open && edits && (
             <>
               {open.misses.length > 0 && <Misses open={open} busy={retrying} onRetry={retry} />}
@@ -392,7 +392,7 @@ function Misses({ open, busy, onRetry }: { open: OpenReport; busy: boolean; onRe
         </ul>
         <p>The report says so in {m.length === 1 ? "its" : "their"} place. Turn a section off to leave it out.</p>
         <Button small disabled={busy} onClick={onRetry}>
-          {busy ? "Trying again…" : "Try again"}
+          {busy ? "Trying again" : "Try again"}
           <Glyph name="refresh" />
         </Button>
       </div>

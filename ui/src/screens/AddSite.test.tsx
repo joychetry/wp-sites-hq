@@ -3,10 +3,13 @@ import { act, render, screen, fireEvent, waitFor, within } from "@testing-librar
 import { invoke } from "@tauri-apps/api/core";
 import { AddSite, addressProblem } from "./AddSite";
 import { Ai } from "./Ai";
+import { Settings } from "./Settings";
 import { Blocked } from "../components/blocked";
+import { NO_RULES } from "../demo";
 import { site } from "../test-fixtures";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 const mockInvoke = vi.mocked(invoke);
 afterEach(() => mockInvoke.mockReset());
 
@@ -18,7 +21,7 @@ test("Basic mode sends the address, user and application password", async () => 
   fireEvent.click(screen.getByRole("radio", { name: /^Basic mode/ }));
   fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
   expect(screen.getByRole("list", { name: "Steps" })).toHaveTextContent(/Address, done.*Sign in/);
-  fireEvent.change(screen.getByRole("textbox", { name: "WordPress user name" }), { target: { value: "admin" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "WordPress username" }), { target: { value: "admin" } });
   fireEvent.change(screen.getByLabelText(/^Application password/), { target: { value: "abcd efgh" } });
   fireEvent.click(screen.getByRole("button", { name: /Add the site/ }));
   await waitFor(() => expect(onDone).toHaveBeenCalled());
@@ -121,7 +124,7 @@ test("Basic mode takes the folder password on the address step", async () => {
   fireEvent.change(screen.getByRole("textbox", { name: "Folder username" }), { target: { value: "staging" } });
   fireEvent.change(screen.getByLabelText("Folder password"), { target: { value: "let me in" } });
   fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
-  fireEvent.change(screen.getByRole("textbox", { name: "WordPress user name" }), { target: { value: "admin" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "WordPress username" }), { target: { value: "admin" } });
   fireEvent.change(screen.getByLabelText(/^Application password/), { target: { value: "abcd efgh" } });
   fireEvent.click(screen.getByRole("button", { name: /Add the site/ }));
   await waitFor(() =>
@@ -141,7 +144,7 @@ test("a site behind a folder password says so and shows the boxes", async () => 
   fireEvent.change(screen.getByRole("textbox", { name: "Site address" }), { target: { value: "staging.example.com" } });
   fireEvent.click(screen.getByRole("radio", { name: /^Basic mode/ }));
   fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
-  fireEvent.change(screen.getByRole("textbox", { name: "WordPress user name" }), { target: { value: "admin" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "WordPress username" }), { target: { value: "admin" } });
   fireEvent.change(screen.getByLabelText(/^Application password/), { target: { value: "abcd efgh" } });
   fireEvent.click(screen.getByRole("button", { name: /Add the site/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent(said);
@@ -193,4 +196,77 @@ test.each([
   } finally {
     vi.useRealTimers();
   }
+});
+
+const GOOGLE = { report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: true, agentedseo: false, auto_update: false, notices: {}, ...NO_RULES };
+describe.each([
+  ["access for agents", "agent_access_on", () => <Ai sites={[site({ id: 3, name: "Alpha" })]} plans={[]} onWatch={vi.fn()} tab="access" />, () => fireEvent.click(screen.getByRole("switch", { name: "Access for Alpha" })), /^Waiting for the browser/, "Cancel", /AI agents can change Alpha now/],
+  ["connecting through the plugin", "site_connect_plugin", () => <Blocked site={site({ id: 3, name: "Alpha", mode: "basic" })} reason="Connect through the plugin first." />, () => fireEvent.click(screen.getByRole("button", { name: "Connect through the plugin" })), "Waiting for you in the browser", "Cancel the sign-in", /Alpha is connected through its plugin/],
+  ["the Google account", "gsc_connect", () => <Settings theme="system" setTheme={() => {}} density="comfortable" setDensity={() => {}} onReports={() => {}} onCheck={() => {}} />, async () => fireEvent.click(await screen.findByRole("button", { name: /^Connect your Google account/ })), "Finish signing in to Google in your browser.", null, "Connected to Search Console."],
+] as const)("%s, when its page is left while the browser waits", (_, cmd, what, open, waits, cancel, told) => {
+  /** The page, left with the sign-in under way, and how that ends. */
+  const left = async () => {
+    const ends: { ok: () => void; no: (e: string) => void }[] = [];
+    let google = { on: true, client: true, connected: false };
+    mockInvoke.mockImplementation((c: string) => {
+      if (c === cmd)
+        return new Promise((ok, no) => ends.push({ ok: () => ((google = { ...google, connected: true }), ok(cmd === "gsc_connect" ? google : site({ id: 3, name: "Alpha" }))), no }));
+      if (c === "sign_in_cancel") ends.at(-1)!.no("The sign-in was cancelled.");
+      return Promise.resolve(c === "app_settings_get" ? GOOGLE : c === "gsc_status" ? google : c === "rules_list" ? { rules: [], opens: {} } : c.endsWith("_list") && c !== "backups_list" ? [] : null);
+    });
+    const page = render(what());
+    await open();
+    expect(await screen.findByText(waits)).toBeInTheDocument();
+    page.unmount();
+    expect(screen.queryAllByText(told)).toEqual([]);
+    expect(screen.queryByText(waits)).toBeNull();
+    return ends;
+  };
+
+  test("it still waits on coming back, with its buttons, and then it is over", async () => {
+    const ends = await left();
+    render(what());
+    expect(await screen.findByText(waits)).toBeInTheDocument();
+    // Nothing is opened twice by coming back.
+    expect(ends).toHaveLength(1);
+    if (cancel) {
+      expect(screen.getByRole("button", { name: "Open the page again" })).toBeEnabled();
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: cancel })));
+      expect(await screen.findByText("The sign-in was cancelled.")).toBeInTheDocument();
+    } else {
+      await act(async () => ends[0].ok());
+      expect(await screen.findByText("Your Google account is connected, read only.")).toBeInTheDocument();
+    }
+    expect(screen.queryByText(waits)).toBeNull();
+  });
+
+  test("one that ends meanwhile is told as always", async () => {
+    const ends = await left();
+    await act(async () => ends[0].ok());
+    expect(await screen.findByText(told)).toBeInTheDocument();
+    render(what());
+    await act(async () => {});
+    expect(screen.queryByText(waits)).toBeNull();
+  });
+
+  test("one that fails meanwhile is told as always", async () => {
+    const ends = await left();
+    await act(async () => ends[0].no(`${cmd} said no.`));
+    expect(await screen.findByText(`${cmd} said no.`)).toBeInTheDocument();
+  });
+});
+
+test("a dialog that is taken away while the browser waits cancels the sign-in, and one that is done doesn't", async () => {
+  let done: (s: unknown) => void = () => {};
+  mockInvoke.mockImplementation((c: string) => (c === "site_sign_in_again" ? new Promise((ok) => (done = ok)) : Promise.resolve(null)));
+  const cancelled = () => mockInvoke.mock.calls.filter(([c]) => c === "sign_in_cancel").length;
+  const again = () => render(<AddSite again={site({ id: 3, sign_in_again: true })} onClose={vi.fn()} onDone={vi.fn()} />);
+  const first = again();
+  await act(async () => {});
+  first.unmount();
+  expect(cancelled()).toBe(1);
+  const second = again();
+  await act(async () => done(site({ id: 3 })));
+  second.unmount();
+  expect(cancelled()).toBe(1);
 });

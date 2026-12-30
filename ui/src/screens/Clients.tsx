@@ -13,10 +13,19 @@ import { day } from "../format";
 import { scheduleWords } from "../reportruns";
 import { ScheduleSheet } from "./ReportRuns";
 
+// Making one takes longer than using it a hundred times, and a list of clients has hundreds of amounts.
+const FORMATS = new Map<string, Intl.NumberFormat>();
+function format(currency: string, whole: boolean) {
+  const key = `${currency} ${whole}`;
+  let f = FORMATS.get(key);
+  if (!f) FORMATS.set(key, (f = new Intl.NumberFormat("en", { style: "currency", currency, ...(whole ? { minimumFractionDigits: 0 } : {}) })));
+  return f;
+}
+
 /** "€12.50", "−€3.00" with a true minus; an unknown code still reads ("XYZ 12.50"). `whole` drops ".00" (the stat cards: "€340"). */
 export function money(cents: number, currency: string, whole = false): string {
   try {
-    return new Intl.NumberFormat("en", { style: "currency", currency, ...(whole && cents % 100 === 0 ? { minimumFractionDigits: 0 } : {}) }).format(cents / 100).replace("-", "\u2212");
+    return format(currency, whole && cents % 100 === 0).format(cents / 100).replace("-", "\u2212");
   } catch {
     return `${currency} ${(cents / 100).toFixed(2)}`.replace("-", "\u2212");
   }
@@ -76,6 +85,9 @@ function Amounts({ costs, what }: { costs: Cost[]; what: "cost" | "charge" | "le
 type Editing = { client: Client } | { cost: Cost } | null;
 
 /** `focus` opens that client's sheet once the list is in (a client picked in the palette). */
+/** A card's amount: smaller once it is long, so it stays on one line. */
+const Big = ({ text, tone }: { text: string; tone?: string }) => <strong className={[tone, text.length > 8 && "long"].filter(Boolean).join(" ") || undefined}>{text}</strong>;
+
 export function Clients({ sites, focus, onSettings }: { sites: Site[]; focus?: number; onSettings: () => void }) {
   const schedules = useSchedules().data ?? [];
   const reportOf = (id: number) => schedules.find((s) => s.client_id === id && s.on);
@@ -113,13 +125,15 @@ export function Clients({ sites, focus, onSettings }: { sites: Site[]; focus?: n
   }
   if (!clients) {
     return (
-      <Skeleton label="Loading clients…" />
+      <Skeleton label="Loading clients" />
     );
   }
 
-  const siteOf = (id: number | null) => sites.find((s) => s.id === id);
-  const clientName = (id: number | null) => clients.find((c) => c.id === id)?.name;
-  const known = (id: number | null | undefined) => (id != null && clients.some((c) => c.id === id) ? id : null);
+  const siteById = new Map(sites.map((s) => [s.id, s]));
+  const nameById = new Map(clients.map((c) => [c.id, c.name]));
+  const siteOf = (id: number | null) => (id == null ? undefined : siteById.get(id));
+  const clientName = (id: number | null) => (id == null ? undefined : nameById.get(id));
+  const known = (id: number | null | undefined) => (id != null && nameById.has(id) ? id : null);
   // Each cost or charge sits under one row: its client, else its site's client, else No client yet.
   const groupOf = (k: Cost) => known(k.client_id) ?? (k.site_id != null ? known(siteOf(k.site_id)?.client_id) : null);
   const of = (c: Client | null) => ({
@@ -193,21 +207,21 @@ export function Clients({ sites, focus, onSettings }: { sites: Site[]; focus?: n
             <div className="stat">
               <h2 className="label">Charged each month</h2>
               <p className="stat-n">
-                <strong>{money(t.charge, main, true)}</strong> <span className="cut">{paying === 1 ? "from 1 client" : `from ${paying} clients`}</span>
+                <Big text={money(t.charge, main, true)} /> <span>{paying === 1 ? "from 1 client" : `from ${paying} clients`}</span>
               </p>
               {also("charge")}
             </div>
             <div className="stat">
               <h2 className="label">Costs each month</h2>
               <p className="stat-n">
-                <strong>{money(t.cost, main, true)}</strong> <span className="cut" data-tip={costWords || undefined}>{costWords}</span>
+                <Big text={money(t.cost, main, true)} /> <span className="what" data-tip={costWords || undefined}>{costWords}</span>
               </p>
               {also("cost")}
             </div>
             <div className="stat">
               <h2 className="label">Left over</h2>
               <p className="stat-n">
-                <strong className={left < 0 ? "danger" : undefined}>{money(left, main, true)}</strong> <span className="cut">a month</span>
+                <Big text={money(left, main, true)} tone={left < 0 ? "danger" : undefined} /> <span>a month</span>
               </p>
               {t.charge > 0 && (
                 <div className="mix" role="img" aria-label={`Costs are ${Math.round((t.cost / t.charge) * 100)}% of charges`}>
@@ -270,10 +284,10 @@ export function Clients({ sites, focus, onSettings }: { sites: Site[]; focus?: n
                           <td>
                             {own.length ? (
                               // One chip and "+2" keep the row one line tall; every name is in the tip and the client's sheet.
-                              <span className="pchips" data-tip={own.length > 1 ? own.map((s) => s.name).join(", ") : undefined}>
+                              <span className="pchips" data-tip={own.map((s) => s.name).join(", ")}>
                                 <span className="pchip">
                                   <SiteTile site={own[0]} size="sm" />
-                                  {own[0].name}
+                                  <span className="cut">{own[0].name}</span>
                                 </span>
                                 {own.length > 1 && <span className="dim">+{own.length - 1}</span>}
                               </span>
@@ -306,9 +320,9 @@ export function Clients({ sites, focus, onSettings }: { sites: Site[]; focus?: n
                               </td>
                               <td>
                                 {on && (
-                                  <span className="pchip">
+                                  <span className="pchip" data-tip={on.name}>
                                     <SiteTile site={on} size="sm" />
-                                    {on.name}
+                                    <span className="cut">{on.name}</span>
                                   </span>
                                 )}
                               </td>
@@ -429,13 +443,13 @@ function ClientSheet({ client, sites, schedules, onSettings, onClose, onDone }: 
         Close without saving
       </Button>
       <Button kind="primary" disc={isNew ? "plus" : "arrow-right"} disabled={busy || !c.name.trim()} onClick={save}>
-        {busy ? "Saving…" : isNew ? "Add the client" : "Save changes"}
+        {busy ? "Saving" : isNew ? "Add the client" : "Save changes"}
       </Button>
     </>
   );
 
   return (
-    <Sheet title={isNew ? "Add a client" : `Edit ${client.name}`} onClose={onClose} footer={footer}>
+    <Sheet asks title={isNew ? "Add a client" : `Edit ${client.name}`} onClose={onClose} footer={footer}>
       {error && (
         <p className="alert danger" role="alert">
           {error}
@@ -539,13 +553,13 @@ function CostSheet({ cost, sites, clients, currencies, onClose, onDone }: { cost
         Close without saving
       </Button>
       <Button kind="primary" disc={isNew ? "plus" : "arrow-right"} disabled={busy || !k.label.trim() || cents == null || !on} onClick={save}>
-        {busy ? "Saving…" : isNew ? `Add the ${noun}` : "Save changes"}
+        {busy ? "Saving" : isNew ? `Add the ${noun}` : "Save changes"}
       </Button>
     </>
   );
 
   return (
-    <Sheet title={isNew ? "Add a cost or charge" : `Edit ${cost.label}`} onClose={onClose} footer={footer}>
+    <Sheet asks title={isNew ? "Add a cost or charge" : `Edit ${cost.label}`} onClose={onClose} footer={footer}>
       {error && (
         <p className="alert danger" role="alert">
           {error}

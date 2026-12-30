@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Backup, Gained, Restore } from "../api";
-import { gainedWords, restoreSaid, until } from "../backups";
+import { gainedWords, LET_FINISH, restoreSaid, until } from "../backups";
 import { Backups } from "../screens/Backups";
 import { site } from "../test-fixtures";
 import { RestoreStrip } from "./Restore";
@@ -20,7 +20,7 @@ const backup = (over: Partial<Backup> = {}): Backup => ({
 });
 const restore = (over: Partial<Restore> = {}): Restore => ({
   id: 3, backup_id: 5, backup_at: NOW - 60, site_id: 1, site_name: "Shop", site_url: "https://shop.test", what: "everything", step: "send", state: "running", until: NOW + 86000, started_at: NOW,
-  switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: "", hand: null, signed_out: false, busy: null, ...over,
+  switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: "", hand: null, cache: "cleared", signed_out: false, busy: null, ...over,
 });
 const busy = (doing: string, over = {}) => ({ doing, done: 42, total: 100, message: "", stopping: false, ...over });
 const GAINED: Gained = { posts: 0, media: 0, changed: 0, comments: 12, orders: 3, users: 0, admins: [] };
@@ -103,9 +103,9 @@ test("the dialog names who can sign in after it, and says nothing of that for th
   const d = await ask();
   await within(d).findByText(/Administrators again after this: old-agency\./);
   expect(d).toHaveTextContent("2 users who are there now go, also the administrator lena.");
-  expect(d).toHaveTextContent("Everybody has to sign in again, and login passwords are those of the backup.");
+  expect(d).toHaveTextContent("Everybody has to log in to WordPress again, and login passwords are those of the backup.");
   fireEvent.click(within(d).getByRole("radio", { name: /^Only the files/ }));
-  expect(d).not.toHaveTextContent(/sign in again|old-agency|lena/);
+  expect(d).not.toHaveTextContent(/log in to WordPress again|old-agency|lena/);
 });
 
 test("an older backup that doesn't name its administrators says so", async () => {
@@ -134,6 +134,21 @@ test("one with something wrong promises no end, and can be checked again", async
   expect(calls("restore_continue")).toEqual([{ id: 3 }]);
 });
 
+test("before a restore of the database a person is asked to let imports and updates finish", async () => {
+  const d = await ask();
+  await within(d).findByText(/3 orders/);
+  press(d, "Next");
+  expect(d).toHaveTextContent(LET_FINISH);
+});
+
+test("the files alone need no waiting for imports", async () => {
+  const d = await ask();
+  fireEvent.click(await within(d).findByRole("radio", { name: /^Only the files/ }));
+  press(d, "Next");
+  expect(d).toHaveTextContent("After that you have 24 hours to undo it.");
+  expect(d).not.toHaveTextContent(LET_FINISH);
+});
+
 test("nothing starts without the site's own name", async () => {
   const d = await ask();
   await within(d).findByText(/3 orders/);
@@ -146,6 +161,9 @@ test("nothing starts without the site's own name", async () => {
   expect(go).toBeDisabled();
   expect(calls("restore_start")).toEqual([]);
   fireEvent.change(name, { target: { value: "Shop" } });
+  // Enter after the name isn't a press of the red button.
+  fireEvent.submit(name.closest("form")!);
+  expect(calls("restore_start")).toEqual([]);
   fireEvent.click(go);
   await waitFor(() => expect(calls("restore_start")).toEqual([{ id: 5, what: "everything", config: false, name: "Shop", byHand: false }]));
   await now([restore({ step: "look", busy: busy("look", { total: 0 }) })]);
@@ -285,6 +303,28 @@ test("what couldn't be counted is said, not hidden", async () => {
   const d = await strip(restore({ step: "check", state: "ready" }));
   press(d, "Undo the restore");
   expect(await within(d).findByText(/couldn’t count what is new/)).toBeInTheDocument();
+});
+
+test("an object cache that wasn't cleared is a warning, and pages kept elsewhere are not", async () => {
+  const ready = restore({ step: "check", state: "ready", cache: "failed", switched_at: NOW });
+  const d = await strip(ready);
+  const says = /people who were removed may still get in.*Clear the object cache in the site's caching plugin, or ask your host to\./;
+  expect(within(d).getByText(says).closest(".callout")).toHaveClass("warning");
+  expect(within(d).getByText(/a CDN keeps copies of pages/).closest(".callout")).toBeNull();
+  await now([{ ...ready, state: "undone", ended_at: NOW }]);
+  const toast = await screen.findByText(/^Shop is back as it was before the restore\./);
+  expect(toast).toHaveTextContent(says);
+  expect(toast).toHaveTextContent(/a CDN keeps copies of pages/);
+
+  const of = (over: Partial<Restore>) => restoreSaid({ ...ready, ...over });
+  expect(of({ state: "kept" })).toMatchObject({ tone: "warning", detail: expect.stringMatching(says) });
+  for (const cache of ["", "cleared", "nothing"] as const) {
+    expect(of({ cache })).toMatchObject({ tone: "ok", detail: expect.not.stringMatching(says) });
+    expect(of({ cache, state: "kept" })).toMatchObject({ tone: "ok", detail: "" });
+    expect(of({ cache, state: "undone" }).tone).toBe("ok");
+  }
+  // The database wasn't touched, so nobody comes back.
+  expect(of({ what: "files" }).tone).toBe("ok");
 });
 
 test("one that fails says why, in its dialog or else as a message", async () => {

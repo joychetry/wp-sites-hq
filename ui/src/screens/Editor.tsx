@@ -117,7 +117,7 @@ function FieldsEdit({ meta, value, owned, onChange }: { meta: Record<string, unk
             </div>
           );
         })}
-        <div className="row">
+        <div className="row newfield">
           <input className="input" aria-label="New field name" placeholder="New field name" value={key} onChange={(e) => setKey(e.target.value)} />
           <input className="input" aria-label="New field value" placeholder="New field value" value={val} onChange={(e) => setVal(e.target.value)} />
           <Button onClick={add} disabled={!key.trim() || key.trim().startsWith("_")}>
@@ -167,7 +167,7 @@ function History({ site, post, onRestored }: { site: Site; post: Post; onRestore
   return (
     <div className="versions">
       {error && <p className="alert danger">{error}</p>}
-      {!list && !error && <p role="status">Reading earlier versions…</p>}
+      {!list && !error && <p role="status">Reading earlier versions</p>}
       {list?.length === 0 && <p className="dim">No earlier versions are saved.</p>}
       {list && list.length > 0 && (
         <ul className="vlist" aria-label="Earlier versions">
@@ -201,7 +201,7 @@ function History({ site, post, onRestored }: { site: Site; post: Post; onRestore
             </p>
             <div className="row">
               <Button small kind="primary" disabled={busy} onClick={() => restore(asking)}>
-                {busy ? "Putting it back…" : "Put it back"}
+                {busy ? "Putting it back" : "Put it back"}
               </Button>
               {/* The site's own compare screen shows what changed, before anything is put back. */}
               <Button small onClick={() => api.openLink(`${site.url.replace(/\/$/, "")}/wp-admin/revision.php?revision=${asking.id}`, site.id).catch((e) => toast(String(e), { tone: "danger" }))}>
@@ -633,7 +633,7 @@ export function Editor({ site, type, postId, back, onClose, onSaved }: Props) {
   const acfOwns = (k: string) => acfNames.some((f) => k === f.name || (f.nested && k.startsWith(`${f.name}_`)));
 
   let bodyPart;
-  if (!isNew && !post) bodyPart = <p role="status">Opening it…</p>;
+  if (!isNew && !post) bodyPart = <p role="status">Opening it</p>;
   else if (post?.locked) {
     bodyPart = (
       <p className="callout ed-locked">
@@ -691,12 +691,12 @@ export function Editor({ site, type, postId, back, onClose, onSaved }: Props) {
         {trashed ? (
           canUntrash && (
             <Button kind="primary" disabled={saving} onClick={untrash}>
-              {saving ? "Bringing it back…" : "Bring back from the trash"}
+              {saving ? "Bringing it back" : "Bring back from the trash"}
             </Button>
           )
         ) : (
           <Button arrow kind="primary" disabled={saving || (live && !dirty) || (!isNew && !post)} aria-describedby={idle ? "ed-idle" : undefined} onClick={() => save(primaryTo)}>
-            {saving ? "Saving…" : primary}
+            {saving ? "Saving" : primary}
           </Button>
         )}
       </div>
@@ -899,7 +899,7 @@ export function Editor({ site, type, postId, back, onClose, onSaved }: Props) {
             <>
               <Button onClick={() => setTrashing(false)}>Keep it</Button>
               <Button kind="danger" className="solid" disabled={saving} onClick={trash}>
-                {saving ? "Moving…" : "Move to the trash"}
+                {saving ? "Moving" : "Move to the trash"}
                 <Glyph name="trash" />
               </Button>
             </>

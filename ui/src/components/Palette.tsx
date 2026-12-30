@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ctrl K / Cmd K: every action and page, and what is on your sites, by typing.
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { giveBack } from "./Sheet";
 import { Glyph, Kbd, type GlyphName } from "./ui";
 import { SiteTile } from "./SiteTile";
 import { PkgTile, type Pkg } from "./PkgTile";
@@ -13,6 +14,8 @@ export type Command = {
   group: string;
   label: string;
   hint?: string;
+  /** Other words a person may type for it. */
+  words?: string;
   keys?: string;
   /** The row's 28px tile: an icon, or the site's own tile. */
   icon?: GlyphName;
@@ -96,7 +99,11 @@ export function Palette({ commands, onClose, sites, inventory, onLocal, onPost }
   const local = useMemo(() => (finds && later ? localHits(later, sites!, inventory!, clients) : []), [finds, later, sites, inventory, clients]);
   const siteName = (id: number) => sites?.find((s) => s.id === id)?.name ?? "a removed site";
   const hits = useMemo(() => {
-    const cmds = commands.filter((c) => !term || c.label.toLowerCase().includes(term) || c.hint?.toLowerCase().includes(term));
+    const typed = term.split(/\s+/);
+    const cmds = commands.filter((c) => {
+      const all = `${c.label} ${c.hint ?? ""} ${c.words ?? ""}`.toLowerCase();
+      return typed.every((w) => all.includes(w));
+    });
     // A site already listed as a command isn't listed twice.
     const listed = new Set(cmds.flatMap((c) => (c.site ? [c.site.id] : [])));
     const mine: Command[] = KINDS.flatMap((kind) =>
@@ -127,7 +134,7 @@ export function Palette({ commands, onClose, sites, inventory, onLocal, onPost }
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
     input.current?.focus();
-    return () => opener?.focus?.();
+    return () => giveBack(opener);
   }, []);
   useEffect(() => setActive(0), [term]);
   // Arrows can move past the bottom of the list: keep the chosen row in sight.
@@ -228,7 +235,7 @@ export function Palette({ commands, onClose, sites, inventory, onLocal, onPost }
           ))}
         </ul>
         <div className="pal-notes" role="status">
-          {asking && <p>Looking for posts and pages on every site…</p>}
+          {asking && <p>Looking for posts and pages on every site</p>}
           {failed && <p className="danger">Couldn't search posts and pages: {failed}</p>}
           {found?.failed.map(([id, why]) => (
             <p key={id}>

@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use monks_core::backup::{
-    First, HandLook, Keep, Look, Opened, Overview, Plan, Restore, RestoreLook, Typed, UndoLook,
-    What,
+    First, HandLook, Keep, Look, Opened, Overview, Plan, Restore, RestoreLook, SiteBackups, Typed,
+    UndoLook, What,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -17,6 +17,12 @@ use crate::{AppCore, Res, blocking, core};
 pub async fn backups_list(state: State<'_, AppCore>) -> Res<Overview> {
     let core = core(&state)?;
     blocking(move || core.backups().map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+pub async fn backups_of(state: State<'_, AppCore>, id: i64) -> Res<SiteBackups> {
+    let core = core(&state)?;
+    blocking(move || core.backups_of(id).map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]

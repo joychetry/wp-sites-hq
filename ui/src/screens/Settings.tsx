@@ -17,6 +17,7 @@ import { Button, Glyph, type GlyphName } from "../components/ui";
 import { Sheet } from "../components/Sheet";
 import { toast } from "../components/feedback";
 import { Page } from "../components/page";
+import { signIn, useSignIns } from "../signins";
 import { useStart } from "../start";
 import { setTextSize, textSize, type Density, type ThemeChoice } from "../theme";
 import { day, dayTime } from "../format";
@@ -143,15 +144,19 @@ function useReportSettings() {
   const [s, setS] = useState<AppSettings | null>(null);
   const [gsc, setGsc] = useState<GscStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  // The Google sign-in may have been started before this page was left, and end after it was opened again.
+  const google = !!useSignIns().google;
   useEffect(() => {
     api.appSettings().then(setS, fail);
-    api.gscStatus().then(setGsc, () => {});
   }, []);
-  const run = async (what: () => Promise<unknown>, done: string) => {
+  useEffect(() => {
+    if (!google) api.gscStatus().then(setGsc, () => {});
+  }, [google]);
+  const run = async (what: () => Promise<unknown>, done?: string) => {
     setBusy(true);
     try {
       await what();
-      toast(done);
+      if (done) toast(done);
       return true;
     } catch (e) {
       fail(e);
@@ -160,12 +165,13 @@ function useReportSettings() {
       setBusy(false);
     }
   };
+  const connectGoogle = () => signIn("google", api.gscConnect, (g) => (setGsc(g), toast("Connected to Search Console.")), fail);
   const save = (next: AppSettings, done = "Saved.") =>
     run(async () => {
       setS(await api.saveAppSettings(next));
       setGsc(await api.gscStatus());
     }, done);
-  return { s, setS, gsc, setGsc, busy, run, save };
+  return { s, setS, gsc, setGsc, busy: busy || google, google, connectGoogle, run, save };
 }
 type ReportSettings = ReturnType<typeof useReportSettings>;
 
@@ -182,7 +188,7 @@ function Reports({ onReports }: { onReports: () => void }) {
   );
 }
 
-function DataSources({ s, setS, gsc, setGsc, busy, run, save }: ReportSettings & { s: AppSettings }) {
+function DataSources({ s, setS, gsc, setGsc, busy, google, connectGoogle, run, save }: ReportSettings & { s: AppSettings }) {
   const [setup, setSetup] = useState(false);
   const [client, setClient] = useState({ id: "", secret: "" });
   const gscLine = !s.search_console
@@ -230,7 +236,7 @@ function DataSources({ s, setS, gsc, setGsc, busy, run, save }: ReportSettings &
           {s.search_console && gsc?.client && (
             <div className="row acts-row">
               {!gsc.connected && (
-                <Button arrow small kind="primary" disabled={busy} onClick={() => run(async () => setGsc(await api.gscConnect()), "Connected to Search Console.")}>
+                <Button arrow small kind="primary" disabled={busy} onClick={connectGoogle}>
                   Connect your Google account
                 </Button>
               )}
@@ -239,7 +245,7 @@ function DataSources({ s, setS, gsc, setGsc, busy, run, save }: ReportSettings &
               </Button>
             </div>
           )}
-          {busy && s.search_console && gsc?.client && !gsc.connected && <span>Finish signing in to Google in your browser.</span>}
+          {google && <span>Finish signing in to Google in your browser.</span>}
         </div>
         {s.search_console && gsc && !gsc.client && (
           <Button small onClick={() => setSetup(true)}>
@@ -249,6 +255,7 @@ function DataSources({ s, setS, gsc, setGsc, busy, run, save }: ReportSettings &
       </div>
       {setup && (
         <Sheet
+          asks
           dialog
           title="Google Search Console"
           icon={
@@ -256,7 +263,7 @@ function DataSources({ s, setS, gsc, setGsc, busy, run, save }: ReportSettings &
               <Glyph name="chart" />
             </span>
           }
-          intro="Add your own OAuth client so reports can read clicks and searches."
+          intro="Connect your own Google Cloud project, so reports can read clicks and searches."
           onClose={() => setSetup(false)}
           footer={
             <>
@@ -270,8 +277,7 @@ function DataSources({ s, setS, gsc, setGsc, busy, run, save }: ReportSettings &
                     setGsc(await api.gscSetClient(client.id, client.secret));
                     if (!s.search_console) setS(await api.saveAppSettings({ ...s, search_console: true }));
                     setSetup(false);
-                    setGsc(await api.gscConnect());
-                  }, "Connected to Search Console.")
+                  }).then((ok) => void (ok && connectGoogle()))
                 }
               >
                 Save and connect
@@ -294,7 +300,7 @@ function DataSources({ s, setS, gsc, setGsc, busy, run, save }: ReportSettings &
             </label>
             <small className="lockline" id="gsc-kept">
               <Glyph name="lock" />
-              Kept in this computer&rsquo;s keychain.
+              Encrypted on this computer.
             </small>
           </div>
         </Sheet>
@@ -385,7 +391,7 @@ function Ignored({ sites, inventory, onPlan }: Rulers) {
           The list didn&rsquo;t load. {error}
         </p>
       ) : list.length === 0 ? (
-        <p className="hint">{data ? "You aren't ignoring anything." : "Reading the list…"}</p>
+        <p className="hint">{data ? "You aren't ignoring anything." : "Reading the list"}</p>
       ) : (
         <ul>
           {list.map((r) => (
@@ -469,11 +475,11 @@ function AppUpdate({ s, save, saving }: { s: AppSettings | null; save: ReportSet
       </p>
       <dl className="upd-facts">
         <dt>This version</dt>
-        <dd>{st?.current ?? "…"}</dd>
+        <dd>{st?.current ?? "Not known yet"}</dd>
         <dt>Last checked</dt>
         <dd>{st?.checked_at ? dayTime(st.checked_at) : "Not yet"}</dd>
         <dt>New version</dt>
-        <dd>{found ? found.version + (found.date ? `, released ${day(found.date)}` : "") : "None, you have the newest"}</dd>
+        <dd>{found ? found.version + (found.date ? `, released ${day(found.date)}` : "") : st?.checked_at ? "None, you have the newest" : "Not known yet"}</dd>
       </dl>
       {found && (
         <section className="upd-notes" aria-label={`What's new in ${found.version}`}>
@@ -513,11 +519,11 @@ function AppUpdate({ s, save, saving }: { s: AppSettings | null; save: ReportSet
       )}
       <div className="row acts-row">
         <Button small disabled={!!busy} onClick={check}>
-          {busy === "check" ? "Checking…" : "Check for a new version"}
+          {busy === "check" ? "Checking" : "Check for a new version"}
         </Button>
         {found && (
           <Button arrow small kind="primary" disabled={!!busy || !!progress} onClick={install}>
-            {busy === "install" ? "Installing…" : `Install ${found.version} now`}
+            {busy === "install" ? "Installing" : `Install ${found.version} now`}
           </Button>
         )}
       </div>
@@ -534,7 +540,8 @@ type Props = {
   onReports: () => void;
   onCheck: () => void;
   /** Set by an alert about them: open with where alerts go in view. */
-  toChannels?: RefObject<boolean>;
+  /** The card to open at, by its id. */
+  toCard?: RefObject<string | null>;
 } & Partial<Rulers>;
 
 /** Where backups go, and the key that opens them without this computer. */
@@ -548,7 +555,7 @@ function BackupSettings() {
       <p className="hint">Every backup goes to one folder on this computer or a disk of yours, encrypted. Nothing goes to us.</p>
       <div className="field">
         <span>Backup folder</span>
-        <p className="bk-path mono">{data?.folder ?? error ?? "Reading…"}</p>
+        <p className="bk-path mono">{data?.folder ?? error ?? "Reading"}</p>
         <small>
           {data &&
             (!data.ready
@@ -581,16 +588,17 @@ function BackupSettings() {
   );
 }
 
-export function Settings({ theme, setTheme, density, setDensity, onReports, onCheck, toChannels, sites = [], inventory = new Map(), onPlan = () => {} }: Props) {
+export function Settings({ theme, setTheme, density, setDensity, onReports, onCheck, toCard, sites = [], inventory = new Map(), onPlan = () => {} }: Props) {
   const [pct, setPct] = useState(textSize);
   const rs = useReportSettings();
   // Once the cards above it are there.
   const ready = !!rs.s;
   useEffect(() => {
-    if (!ready || !toChannels?.current) return;
-    toChannels.current = false;
-    document.getElementById("set-channels")?.scrollIntoView?.({ block: "start" });
-  }, [ready, toChannels]);
+    if (!ready || !toCard?.current) return;
+    const id = toCard.current;
+    toCard.current = null;
+    document.getElementById(id)?.scrollIntoView?.({ block: "start" });
+  }, [ready, toCard]);
   return (
     <Page className="setpage">
       <div className="g2">

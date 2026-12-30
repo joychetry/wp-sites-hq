@@ -107,10 +107,21 @@ describe("page system", () => {
   });
 });
 
+// The AI page's cards are called .log and .how too: a rule for the bare class here changes them once first steps was opened.
+it("first steps keeps its lists to itself", () => {
+  const bare = [...css["screens/onboarding.css"].matchAll(/(?:^|[,}])\s*(\.(?:log|how)\b[^,{]*)/gm)].map((m) => m[1].trim());
+  expect(bare).toEqual([]);
+});
+
 describe("table system", () => {
   // Every app table (.t) is named, and opens with a <colgroup> from the one column spec in base.css, with one c-fill column.
   const SPEC = /^c-(tick|fill|status|version|date|num|text|wide|act|act-lg)$/;
   const tables = tsx.flatMap(([f, s]) => [...s.matchAll(/<table\b[^>]*className="t\b[\s\S]*?<\/table>/g)].map((m) => [f, m[0]] as const));
+
+  it("a page's own column width wins over the shared one, which is loaded later", () => {
+    const weak = files.filter((f) => f.startsWith("screens/")).flatMap((f) => [...css[f].matchAll(/(?:^|[,{}])\s*(\.[\w-]+ col\.c-[\w-]+)/gm)].map((m) => `${f}: ${m[1]}`));
+    expect(weak).toEqual([]);
+  });
 
   it("finds the tables", () => expect(tables.length).toBeGreaterThan(10));
 

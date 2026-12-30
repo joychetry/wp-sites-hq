@@ -119,7 +119,7 @@ test("a failed email is sent again after a question, never twice, and a lost ans
   press("Send again", screen.getByRole("dialog"));
   const button = within(await row("Order 3")).getByRole("button", { name: /^Sending/ });
   expect(button).toBeDisabled();
-  expect(button).toHaveAccessibleName(/^Sending…/);
+  expect(button).toHaveAccessibleName(/^Sending/);
   fireEvent.click(button);
   const reads = calls.filter(([c]) => c === "emails_list").length;
   await act(async () => answer("No answer. Look at the log before you send it again."));
@@ -154,7 +154,7 @@ test("the snippets open in the site's own Code Manager", async () => {
   tab("Snippets");
   expect(await row("c.css")).toHaveTextContent(/DraftCSS, some_hook/);
   press(/^Open in Code Manager: a b\.php/, await row("a b.php"));
-  await waitFor(() => expect(calls).toContainEqual(["link_open", { url: "https://alpha.test/wp-admin/admin.php?page=classic-monks-code&action=edit&file=a%20b.php", site: 1 }]));
+  await waitFor(() => expect(calls).toContainEqual(["snippet_open", { site: 1, file: "a b.php" }]));
   // Nothing here changes one.
   expect(within(await row("a b.php")).getAllByRole("button")).toHaveLength(1);
 });
@@ -342,7 +342,7 @@ test("a row at work can't be used again until its answer came", async () => {
   fireEvent.change(within(d).getByRole("textbox"), { target: { value: "https://new.test/" } });
   press("Replace the link", d);
   const link1 = await row("https://gone.test/1");
-  expect(within(link1).getByRole("button", { name: /^Working…: / })).toBeDisabled();
+  expect(within(link1).getByRole("button", { name: /^Working: / })).toBeDisabled();
   expect(within(link1).getByRole("button", { name: /^Check / })).toBeDisabled();
   await act(async () => answer({ places: 1, undo: null }));
   // Without a sure undo a link offers none either.
@@ -352,7 +352,7 @@ test("a row at work can't be used again until its answer came", async () => {
   press(/^Run now: /, await row("hook_1"));
   press("Run now", screen.getByRole("dialog"));
   const task1 = await row("hook_1");
-  expect(within(task1).getByRole("button", { name: /^Working…: / })).toBeDisabled();
+  expect(within(task1).getByRole("button", { name: /^Working: / })).toBeDisabled();
   expect(within(task1).getByRole("button", { name: /^Delete / })).toBeDisabled();
   await act(async () => answer(null));
 });

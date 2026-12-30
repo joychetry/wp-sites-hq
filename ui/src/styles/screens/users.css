@@ -16,3 +16,12 @@
 
 /* Add a user and Change role (board D06): the administrator note in amber. */
 .callout.admin-note { margin: 0 0 var(--sp-4); }
+
+/* A small window: the other columns take only what they need, so the names keep their room. */
+@media (min-width: 901px) and (max-width: 1200px) {
+  .users .t col.c-text { width: 8.75rem; }
+  .users .t col.c-status { width: 8.5rem; }
+  .users .t col.c-date { width: 7rem; }
+  .users .t col.c-act-lg { width: 8.75rem; }
+  .users .t .av { display: none; }
+}

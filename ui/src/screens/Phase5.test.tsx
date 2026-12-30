@@ -118,14 +118,14 @@ test("agent access per site: read only, on with approval, Basic mode needs the p
   fireEvent.click(screen.getByRole("tab", { name: "Agent access" }));
   const rows = within(screen.getByRole("list", { name: "Agent access" })).getAllByRole("listitem");
   expect(rows[0]).toHaveTextContent(/^AAlphaCan read only$/);
-  expect(rows[1]).toHaveTextContent(/^BBetaCan change, with your approval on the site$/);
+  expect(rows[1]).toHaveTextContent(/^BBetaCan change; the site asks before it replaces or deletes$/);
   expect(rows[2]).toHaveTextContent("GammaNeeds the WP Sites HQ plugin");
   expect(within(rows[2]).getByRole("switch")).toBeDisabled();
   expect(within(rows[2]).getByRole("button", { name: "Get the plugin" })).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("switch", { name: "Access for Alpha" }));
   expect(screen.getByText(/Finish in your browser: sign in to Alpha and press Connect/)).toBeInTheDocument();
-  expect(await screen.findByText("AI agents can change Alpha now. The site asks you to approve each change.")).toBeInTheDocument();
+  expect(await screen.findByText("AI agents can change Alpha now. The site asks you before one replaces or deletes something.")).toBeInTheDocument();
   // The browser steps go once it worked.
   expect(screen.queryByText(/Finish in your browser/)).toBeNull();
   fireEvent.click(screen.getByRole("switch", { name: "Access for Beta" }));
@@ -166,6 +166,7 @@ test("connect shows the command to add WP Sites HQ to an AI app", async () => {
   // The head's, and the empty plans list's.
   fireEvent.click(screen.getAllByRole("button", { name: "Connect an AI app" })[0]);
   expect(screen.getByText("claude mcp add wp-sites-hq -- wpshq mcp")).toBeInTheDocument();
+  expect(screen.getByText(/has to find the/)).toHaveTextContent(/The \.deb and \.rpm see to that\. .*put it on your PATH first\. How to install the command$/);
   fireEvent.click(screen.getAllByRole("button", { name: "Copy" })[0]);
   expect(await screen.findByText("Copied the Claude Code command.")).toBeInTheDocument();
   expect(writeText).toHaveBeenCalledWith("claude mcp add wp-sites-hq -- wpshq mcp");

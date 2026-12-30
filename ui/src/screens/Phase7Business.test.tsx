@@ -166,7 +166,7 @@ test("text size is a slider that scales the whole app and is remembered", () => 
 });
 
 test("WP Sites HQ checks for a new version on request and installs only on a click", async () => {
-  const status = (found: object | null) => ({ current: "0.1.0", checked_at: 1761696000, found, ready: false, progress: null as number[] | null });
+  const status = (found: object | null) => ({ current: "0.1.0", checked_at: null as number | null, found, ready: false, progress: null as number[] | null });
   let now = status(null);
   const calls = core({
     app_settings_get: () => ({ report_name: "", report_footer: "", report_accent: "", white_label: false, search_console: false, agentedseo: false, auto_update: false, notices: { down: true, vulnerability: true, certificate: true, domain: true, sign_in: true, backup: true, report: true, looks: true }, ...NO_RULES }),
@@ -176,9 +176,13 @@ test("WP Sites HQ checks for a new version on request and installs only on a cli
   });
   render(<Settings theme="system" setTheme={() => {}} density="comfortable" setDensity={() => {}} onReports={() => {}} onCheck={() => {}} />);
   expect(await screen.findByText("0.1.0")).toBeInTheDocument();
-  expect(screen.getByText("None, you have the newest")).toBeInTheDocument();
+  // Nobody looked yet, so nobody knows.
+  expect(screen.getByText("Not yet")).toBeInTheDocument();
+  expect(screen.queryByText("None, you have the newest")).toBeNull();
+  now = { ...status(null), checked_at: 1761696000 };
   fireEvent.click(screen.getByRole("button", { name: "Check for a new version" }));
   expect(await screen.findByText("You have the newest version of WP Sites HQ.")).toBeInTheDocument();
+  expect(await screen.findByText("None, you have the newest")).toBeInTheDocument();
   // Notes are shown as text: markup in latest.json stays words on the screen.
   now = { ...status({ version: "0.2.0", notes: "### Media\n- Grid view <img src=x onerror=alert(1)>", date: 1761696000 }), progress: [3145728, 10485760] };
   fireEvent.click(screen.getByRole("button", { name: "Check for a new version" }));

@@ -207,7 +207,7 @@ impl Core {
         Ok(())
     }
 
-    fn do_move(
+    pub(super) fn do_move(
         &self,
         root: &Path,
         to: PathBuf,
@@ -254,16 +254,33 @@ impl Core {
         .map_err(broke)?;
         self.may_die()?;
         make_dir(&to)?;
-        store::write_whole(&to.join(HALF), half.token.as_bytes())?;
+        // Another app that moves in here at the same moment has its own there.
+        let mark = to.join(HALF);
+        let mut f = store::make_new(&mark).map_err(|e| match e.kind() {
+            ErrorKind::AlreadyExists => StoreError::InUse,
+            _ => e.into(),
+        })?;
+        if let Err(e) = f
+            .write_all(half.token.as_bytes())
+            .and_then(|()| f.sync_all())
+        {
+            drop(f);
+            let _ = remove(&mark);
+            return Err(e.into());
+        }
+        drop(f);
+        sync_dir(&to)?;
         self.may_die()?;
         let go = |n: u64| {
             self.backup_at(MOVE, |b| b.done += n);
             !*stopped.borrow()
         };
+        let mut last = None;
         for (dir, f, _) in &all {
             let site = to.join(dir.file_name().expect("a folder in the backup folder"));
             let at = site.join(f);
-            if !site.exists() {
+            // One that is there already is somebody else's.
+            if last.replace(dir) != Some(dir) {
                 patiently(&site, || std::fs::create_dir(&site))?;
                 crate::paths::ensure_private_dir(&site)
                     .map_err(|e| StoreError::Io(std::io::Error::other(e.to_string())))?;
@@ -328,16 +345,9 @@ impl Core {
                     let _ = std::fs::remove_dir(&dir);
                 }
             }
-            // Another app's backups may be there still.
-            let left = std::fs::read_dir(old)?.flatten();
-            if !left
-                .into_iter()
-                .any(|e| store::is_there(&e.path().join(store::ABOUT)))
+            if store::unmark_root(old)? && (old.ends_with(OWN) || old == self.home.join("backups"))
             {
-                store::unmark_root(old)?;
-                if old.ends_with(OWN) || old == self.home.join("backups") {
-                    let _ = std::fs::remove_dir(old);
-                }
+                let _ = std::fs::remove_dir(old);
             }
         }
         let _ = self.db(|c| {
@@ -371,7 +381,12 @@ impl Core {
                 };
                 for dir in ours(&old, &key)? {
                     let copy = to.join(dir.file_name().expect("a folder in the backup folder"));
-                    if copy.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                    // Others only come once there is the mark, and by then all of its own have their label.
+                    let theirs = match store::read_about(&copy)? {
+                        Some(a) => a["key"] != key.id(),
+                        None => store::root_ready(to),
+                    };
+                    if !theirs && copy.symlink_metadata().is_ok_and(|m| m.is_dir()) {
                         patiently(&copy, || std::fs::remove_dir_all(&copy))?;
                     }
                 }

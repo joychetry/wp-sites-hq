@@ -109,6 +109,7 @@ export function AddSite({ again, first, use, onClose, onDone }: Props) {
         : again
           ? await api.signInAgain(again.id, username, password)
           : await api.addBasic(url, username, password, folder);
+      open.current = false;
       onDone(site);
     } catch (e) {
       if (!counts()) return;
@@ -131,8 +132,16 @@ export function AddSite({ again, first, use, onClose, onDone }: Props) {
     }
   }, []);
 
+  // Closed, or another site's sign-in takes its place: nothing here waits for the browser any more.
+  const open = useRef(false);
+  open.current = busy === "browser";
+  const cancel = () => {
+    if (open.current) api.cancelSignIn().catch(() => {});
+    open.current = false;
+  };
+  useEffect(() => cancel, []);
   const close = () => {
-    if (busy === "browser") api.cancelSignIn();
+    cancel();
     onClose();
   };
 
@@ -149,7 +158,7 @@ export function AddSite({ again, first, use, onClose, onDone }: Props) {
 
   const waiting = busy ? (
     <span className={busy === "browser" ? "sum waiting whole" : "sum waiting"} role="status">
-      {busy === "browser" ? "Waiting for you in the browser" : "Checking the password…"}
+      {busy === "browser" ? "Waiting for you in the browser" : "Checking the password"}
     </span>
   ) : (
     <span className="sum" />
@@ -195,7 +204,7 @@ export function AddSite({ again, first, use, onClose, onDone }: Props) {
   const credentials = (
     <>
         <label className="field">
-          <span>WordPress user name</span>
+          <span>WordPress username</span>
           <input className="input" autoFocus={step === 2} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" spellCheck={false} />
         </label>
         <label className="field">
@@ -370,7 +379,7 @@ export function AddSite({ again, first, use, onClose, onDone }: Props) {
                 <b>
                   WP Sites HQ plugin <span className="tag ok">Recommended</span>
                 </b>
-                <span>{ANY_PLUGIN} Sign in on the site once and every tool works, including undo.</span>
+                <span>{ANY_PLUGIN} Sign in on the site once to update, roll back and log in from here.</span>
               </label>
               <label className="choice">
                 <input className="sr-only" type="radio" name="mode" checked={basic} onChange={() => setMode("basic")} />

@@ -54,7 +54,7 @@ export function PicturesLine({ on, set }: { on: boolean | null; set: (on: boolea
       <input type="checkbox" role="switch" id="job-shots" aria-describedby="job-shots-d" checked={!!kept.browser && (on ?? usual)} disabled={!kept.browser} onChange={(e) => set(e.target.checked)} />
       <div>
         <label htmlFor="job-shots">Take pictures before and after</label>
-        <span id="job-shots-d">{kept.browser ? "Adds about 1 minute per site." : "Needs Chrome, Edge or Chromium on this computer. The other checks still run."}</span>
+        <span id="job-shots-d">{kept.browser ? "Adds about 1 minute per site." : "Needs Chrome, Edge, Chromium or Brave on this computer. The other checks still run."}</span>
       </div>
     </div>
   );
@@ -127,7 +127,7 @@ export function JobPictures({ job, sites, inventory, onRun }: Props) {
               <div>
                 <b>{s.site_name}</b>
                 <span role="status">
-                  {busy ? "Taking pictures…" : s.looks ? <Status tone={TONE[s.looks]}>{SAYS[s.looks]}</Status> : s.step === "done" && s.pages.some((p) => p.before) ? "Not compared" : null}
+                  {busy ? "Taking pictures" : s.looks ? <Status tone={TONE[s.looks]}>{SAYS[s.looks]}</Status> : s.step === "done" && s.pages.some((p) => p.before) ? "Not compared" : null}
                 </span>
                 {note && <small>{note}</small>}
               </div>
@@ -182,7 +182,7 @@ function Shot({ page, after, outline }: { page: PicturePage; after: boolean; out
       <figcaption>{after ? "After" : "Before"}</figcaption>
       <div className="shot" ref={frame}>
         {src === null ? (
-          <p role="status">Opening the picture…</p>
+          <p role="status">Opening the picture</p>
         ) : src === false ? (
           <p>This picture can&rsquo;t be read any more.</p>
         ) : (
@@ -205,7 +205,7 @@ function Slide({ page }: { page: PicturePage }) {
   const [at, setAt] = useState(50);
   const [before, after] = [usePicture(page, false, false), usePicture(page, true, false)];
   if (before === false || after === false) return <p>One of the pictures can&rsquo;t be read any more.</p>;
-  if (!before || !after) return <p role="status">Opening the pictures…</p>;
+  if (!before || !after) return <p role="status">Opening the pictures</p>;
   return (
     <>
     <div className="shot-ends" aria-hidden="true">
@@ -255,11 +255,10 @@ function Compare({ jobId, site, back, onRun, onClose }: CompareProps) {
             Open the page
             <Glyph name="external" />
           </Button>
-          {back.length === 1 && <Button onClick={() => setPutting(back[0])}>Put {back[0].version} back</Button>}
+          {back.length === 1 && <Button onClick={() => setPutting(back[0])}>Roll back to {back[0].version}</Button>}
           {back.length > 1 && (
-            <Menu label="Put a version back" items={back.map((b) => ({ label: `Put ${b.name} ${b.version} back`, run: () => setPutting(b) }))}>
-              Put a version back
-              <Glyph name="chevron-down" />
+            <Menu label="Roll back" items={back.map((b) => ({ label: `Roll back ${b.name} to ${b.version}`, run: () => setPutting(b) }))}>
+              Roll back
             </Menu>
           )}
           <Button kind="primary" onClick={onClose}>
@@ -301,7 +300,7 @@ function Compare({ jobId, site, back, onRun, onClose }: CompareProps) {
       {putting && (
         <Sheet
           dialog
-          title={`Put ${putting.name} ${putting.version} back?`}
+          title={`Roll back ${putting.name} to ${putting.version}?`}
           onClose={() => setPutting(null)}
           footer={
             <>
@@ -318,7 +317,7 @@ function Compare({ jobId, site, back, onRun, onClose }: CompareProps) {
                   );
                 }}
               >
-                Put {putting.version} back
+                Roll back to {putting.version}
               </Button>
             </>
           }
@@ -336,7 +335,7 @@ export function PictureSettings({ on, busy, onChange }: { on: boolean; busy: boo
   const [asking, setAsking] = useState(false);
   const [deleting, setDeleting] = useState(false);
   useEffect(() => void api.picturesBrowser().then(setHas, () => {}), []);
-  const uses = !has ? "Looking for a browser…" : has.browser ? `Uses ${`${has.browser.name} ${has.browser.version}`.trim()} on this computer.` : "Needs Chrome, Edge or Chromium on this computer. The other checks still run.";
+  const uses = !has ? "Looking for a browser" : has.browser ? `Uses ${`${has.browser.name} ${has.browser.version}`.trim()} on this computer.` : "Needs Chrome, Edge, Chromium or Brave on this computer. The other checks still run.";
   const remove = async () => {
     setDeleting(true);
     await api.deletePictures().then((k) => (setHas(k), toast("Deleted the pictures.")), fail);

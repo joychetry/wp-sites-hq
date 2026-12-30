@@ -262,7 +262,7 @@ function ControlsView({ site, onDone, round, words: first = "" }: Part & { words
     };
   }, [dirty]);
   if (error) return <Failed what="Classic Monks' settings" error={error} retry={load} />;
-  if (!data) return <Loading label={`Reading Classic Monks on ${site.name}…`} />;
+  if (!data) return <Loading label={`Reading Classic Monks on ${site.name}`} />;
 
   const every = data.tabs.flatMap((t) => t.subtabs.flatMap((s) => s.cards));
   const label = new Map(every.flatMap((c) => [...c.toggles, ...c.settings].map((x) => [x.name, x] as const)));
@@ -408,7 +408,7 @@ function ControlsView({ site, onDone, round, words: first = "" }: Part & { words
             Discard
           </Button>
           <Button arrow kind="primary" disabled={saving || ready.length === 0} onClick={() => save()}>
-            {saving ? "Saving…" : "Save"}
+            {saving ? "Saving" : "Save"}
           </Button>
         </div>
       )}
@@ -599,7 +599,7 @@ function Change({ row, busy, onUndo, small }: { row: ActivityRow; busy: boolean;
           </button>
         ) : (
           <Button small className="ghost" disabled={busy} aria-label={undo} onClick={onUndo}>
-            {busy ? "Undoing…" : "Undo"}
+            {busy ? "Undoing" : "Undo"}
             <Glyph name="undo" />
           </Button>
         )
@@ -632,7 +632,7 @@ function Log({ site, onDone, round }: Part) {
   const { data, error, load } = useRead<Activity>(() => api.activity(site.id, page), [site.id, page, round]);
   const { busy, undo } = useUndo(site, onDone);
   if (error) return <Failed what="The activity log" error={error} retry={load} />;
-  if (!data) return <Loading label={`Reading the activity log on ${site.name}…`} />;
+  if (!data) return <Loading label={`Reading the activity log on ${site.name}`} />;
   if (data.rows.length === 0)
     return (
       <Empty title="Nothing in the log yet">
@@ -681,7 +681,7 @@ function Approvals({ site, onDone, read, onAi }: Part & { read: Read<Approval[]>
     return () => window.removeEventListener("focus", load);
   }, [load]);
   if (error) return <Failed what="The changes waiting for approval" error={error} retry={load} />;
-  if (!data) return <Loading label={`Reading ${site.name}…`} />;
+  if (!data) return <Loading label={`Reading ${site.name}`} />;
   const toAi = onAi && (
     <>
       {" "}
@@ -805,7 +805,7 @@ function Reports({ site }: { site: Site }) {
     return (
       <section className="card" aria-label="Reports">
         {head}
-        <Skeleton label={`Reading the reports on ${site.name}…`} rows={3} />
+        <Skeleton label={`Reading the reports on ${site.name}`} rows={3} />
       </section>
     );
   const { not_found: nf, searches: se, unused_media: um, logins: lo, two_factor: tf } = data;

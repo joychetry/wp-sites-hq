@@ -108,7 +108,7 @@ export function demoSites() {
     unanswered: 0,
   }));
   const did = (id: number, ago: number, what: string, site_id: number): Entry => ({ id, at: now - ago, actor: "human", site_id, site_name: sites.find((s) => s.id === site_id)!.name, what, outcome: "done", detail: "" });
-  const activity = [did(-1, 2700, "Update Yoast SEO", -1), did(-2, DAY, "Added this site", -3), did(-3, DAY + 900, "Update WooCommerce", -2)];
+  const activity = [did(-1, 2700, "Update Yoast SEO", -1), { ...did(-2, DAY, "Added https://fennelyoga.example", -3), site_id: null, site_name: "" }, did(-3, DAY + 900, "Update WooCommerce", -2)];
   const alert = (id: number, kind: string, site_id: number, severity: Alert["severity"], title: string, body: string, ago: number): Alert => ({ id, kind, site_id, site: sites.find((s) => s.id === site_id)!.name, severity, title, body, opened_at: now - ago, resolved_at: null, hidden: false, seen: true });
   const alerts = [
     alert(-1, "down", -4, "danger", "Harbour Dental is down", "The site didn't answer three times in a row.", 1500),

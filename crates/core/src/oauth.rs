@@ -699,7 +699,7 @@ fn tokens(reply: &Reply) -> Option<Tokens> {
 /// The server's `error_description`, or `fallback`.
 fn oauth_message(reply: &Reply, fallback: &str) -> String {
     if let Some(plain) = net::explain_status(reply) {
-        return plain.to_string();
+        return plain;
     }
     reply
         .json::<Value>()

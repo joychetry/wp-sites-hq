@@ -10,7 +10,7 @@ import { Sheet } from "../components/Sheet";
 import { SiteTile } from "../components/SiteTile";
 import { PkgTile, slugOf } from "../components/PkgTile";
 import { Empty, toast } from "../components/feedback";
-import { Page, SidePanel, Toolbar } from "../components/page";
+import { Page, SidePanel, Toolbar, showPanel } from "../components/page";
 import type { PlanRow } from "../components/JobSheet";
 import { byName, vulnSummary } from "../format";
 import { AutoNote, HeldPill, LetThrough, useRowRules } from "../components/Held";
@@ -254,9 +254,10 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
   const side = (
     <SidePanel
       className="mx-insp"
+      reading={themesAside && !(selSite && selCol)}
       label={selSite && selCol ? `${itemAt(selSite.id, selCol.id)?.name || selCol.name} on ${selSite.name}` : themesAside ? "Active theme on each site" : `${Noun} details`}
       empty={
-        view === "item" ? `Pick a site to manage this ${noun} there.` : view === "site" ? `Pick a ${noun} to manage it on that site.` : `Pick a cell to manage that ${noun} on that site.`
+        ready.length === 0 || rows.length === 0 ? `What you pick in the list shows here.` : view === "item" ? `Pick a site to manage this ${noun} there.` : view === "site" ? `Pick a ${noun} to manage it on that site.` : `Pick a cell to manage that ${noun} on that site.`
       }
     >
       {selSite && selCol ? (
@@ -446,7 +447,7 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
                                   type="button"
                                   className={`cell ${tone} mx-kid`}
                                   aria-pressed={sel?.site === s.id && sel.item === col.id}
-                                  onClick={() => setSel({ site: s.id, item: col.id })}
+                                  onClick={() => (setSel({ site: s.id, item: col.id }), showPanel())}
                                 >
                                   <span className="mx-plug">
                                     {g.col ? <SiteTile site={s} size="sm" /> : <Tile kind={kind} id={col.id} name={col.name} />}
@@ -529,7 +530,7 @@ export function Matrix({ kind, sites, inventory, onPlan, onRun, onInstall, filte
                                 tabIndex={cur[0] === r && cur[1] === c ? 0 : -1}
                                 aria-pressed={on}
                                 onFocus={() => setCursor([r, c])}
-                                onClick={() => setSel({ site: s.id, item: col.id })}
+                                onClick={() => (setSel({ site: s.id, item: col.id }), showPanel())}
                               >
                                 <span className="sr-only">
                                   {col.name} on {s.name}:
@@ -820,16 +821,16 @@ function Inspector({ kind, site: s, col, item, vuln, advisories, others, out, ev
                 onClick={() =>
                   onPlan(
                     `Roll back ${name} on ${s.name}`,
-                    [{ site: s.name, label: `Put ${kept} back`, from: item!.version, to: kept, change: { site_id: s.id, action: { do: "rollback_theme", theme: id, version: kept } } }],
+                    [{ site: s.name, label: `Roll back to ${kept}`, from: item!.version, to: kept, change: { site_id: s.id, action: { do: "rollback_theme", theme: id, version: kept } } }],
                     "confirm",
                     true,
                     undefined,
                     undefined,
-                    `Put ${name} ${kept} back on ${s.name}? Settings saved since the update stay as they are.`,
+                    `Roll back ${name} to ${kept} on ${s.name}? Settings saved since the update stay as they are.`,
                   )
                 }
               >
-                Put {kept} back
+                Roll back to {kept}
                 <Glyph name="history" />
               </Button>
             )}
@@ -945,7 +946,7 @@ function RollBack({ site: s, id, name, item, canAuto, advisories, initial, onClo
     >
       {!versions ? (
         <p className="dim" role="status">
-          Asking the site for older versions…
+          Asking the site for older versions
         </p>
       ) : older.length === 0 ? (
         <p>{versions.notice || "The site has no older version to go back to."}</p>

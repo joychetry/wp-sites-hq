@@ -169,6 +169,41 @@ test("each kind goes where it is fixed, past the group shown", async () => {
   expect(await screen.findByRole("dialog", { name: "Book Club: sign-in expired" })).toBeInTheDocument();
 });
 
+test("another site's sign-in takes the place of the one that waits, which ends", async () => {
+  const begun: unknown[] = [];
+  serve([], { sites_list: () => [...SITES, site({ id: 5, name: "Choir", sign_in_again: true })], site_sign_in_again: (a) => (begun.push(a.id), new Promise(() => {})) });
+  render(<App />);
+  await screen.findByRole("button", { name: /^Alerts/ });
+  const ask = (id: number) => act(async () => void window.dispatchEvent(new CustomEvent("wpshq:sign-in-again", { detail: id })));
+  await waitFor(async () => {
+    await ask(4);
+    expect(screen.getByRole("dialog", { name: "Book Club: sign-in expired" })).toBeInTheDocument();
+  });
+  expect([begun, calls("sign_in_cancel").length]).toEqual([[4], 0]);
+  await ask(5);
+  expect(await screen.findByRole("dialog", { name: "Choir: sign-in expired" })).toBeInTheDocument();
+  expect([begun, calls("sign_in_cancel").length]).toEqual([[4, 5], 1]);
+});
+
+test("the one about pictures opens the job they belong to, or says why not", async () => {
+  const looks = alert(8, "looks", 1, "warning", "Corner Bakery looks different after its updates", "They ran by themselves. Look at the pictures and decide.", { site_id: null, site: null, job: 12 });
+  let gone = false;
+  serve([looks], {
+    job_get: () => (gone ? Promise.reject("That job isn't there any more.") : { id: 12, title: "Updates that ran by themselves", actor: "rules", state: "done", created_at: NOW - 60, finished_at: NOW - 30, items: [], looks: {} }),
+  });
+  render(<App />);
+  let sheet = await open();
+  fireEvent.click(within(sheet).getByRole("button", { name: /^Look at the pictures: Corner Bakery/ }));
+  expect(await screen.findByRole("dialog", { name: "Updates that ran by themselves" })).toBeInTheDocument();
+  expect(calls("job_get")[0][1]).toEqual({ id: 12 });
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  gone = true;
+  sheet = await open();
+  fireEvent.click(within(sheet).getByRole("button", { name: /^Look at the pictures/ }));
+  expect(await screen.findAllByText(/Corner Bakery looks different after its updates: That job isn't there any more\./)).not.toHaveLength(0);
+});
+
 test("the sheet works from the keyboard: hide, focus on the next row, undo, Esc", async () => {
   serve(ALERTS);
   render(<App />);
@@ -210,7 +245,7 @@ test("loading, a failed read, nothing open, and offline each say so", async () =
   let answer: () => unknown = () => new Promise(() => {});
   serve(null, { alerts_list: () => answer() });
   const first = render(<App />);
-  expect(await within(await open("Alerts")).findByText("Loading the alerts…")).toBeInTheDocument();
+  expect(await within(await open("Alerts")).findByText("Loading the alerts")).toBeInTheDocument();
   first.unmount();
   answer = () => Promise.reject("The database is busy.");
   const second = render(<App />);

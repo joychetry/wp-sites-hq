@@ -64,7 +64,7 @@ const where = (c: Channel) => {
   const service = SERVICE[c.kind].name;
   // Its name says it already.
   const first = c.name.startsWith(service) ? "" : `${service}, `;
-  return c.kind === "telegram" ? `${first}to ${c.settings.chat_name || c.settings.chat}` : `${first}ends in …${c.settings.ends}`;
+  return c.kind === "telegram" ? `${first}to ${c.settings.chat_name || c.settings.chat}` : `${first}ends in ${c.settings.ends}`;
 };
 
 function How({ c }: { c: Channel }) {
@@ -107,7 +107,7 @@ export function Channels() {
           </Button>
         </div>
       ) : !data ? (
-        <Skeleton label="Reading where alerts go…" rows={1} />
+        <Skeleton label="Reading where alerts go" rows={1} />
       ) : (
         <>
           {data.length > 0 && (
@@ -210,7 +210,7 @@ function Form({ of, onClose, onSaved }: { of: Channel | ChannelKind; onClose: ()
   }, [error]);
 
   const provider = !mail ? undefined : s.host.trim().toLowerCase() === MICROSOFT_365.host ? MICROSOFT_365 : providerOf(s.from);
-  // The server and user name follow the address until someone types their own.
+  // The server and username follow the address until someone types their own.
   const from = (v: string) => {
     const before = providerOf(s.from);
     const next = providerOf(v);
@@ -256,7 +256,7 @@ function Form({ of, onClose, onSaved }: { of: Channel | ChannelKind; onClose: ()
       <Glyph name="lock" />
       <span>
         {kept && <b>{kept} </b>}
-        Kept in this computer&rsquo;s keychain.
+        Encrypted on this computer.
       </span>
     </small>
   );
@@ -269,6 +269,7 @@ function Form({ of, onClose, onSaved }: { of: Channel | ChannelKind; onClose: ()
   const box = { className: "input", spellCheck: false, autoComplete: "off", autoCapitalize: "none" } as const;
   return (
     <Sheet
+      asks
       dialog
       title={was ? `Edit ${was.name}` : mail ? "Alerts by email" : `Alerts in ${service}`}
       icon={
@@ -287,7 +288,7 @@ function Form({ of, onClose, onSaved }: { of: Channel | ChannelKind; onClose: ()
             </Button>
           )}
           <Button ref={go} kind="primary" arrow disabled={busy || !!missing} onClick={() => save(true)}>
-            {busy ? "Sending a test…" : "Save and send a test"}
+            {busy ? "Sending a test" : "Save and send a test"}
           </Button>
         </>
       }
@@ -318,7 +319,7 @@ function Form({ of, onClose, onSaved }: { of: Channel | ChannelKind; onClose: ()
               </div>
             </div>
             <label className="field">
-              <span>User name</span>
+              <span>Username</span>
               <input {...box} placeholder="Often the same as From" value={s.user} onChange={(e) => setS({ ...s, user: e.target.value })} />
             </label>
             {provider && (
@@ -341,7 +342,7 @@ function Form({ of, onClose, onSaved }: { of: Channel | ChannelKind; onClose: ()
                 <input {...box} type="password" autoComplete="new-password" aria-describedby={`${id}-kept`} value={secret} onChange={(e) => setSecret(e.target.value)} />
               </label>
               {lock}
-              {moved && <small role="status">Type the password again: the server or the user name is another one now.</small>}
+              {moved && <small role="status">Type the password again: the server or the username is another one now.</small>}
             </div>
           </>
         ) : kind === "telegram" ? (
@@ -355,7 +356,7 @@ function Form({ of, onClose, onSaved }: { of: Channel | ChannelKind; onClose: ()
             <div className="field">
               <label className="field">
                 <span>Webhook address</span>
-                <input {...box} type="password" autoComplete="new-password" placeholder={kept ? "" : `${WEBHOOK[kind].begins}…`} aria-describedby={`${id}-kept`} value={secret} onChange={(e) => setSecret(e.target.value)} />
+                <input {...box} type="password" autoComplete="new-password" placeholder={kept ? "" : WEBHOOK[kind].begins} aria-describedby={`${id}-kept`} value={secret} onChange={(e) => setSecret(e.target.value)} />
               </label>
               {lock}
             </div>

@@ -25,12 +25,12 @@ A screen is done when it meets every rule below and `npm test` and `npm run e2e`
 ## 2. Spacing and density
 
 - Every padding, margin and gap comes from the 4px scale: `--sp-1` 4 … `--sp-7` 48.
-- Rows are comfortable by default (`--row` 48px). Settings > Row height > Compact sets
+- Rows are comfortable by default (`--row` 48px). Settings > Density > Compact sets
   `data-density="compact"` (36px rows, 16px gutters) and is remembered on this computer
   (`mc-density` in local storage). Every table must work in both.
 - Cards (`--radius-lg` 14px, 20px padding, `--pad`) sit 16px apart on the ground; the page head
   (title, one line of description, the page's main action) sits above them. Buttons are pills
-  (`--control` 36px, small 30px); text boxes are `--field` 40px (small 34px).
+  (`--control` 36px, small 32px); text boxes are 36px (small 32px).
 
 ## 3. Colour and contrast (WCAG 2.2 AA, both themes)
 
@@ -43,8 +43,8 @@ A screen is done when it meets every rule below and `npm test` and `npm run e2e`
 - The green: light uses `#01824C` (`--green`, `--focus`, `--accent`) and `#016B3F` for green words
   (`--brand-text`, `--ok`); dark fills the main action with `#01824C` under white text and uses
   `#3DBF82` for the focus ring, dots and on states. White on either green fill passes 4.5:1.
-- `ui/src/contrast.test.ts` checks every pair (142 of them) across `--bg`, `--panel`, `--raise`,
-  `--sel`, `--ground`, `--tint-2` and `--warn-paper`. A new token or surface means a new pair in that test.
+- `ui/src/contrast.test.ts` checks 78 pairs in each theme, across `--bg`, `--panel`, `--raise`,
+  `--sel`, `--ground`, `--tint`, `--tint-2` and `--warn-paper`. A new token or surface means a new pair in that test.
 
 ### Status is never colour alone
 
@@ -63,7 +63,8 @@ sidebar is white (`--bg`) with a hairline edge, beside the `--ground` content ar
 is `#141414` beside the `#0b0b0b` ground. The sidebar uses the content tokens in both themes, so the
 `--rail-*` tokens and the rail mapping are gone. The current page is never shown by colour alone:
 a `--sel` background, bolder words (green in light), a green icon and `aria-current="page"`. Counts sit in small
-badges; the Overview badge for sites that need you is red with the number written out.
+badges; the Overview badge for sites that need you is red with the number written out. Every badge counts what
+needs you on that page, never how much there is: Sites shows the sites that need attention, not all of them.
 
 ## 5. Clarity
 
@@ -78,6 +79,15 @@ badges; the Overview badge for sites that need you is red with the number writte
 - No jargon in the UI: say **connection** (not grant), **permission** or **access** (not scope),
   **tool** (not ability), never "DCR" or "operator" except where we quote the site's own consent
   page. Plain copy, no em dashes, every button says what it does.
+- One word for one thing, on buttons, headings and in the docs:
+  - **Sign in** for the connection between a site and WP Sites HQ; **Log in** only for WordPress's own
+    dashboard. **Username**, one word.
+  - **Roll back** for a plugin or theme version; **Restore** for a backup; **Undo** for a restore or the last
+    change; **Put back** or **Bring back** for content.
+  - **Alert** for a line in the list under the bell; **notice** for the message your desktop shows.
+  - **Continue** for going on with something that stopped or a next step.
+- No ellipses: a button at work says "Saving", a wait says "Reading the backups".
+- A list that couldn't be read is never called empty or up to date ("Updates can't be read now").
 - A Classic Monks connection with no tools says so plainly on Sites and Overview: "Connected, but
   this connection can't do anything yet. Sign in again and tick the tool groups." with a Sign in
   again button.
@@ -94,7 +104,7 @@ badges; the Overview badge for sites that need you is red with the number writte
   options into its name ("SiteMC ACorner Bakery...").
 - Progress and notices sit in live regions (`role="status"`) that exist before they change.
 - Hit targets at least 24px (checkboxes and tag remove buttons included); buttons and nav items
-  are 30-36px.
+  are 32-36px.
 - `prefers-reduced-motion` stops all animation. Under 900px wide (a 1440px window at 200% zoom)
   the layout becomes one column with the sidebar on top, nothing cut off; wide tables scroll inside
   their own box, and the Overview's Your sites table wraps instead.
@@ -116,7 +126,7 @@ No control draws in the OS look. Use the kit, never a native widget:
 | File | `FilePicker` | a button and a drop area; the native input is `display: none` |
 | On/off that acts at once | `<input type="checkbox" role="switch">` | drawn switch |
 | On/off in a form | `<input type="checkbox">`, choose-one `<input type="radio">` | drawn box and dot (`styles/controls.css`) |
-| A range | `Slider` (Settings > Text size) | drawn range with the value in words |
+| A range | `Slider` (Settings > Text size); the picture compare has a range input of its own | drawn range with the value in words |
 | More actions | `Menu` | menu button; arrows, Enter, Esc gives focus back |
 | Parts of one screen | `Tabs` | tablist, one Tab stop, arrows choose |
 | Done, with a way back | `toast(text, { undo })` + `<Toaster />` | live region; Undo where the site can reverse it; errors and Undo stay until closed or you go to another screen, plain ones go after 5 s; closing a focused one gives focus back to the sheet or the content |
@@ -130,7 +140,7 @@ validation runs when you leave a box, never while you type the first characters.
 
 Nothing moves under the pointer (ui-review, 2026-10-28): the result of an action, a check in progress or a
 failed action never appears as a line above a list, table or set of controls. It is a toast (bottom right,
-bottom left while a sheet is open), so a quick second click lands on the row it was aimed at. A refresh after
+bottom left while a sheet is open at the side), so a quick second click lands on the row it was aimed at. A refresh after
 an action keeps the rows on screen (no loading placeholder in their place), and when the row you acted on
 leaves, keyboard focus goes on to the row that takes its place. Bars that come with a selection
 are always there (disabled when nothing is ticked) or sit under the table, stuck to the bottom (Sites). An

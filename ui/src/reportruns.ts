@@ -25,7 +25,7 @@ export function runWords(r: ReportRun): string {
       return r.report_id === null ? `Couldn't be made: ${r.message}` : `Couldn't send: ${r.message}`;
     default:
       if (r.goes) return r.message || "Goes out by itself.";
-      return r.holes.length ? `Has a hole: ${r.holes[0]}` : "Ready";
+      return r.holes.length ? `Something is missing: ${r.holes[0]}` : "Ready";
   }
 }
 

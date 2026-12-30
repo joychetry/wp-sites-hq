@@ -87,6 +87,8 @@ describe("Security", () => {
     expect(fixOf(v, A, inv("10.2.5"))).toBeNull();
     expect(fixOf(v, A, inv(null))).toBeNull();
     expect(fixOf(report.vulnerabilities[1], A, inv("10.3.0"))).toBeNull();
+    // Nothing can run on a site before its sign-in.
+    expect(fixOf(v, { ...A, sign_in_again: true }, inv("10.3.0"))).toBeNull();
   });
 
   const core = (site_id: number, installed: string, version: string, left: number): SecurityReport => ({
@@ -162,11 +164,11 @@ describe("Security", () => {
 
   test("all clear, and scanning now", async () => {
     mockInvoke.mockResolvedValue(undefined);
-    const clean = { ...report, vulnerabilities: [], abandoned: [], checksums: null, notes: ["Checksums need the WP Sites HQ plugin, Classic Monks or Classic Monks Pro on the site."] };
+    const clean = { ...report, vulnerabilities: [], abandoned: [], checksums: null, notes: ["Comparing files with WordPress.org needs the WP Sites HQ plugin, Classic Monks or Classic Monks Pro on the site."] };
     render(<Security sites={[A]} reports={[clean]} inventory={new Map()} onPlan={vi.fn()} />);
     expect(screen.getByText("No known problems on 1 site.", { exact: false })).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Sites with no known problems" })).getByText("Clear")).toBeInTheDocument();
-    expect(screen.getByText("Checksums need the WP Sites HQ plugin, Classic Monks or Classic Monks Pro on the site.")).toBeInTheDocument();
+    expect(screen.getByText("Comparing files with WordPress.org needs the WP Sites HQ plugin, Classic Monks or Classic Monks Pro on the site.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Scan all sites" }));
     expect(mockInvoke).toHaveBeenCalledWith("security_scan", { id: undefined });
     expect(await screen.findByRole("button", { name: "Scan all sites" })).toBeEnabled();

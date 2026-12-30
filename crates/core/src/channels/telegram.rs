@@ -26,7 +26,7 @@ pub(super) const MAX: usize = 4096;
 /// Longer than 3 seconds apart: closer ones are held open by Telegram, and that would end the
 /// request of another program that waits for the same bot's messages.
 const LOOK_EVERY: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 4000 });
-const LOOK_FOR: Duration = Duration::from_millis(if cfg!(test) { 400 } else { 180_000 });
+const LOOK_FOR: Duration = Duration::from_secs(180);
 /// Telegram gives this many waiting messages at most, oldest first.
 const PAGE: usize = 100;
 
@@ -352,6 +352,11 @@ impl Core {
 
     /// Wait until the code arrives, and say in which chat.
     pub async fn telegram_wait(&self) -> Result<Looked, SiteError> {
+        self.telegram_wait_for(LOOK_FOR).await
+    }
+
+    /// It looks once at least, however short `time` is.
+    pub(super) async fn telegram_wait_for(&self, time: Duration) -> Result<Looked, SiteError> {
         let (key, bot, code, turn) = {
             let mut setup = self.telegram.lock().unwrap();
             let Some(s) = setup.as_mut().filter(|s| !s.code.is_empty()) else {
@@ -364,7 +369,7 @@ impl Core {
             let setup = self.telegram.lock().unwrap();
             (setup.as_ref()).is_none_or(|s| s.code != code || s.waits != turn)
         };
-        let until = tokio::time::Instant::now() + LOOK_FOR;
+        let until = tokio::time::Instant::now() + time;
         loop {
             tokio::time::sleep(LOOK_EVERY).await;
             if over() {

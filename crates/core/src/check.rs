@@ -20,7 +20,7 @@ use crate::monitor::{any_answers, public_host};
 use crate::net::{self, Limits, NetError, Reply, Retry};
 use crate::oauth::{self, Discovery, Endpoint, OAuthError};
 use crate::sites::{self, Mode, Site};
-use crate::store::Store;
+use crate::store::{SCHEMA_VERSION, Store};
 use crate::vault::{self, Vault};
 use crate::{Core, paths};
 
@@ -384,7 +384,7 @@ fn said(c: &Check) -> String {
     match c.state {
         State::Running => {
             let at = c.now.map_or(1, |i| i + 1);
-            return format!("Checking\u{2026} step {at} of {}", c.steps.len());
+            return format!("Checking, step {at} of {}", c.steps.len());
         }
         State::Stopped => return "Stopped by you.".into(),
         State::Done => {}
@@ -432,6 +432,9 @@ fn data_said(home: &Path, shown: &str) -> Said {
 
 fn database_said(version: Result<u32, String>) -> Said {
     match version {
+        Ok(v) if v < SCHEMA_VERSION => ok(format!(
+            "It opens (version {v}). The app brings it up to {SCHEMA_VERSION} when it starts."
+        )),
         Ok(v) => ok(format!("It opens (version {v}).")),
         Err(e) => problem(
             format!("The database couldn't be read: {e}"),
@@ -501,7 +504,7 @@ fn certificates(set: &[&str]) -> Said {
 pub fn computer_alone(home: &Path, keychain: Result<&CredentialStore, String>) -> Vec<Step> {
     let mut steps = steps_for(false, false, false);
     steps.retain(|s| s.id != "internet");
-    let store = Store::open(&paths::database(home));
+    let store = Store::open_beside(&paths::database(home));
     for step in &mut steps {
         let (level, detail, fix) = match step.id {
             "data" => data_said(home, &home.display().to_string()),
@@ -2610,6 +2613,24 @@ mod tests {
         assert_eq!(certificates(&[]).0, Level::Ok);
     }
 
+    /// `wpshq doctor` may run beside an older app that uses the folder: only the app updates it.
+    #[test]
+    fn the_doctor_leaves_an_older_database_as_it_is() {
+        let home = tempfile::tempdir().unwrap();
+        let path = paths::database(home.path());
+        crate::store::old_version(&path, 11, |_| {});
+        let before = std::fs::read(&path).unwrap();
+        let steps = computer_alone(home.path(), Err("no keychain here".into()));
+        let said = steps.iter().find(|s| s.id == "database").unwrap();
+        assert_eq!(said.level, Some(Level::Ok), "{}", said.detail);
+        assert!(
+            said.detail.starts_with("It opens (version 11). The app"),
+            "{}",
+            said.detail
+        );
+        assert!(std::fs::read(&path).unwrap() == before, "it was written to");
+    }
+
     #[tokio::test]
     async fn offline_leaves_a_public_site_alone() {
         let site = healthy().await;
@@ -2632,7 +2653,7 @@ mod tests {
         for (typed, words) in [
             ("not an address", "isn't a site address"),
             ("http://example.com", "Use https://"),
-            ("https://sam:pw@example.com", "Leave the user name"),
+            ("https://sam:pw@example.com", "Leave the username"),
         ] {
             let c = run(&core, at(typed)).await;
             stops_at(&c, "address", words);

@@ -121,7 +121,7 @@ const Failed = ({ reload }: { reload: () => void }) => (
 function Past() {
   const { data, error, reload } = usePastAlerts();
   if (data) return data.length ? <Rows past label="Past alerts" list={data} /> : <Empty small picture="done" title="Nothing yet." />;
-  return error ? <Failed reload={reload} /> : <Skeleton label="Loading the past alerts…" rows={4} />;
+  return error ? <Failed reload={reload} /> : <Skeleton label="Loading the past alerts" rows={4} />;
 }
 
 type Props = {
@@ -170,7 +170,7 @@ export function AlertsSheet({ alerts, error, reload, offline, onAct, onClose }: 
               </p>
             )}
             {!alerts ? (
-              error ? <Failed reload={reload} /> : <Skeleton label="Loading the alerts…" rows={4} />
+              error ? <Failed reload={reload} /> : <Skeleton label="Loading the alerts" rows={4} />
             ) : (
               <>
                 {live.length ? (

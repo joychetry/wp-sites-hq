@@ -5,10 +5,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Glyph } from "./ui";
 import { Empty, askOpenSite, askSignIn, toast } from "./feedback";
 import { api } from "../api";
+import { reopen, signIn, useSignIns } from "../signins";
 
 /**
- * A sign-in that waits in the browser and can be opened again. `begin` says whether an attempt is still the one that
- * counts: what an older one ends with is nobody's.
+ * A sign-in that waits only as long as its dialog is open, and can be opened again (others: signins.ts). `begin` says
+ * whether an attempt is still the one that counts: what an older one ends with is nobody's.
  */
 export function useAttempts() {
   const last = useRef(0);
@@ -30,10 +31,10 @@ export function useAttempts() {
 }
 
 /** Said after a while, in a place that is there from the start: some sites show another page after the login, and the one that asks to connect is lost. */
-export function LostPage() {
+export function LostPage({ since }: { since?: number }) {
   const [late, setLate] = useState(false);
   useEffect(() => {
-    const t = setTimeout(() => setLate(true), 30_000);
+    const t = setTimeout(() => setLate(true), 30_000 - (since ? Date.now() - since : 0));
     return () => clearTimeout(t);
   }, []);
   return (
@@ -48,33 +49,28 @@ export function LostPage() {
  * `waiting` is what to show instead of the button. The core's error is shown as it is: it names the cause.
  */
 export function useConnectPlugin(siteId: number) {
-  const [busy, setBusy] = useState(false);
-  const { begin, reopen } = useAttempts();
-  const connect = async () => {
-    const counts = begin();
-    setBusy(true);
-    try {
-      const site = await api.connectPlugin(siteId);
-      toast(`${site.name} is connected through its plugin.`);
-    } catch (e) {
-      if (!counts()) return;
-      toast(String(e), { tone: "danger" });
-      setBusy(false);
-    }
-  };
-  const waiting = busy ? (
+  const key = `connect-${siteId}`;
+  const wait = useSignIns()[key];
+  const connect = () =>
+    signIn(
+      key,
+      () => api.connectPlugin(siteId),
+      (site) => toast(`${site.name} is connected through its plugin.`),
+      (e) => toast(e, { tone: "danger" }),
+    );
+  const waiting = wait ? (
     <div className="row">
       <span className="sum waiting" role="status">
         Waiting for you in the browser
       </span>
-      <Button small onClick={() => reopen(connect)}>
+      <Button small onClick={() => reopen(key, api.cancelSignIn, connect)}>
         Open the page again
         <Glyph name="external" />
       </Button>
       <Button small onClick={() => api.cancelSignIn()}>
         Cancel the sign-in
       </Button>
-      <LostPage />
+      <LostPage since={wait.since} />
     </div>
   ) : null;
   return { connect, waiting };

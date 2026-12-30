@@ -15,8 +15,9 @@ const PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-
 const INSTRUCTIONS: &str = "WP Sites HQ manages the person's WordPress sites. Start with sites_list. \
 Reading is always allowed, except with tools of other plugins (their names have an underscore): those \
 need AI agent access for the site, also to read. A change on one site runs only where the person gave AI agents access in the \
-WP Sites HQ app, and the site asks them to approve it first: give them the approval link, and after they \
-approve, call run_ability again with exactly the same arguments. Updates and rollbacks, on one site or many, only run \
+WP Sites HQ app. The site asks them first about a change that replaces or deletes something: give them the approval link, and after they \
+approve, call run_ability again with exactly the same arguments. New posts, comments and media can go through without that question, so \
+publish nothing the person didn't ask for. Updates and rollbacks, on one site or many, only run \
 through plan_changes: WP Sites HQ checks each site's pages around them. Use it for changes on many sites too: \
 the plan waits until the person confirms it in the WP Sites HQ app. You cannot confirm a plan yourself.";
 
@@ -40,7 +41,7 @@ fn tools() -> Value {
         {
             "name": "run_ability",
             "title": "Run a Classic Monks tool on one site",
-            "description": "Run one Classic Monks tool (from site_describe) on one site. Tools that only read run at once. A tool of another plugin (its name has an underscore) runs only where the person gave AI agents access, also to read, and only if the site allows that plugin for AI agents. A change runs only where the person gave AI agents access in the WP Sites HQ app, and the site asks them to approve it first: you get a link to give them; after they approve, call again with exactly the same arguments. Updating or rolling back a plugin, a theme or WordPress is refused here: use plan_changes.",
+            "description": "Run one Classic Monks tool (from site_describe) on one site. Tools that only read run at once. A tool of another plugin (its name has an underscore) runs only where the person gave AI agents access, also to read, and only if the site allows that plugin for AI agents. A change runs only where the person gave AI agents access in the WP Sites HQ app. The site asks them first about one that replaces or deletes something: you get a link to give them; after they approve, call again with exactly the same arguments. Updating or rolling back a plugin, a theme or WordPress is refused here: use plan_changes.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

@@ -53,9 +53,19 @@ snap() { curl -s "$SITE/" >/dev/null; rs snapshot "$SITE_ROOT" "$WORK/$1" >/dev/
 leftover() { find "$SITE_ROOT" -name 'wpshq-restore-*' -o -name .maintenance; sql 'SHOW TABLES' | grep wpshq; }
 # What the .user.ini and the .htaccess of the damaged site name: PHP may remember them, so it stays until the restore is kept.
 NAMED='cm-new-waf.php wp-content/cm-waf-log wp-content/cm-waf-log/run.php'
+# The caches are cleared again some minutes after a restore, and a note waits for that. Here its time comes at once: it takes
+# two steps after the first visit, and then the note has to be gone by itself.
+minutes_later() {
+    local note=$CONTENT/wpshq-restore-done.php
+    for _ in 1 2 3; do
+        [[ -e $note ]] || return 0
+        touch -d '1 minute ago' "$note"; curl -s "$SITE/" >/dev/null
+    done
+}
 is() { # WHAT SNAPSHOT [open]: the site is exactly as in it, it answers, and unless the restore is open nothing is left of it
     snap now
     check "$1: every file, folder, link, table and row" "$(differs "$2" now)" "${3:+$NAMED}"
+    [[ -n ${3:-} ]] || minutes_later
     check "$1: the site answers ${3:-and nothing is left}" "$(code "$SITE/") $(if [[ -n ${3:-} ]]; then ls "$SITE_ROOT/.maintenance" 2>/dev/null; else leftover; fi)" '200 '
 }
 
@@ -203,7 +213,7 @@ check 'from nothing: the site answers' "$(code "$SITE/")" 200
 hand undo; back_to 'from nothing, undone' down
 hand everything; ready 'from nothing again'
 check 'the app signs in again while the restore is open' "$(app sign-in-again "$SITE" "$SITE_ROOT")" '~added'
-hand keep; check 'from nothing, kept' "$(said .state) $(leftover)$(ls -A "$MONKS_HOME/saved")" '"kept" '
+hand keep; minutes_later; check 'from nothing, kept' "$(said .state) $(leftover)$(ls -A "$MONKS_HOME/saved")" '"kept" '
 like 'from nothing, kept' that_day
 R=$(app back-up "$SITE" | tail -1); check 'and the next backup works' "$(said .state)" '"complete"'
 

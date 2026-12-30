@@ -7,7 +7,7 @@ use monks_core::site_tools::{Changed, Emails, LinkRow, List, SnippetRow, Tasks};
 use tauri::State;
 
 use super::reports::said;
-use super::{AppCore, Res, core};
+use super::{AppCore, Res, browser, core};
 
 #[tauri::command]
 pub async fn links_list(
@@ -81,6 +81,13 @@ pub async fn snippets_list(
 ) -> Res<List<SnippetRow>> {
     let list = core(&state)?.snippets_list(site, &search).await;
     list.map_err(said)
+}
+
+/// Open a snippet in the site's own Code Manager.
+#[tauri::command]
+pub async fn snippet_open(state: State<'_, AppCore>, site: i64, file: String) -> Res<()> {
+    let url = core(&state)?.code_manager(site, &file).await;
+    browser(&url.map_err(said)?).map_err(|e| e.to_string())
 }
 
 /// The page is closed: the core forgets what it listed.

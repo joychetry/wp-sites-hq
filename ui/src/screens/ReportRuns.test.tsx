@@ -61,7 +61,7 @@ const look = async () => {
 
 test("the words for a report, a schedule and what is typed", () => {
   expect(runWords(run())).toBe("Ready");
-  expect(runWords(run({ holes: ["Shop is down."] }))).toBe("Has a hole: Shop is down.");
+  expect(runWords(run({ holes: ["Shop is down."] }))).toBe("Something is missing: Shop is down.");
   expect(runWords(run({ state: "unsure" }))).toBe("Not sure it was sent.");
   expect(runWords(run({ state: "failed", message: "No." }))).toBe("Couldn't send: No.");
   expect(runWords(run({ state: "failed", report_id: null, message: "No." }))).toBe("Couldn't be made: No.");
@@ -89,7 +89,7 @@ test("loading, and an error with Try again", async () => {
   const c = core({ runs_list: () => new Promise(() => {}) });
   const { unmount } = page();
   fireEvent.click(await screen.findByRole("tab", { name: "To review" }));
-  expect(await screen.findByText("Loading the reports…")).toBeInTheDocument();
+  expect(await screen.findByText("Loading the reports")).toBeInTheDocument();
   unmount();
   c.answers.runs_list = new Error("The database is busy.");
   page();
@@ -119,7 +119,7 @@ test("every state says what it is and what can be done", async () => {
   expect(screen.getByRole("tab", { name: /To review\s*5/ })).toHaveAttribute("aria-selected", "true");
   const row = (name: string) => within(table.getByText(name).closest("tr")!);
   expect(row("Shop A").getByText("Ready")).toBeInTheDocument();
-  expect(row("Shop B").getByText("Has a hole: Shop is down.")).toBeInTheDocument();
+  expect(row("Shop B").getByText("Something is missing: Shop is down.")).toBeInTheDocument();
   expect(row("Shop B").getByText("Shop had no security scan in December.")).toBeInTheDocument();
   expect(row("Shop C").getByText("Not sure it was sent.")).toBeInTheDocument();
   expect(row("Shop C").getByText(/^WP Sites HQ stopped while sending\./)).toBeInTheDocument();
@@ -266,6 +266,12 @@ test("a word in braces that means nothing is a mistake while it is typed", async
   expect(save).toBeDisabled();
   fireEvent.change(sheet.getByRole("textbox", { name: "Message" }), { target: { value: "Hi {client}" } });
   expect(save).toBeEnabled();
+});
+
+test("without a business name it says where to give it one", async () => {
+  core({ schedules_list: [plan({ business: "" })] });
+  const sheet = await open();
+  expect(sheet.getByText(/Give it one under Reports: open a client’s report, then Branding\./)).toBeInTheDocument();
 });
 
 test("without an email account it says to add one, and day 1 isn't before 06:00", async () => {

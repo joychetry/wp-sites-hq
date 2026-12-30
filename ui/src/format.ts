@@ -49,12 +49,12 @@ export const month = (v: When | null | undefined) => {
   return d ? MONTH.format(d) : "";
 };
 
-/** "Today, 10:42", "Yesterday, 17:20" or "26 Oct 2026, 11:15"; "" when it is not a date. */
+/** "Today, 10:42", "Yesterday, 17:20", "Tomorrow, 02:00" or "26 Oct 2026, 11:15"; "" when it is not a date. */
 export function dayTime(v: When | null | undefined, now = new Date()): string {
   const d = toDate(v);
   if (!d) return "";
   const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86_400_000);
-  return `${days === 0 ? "Today" : days === 1 ? "Yesterday" : DAY.format(d)}, ${TIME.format(d)}`;
+  return `${days === 0 ? "Today" : days === 1 ? "Yesterday" : days === -1 ? "Tomorrow" : DAY.format(d)}, ${TIME.format(d)}`;
 }
 
 /** "28 Sept 2026 to 28 Oct 2026". */

@@ -145,7 +145,7 @@ pub fn normalize_url(input: &str) -> Result<Url, &'static str> {
         return Err(BAD);
     }
     if !url.username().is_empty() || url.password().is_some() {
-        return Err("Leave the user name and password out of the address.");
+        return Err("Leave the username and password out of the address.");
     }
     if url.scheme() == "http" && !is_local_host(&url) {
         return Err(

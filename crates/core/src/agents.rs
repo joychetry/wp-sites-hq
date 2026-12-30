@@ -9,7 +9,7 @@
 use serde_json::{Value, json};
 
 use crate::activity::Actor;
-use crate::connect::{Grant, SiteError, plain, tool_output};
+use crate::connect::{Grant, SiteError, plain};
 use crate::fleet::{NO_AGENT_ACCESS, has_tool};
 use crate::net::Retry;
 use crate::sites::{self, Mode, Site};
@@ -46,7 +46,7 @@ impl Core {
         let site = self.site(id)?;
         if site.mode != Mode::ClassicMonks {
             return Err(plain(
-                "AI agents can work only with sites that have Classic Monks, which asks you before each change.",
+                "AI agents can change only sites that are connected through the WP Sites HQ plugin or Classic Monks.",
             ));
         }
         if site.sign_in_again {
@@ -195,7 +195,7 @@ impl Core {
                 Retry::Write,
             )
             .await?;
-        tool_output(reply)
+        self.tool_output(site.id, reply)
     }
 }
 

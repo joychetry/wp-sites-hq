@@ -112,12 +112,12 @@ export function KeepBackups({ data }: { data: Backups }) {
         {FIELDS.map(([k, before, after, lo, hi]) => (
           <div key={k}>
             <span>{before}</span>
-            <NumberInput className="sm" aria-label={`${before} … ${after}`} min={lo} max={hi} value={now[k]} disabled={busy || ask != null} onChange={(e) => setWant({ ...now, [k]: e.target.value })} />
+            <NumberInput className="sm" aria-label={`${before} ${after}`} min={lo} max={hi} value={now[k]} disabled={busy || ask != null} onChange={(e) => setWant({ ...now, [k]: e.target.value })} />
             <span>{after}</span>
           </div>
         ))}
       </div>
-      <small>Older ones are deleted right after a new complete backup, never before. The newest complete one always stays, and so do those you mark Keep and those of sites without a schedule.</small>
+      <small>Older ones are deleted right after a new complete backup, never before. The newest complete one always stays, and so do those you mark Keep. On a site without a schedule only those from before an update go.</small>
       {ask != null ? (
         <AskToDelete n={ask} what="Each site's go after its next complete backup." onNo={() => setAsk(null)} onYes={() => save(ask)} />
       ) : (
@@ -230,7 +230,7 @@ export function OpenBackupFolder({ onClose }: { onClose: () => void }) {
             open.length > 0 &&
             !seen.mine && (
               <Button kind="primary" arrow disabled={busy} onClick={take}>
-                {busy ? "Taking over…" : "Use this folder here"}
+                {busy ? "Taking over" : "Use this folder here"}
               </Button>
             )
           )}
@@ -244,7 +244,7 @@ export function OpenBackupFolder({ onClose }: { onClose: () => void }) {
             <span>{first}</span>
           </p>
         ) : !seen ? (
-          <Skeleton label="Reading the folder…" />
+          <Skeleton label="Reading the folder" />
         ) : (
           <>
             {seen.mine ? (
@@ -321,7 +321,7 @@ export function OpenBackupFolder({ onClose }: { onClose: () => void }) {
                       onChange={(e) => (setKey(e.target.value), setError(""))}
                     />
                   </label>
-                  <Button type="submit" disabled={!key.trim() || busy}>{busy ? "Opening…" : "Open with this key"}</Button>
+                  <Button type="submit" disabled={!key.trim() || busy}>{busy ? "Opening" : "Open with this key"}</Button>
                   <p className="dim-2">The 13 groups of letters and numbers you saved when the first backup was made. It stays on this computer.</p>
                 </form>
               </>

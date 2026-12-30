@@ -134,6 +134,19 @@ describe("Users", () => {
     expect(screen.getAllByRole("button", { name: "Sign in again" })).toHaveLength(5);
   });
 
+  it("comments of sites nobody is signed in to are not called done", async () => {
+    core();
+    render(<Comments sites={[1, 2].map((n) => ({ ...OLD, id: 100 + n, name: `Shop ${n}`, sign_in_again: true }))} />);
+    expect(await screen.findByText("Comments can't be read now")).toBeInTheDocument();
+    expect(screen.queryByText("No comments are waiting")).toBeNull();
+  });
+
+  it("users of sites nobody is signed in to are not called none", async () => {
+    core();
+    render(<Users sites={[1, 2].map((n) => ({ ...OLD, id: 100 + n, name: `Shop ${n}`, sign_in_again: true }))} />);
+    expect(await screen.findByText("Users can't be read now")).toBeInTheDocument();
+  });
+
   it("searches, sends a reset and changes a role", async () => {
     const calls = core();
     render(<Users sites={[CM]} />);
