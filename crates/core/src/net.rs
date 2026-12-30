@@ -490,7 +490,7 @@ pub fn explain_status(reply: &Reply) -> Option<String> {
         503 if security_page(&reply.body) => "A firewall or security check in front of the site blocked the request (503). Allow WP Sites HQ in it, or try again later.".into(),
         503 => "The site is in maintenance or overloaded (503). Try again in a few minutes.".into(),
         502 | 504 => format!(
-            "The site's server got no answer from PHP ({n}). It may be overloaded, or a request took too long. Try again in a minute, then ask your host."
+            "The server in front of the site got no answer in time, or none it could use ({n}). The site may be overloaded, or a request took too long. Try again in a minute, then ask your host."
         ),
         500 => "The site answered with an error of its own (500). Often a plugin, a theme or a file on it is broken. The site's error log says which.".into(),
         501..=599 => format!("The site's server answered with an error ({n}). Try again in a minute, then ask your host."),
@@ -842,14 +842,18 @@ mod tests {
             (413, "", "a request this large (413)"),
             (500, "", "an error of its own (500)"),
             (501, "", "answered with an error (501)"),
-            (502, "<h1>Bad Gateway</h1>", "no answer from PHP (502)"),
+            (
+                502,
+                "<h1>Bad Gateway</h1>",
+                "no answer in time, or none it could use (502)",
+            ),
             (503, "", "maintenance or overloaded (503)"),
             (
                 503,
                 "<h1>Briefly unavailable for scheduled maintenance.</h1>",
                 "maintenance or overloaded (503)",
             ),
-            (504, "", "no answer from PHP (504)"),
+            (504, "", "no answer in time, or none it could use (504)"),
             (522, "", "answered with an error (522)"),
         ] {
             let r = reply(status, body);

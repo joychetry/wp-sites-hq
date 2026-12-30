@@ -595,7 +595,7 @@ async fn a_site_that_only_fails_ends_it_and_says_where() {
     let b = made(&core, s.id).await;
     assert_eq!(b.state, "failed");
     assert!(
-        b.message.contains("got no answer from PHP (504)")
+        b.message.contains("got no answer in time, or none it could use (504)")
             && b.message.contains(" It stopped at wp_"),
         "{}",
         b.message

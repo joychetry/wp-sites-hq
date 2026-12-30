@@ -18,7 +18,7 @@ Backups you can restore, safer updates, alerts that reach you, and new client re
 - **Restore a site that is down or empty.** The app makes one file for you to put on it, and says where it goes. That also works for a site that isn't in the app any more. **Networks of sites** can be restored as a whole.
 - **On a schedule**, every day or every week. One that was missed while this computer was off is made once, when it is back. You decide how many are kept, and the app says how many will go before it deletes more than now.
 - **Before an update**, when there is none of the last 24 hours, always, or never. If that backup fails, the site isn't updated, unless you choose to continue without one.
-- **When a site answers with an error**, the app says which one, with its number: a broken plugin or file, no answer from PHP, maintenance, or a request that is too large. It names a firewall only when there is one, and shows PHP's own error if the site does.
+- **When a site answers with an error**, the app says which one, with its number: a broken plugin or file, no answer in time, maintenance, or a request that is too large. It names a firewall only when there is one, and shows PHP's own error if the site does.
 - What is new in a backup is read back from the disk before it is called complete. Each names what isn't in it and why.
 - **Recovery key.** The first backup makes one. Save it outside this computer: if the computer is lost, only that key opens your backups. With it another computer can open the backup folder, and [Restore by hand](https://github.com/joychetry/wp-sites-hq/blob/main/docs/restore-by-hand.md) says how to get a site back without the app.
 - Choose the backup folder, or move it to another disk.
