@@ -11,6 +11,7 @@ use rusqlite::params;
 use serde::Serialize;
 
 use super::keys::BackupKey;
+use super::leave::LeaveOut;
 use super::notes::{self, Level, Note};
 use super::store::{self, List, Res, SiteStore, StoreError};
 use super::{DAY, KEY, Settings, moved, save_settings, select, settings};
@@ -60,6 +61,8 @@ pub struct FoundBackup {
     pub odd_clock: bool,
     pub notes: Vec<Note>,
     #[serde(skip)]
+    leave_out: LeaveOut,
+    #[serde(skip)]
     list: String,
     #[serde(skip)]
     folder: String,
@@ -105,6 +108,7 @@ fn found(list: &List, name: String, dir: &Path, keep: bool, now: i64) -> FoundBa
         keep,
         odd_clock: odd,
         notes,
+        leave_out: list.leave_out.clone(),
         list: name,
         folder: dir.display().to_string(),
         url: tidy(&list.url, 500),
@@ -283,8 +287,8 @@ impl Core {
                 let site = sites.iter().find(|s| s.url == b.url).map(|s| s.id);
                 tx.execute(
                     "INSERT INTO backups (site_id, site_name, site_url, folder, list, why, state, files, tables, rows, bytes, new_bytes,
-                                          started_at, ended_at, notes, keep, odd_clock)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                                          started_at, ended_at, notes, keep, odd_clock, leave_out)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
                      ON CONFLICT (list) DO UPDATE SET folder = excluded.folder, keep = excluded.keep",
                     params![
                         site,
@@ -303,7 +307,8 @@ impl Core {
                         b.ended_at,
                         serde_json::to_string(&b.notes).expect("plain data"),
                         b.keep,
-                        b.odd_clock
+                        b.odd_clock,
+                        serde_json::to_string(&b.leave_out).expect("plain struct")
                     ],
                 )?;
             }

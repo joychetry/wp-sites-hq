@@ -25,6 +25,7 @@ use tokio::sync::watch;
 use zeroize::Zeroizing;
 
 use super::keys::{Kind, hex};
+use super::leave::{LeaveOut, Rules, parent, raw};
 use super::run::{Asking, End, Go, Listing, Start, bytes_text, failed, give_up, rows, wait_for};
 use super::store::{self, FileEntry, List, SiteStore};
 use super::{Backup, Busy, DAY, NEEDS_PLUGIN, moved, new_busy};
@@ -50,6 +51,8 @@ const RESERVE: u64 = 64 * 1024 * 1024;
 const HALF_HOUR: i64 = 1800;
 /// This long before the site ends it by itself the app does, which also cleans up at once.
 const BEFORE_END: i64 = 300;
+/// For so many files that the lists left out the site is asked whether it still has them.
+const ASKED_FOR: usize = 2000;
 /// How long a step the site is still at is waited for.
 const PATIENCE: u32 = if cfg!(test) { 5000 } else { 600 };
 
@@ -157,6 +160,37 @@ impl Ties {
     }
 }
 
+/// What a person's lists left out of a backup, so that a restore of it doesn't bring it back.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LeftOut {
+    pub files: u64,
+    pub bytes: u64,
+    /// Those of them that aren't on the site now, so nothing has them. `None`: not known. The others stay as they are.
+    pub gone: Option<u64>,
+    pub gone_bytes: Option<u64>,
+}
+
+impl LeftOut {
+    fn of(list: &List, now: Option<&Listing>) -> Self {
+        let sum = |all: &[&store::LeftFile]| (all.len() as u64, all.iter().map(|f| f.size).sum());
+        let all: Vec<_> = list.left.iter().collect();
+        let (files, bytes) = sum(&all);
+        let gone = now.map(|now| {
+            let files = now.files.iter().map(|f| (f.root.as_str(), f.path.as_str()));
+            let there: HashSet<_> = files.collect();
+            let gone = |f: &&&store::LeftFile| !there.contains(&(f.root.as_str(), f.path.as_str()));
+            sum(&all.iter().copied().filter(|f| gone(&f)).collect::<Vec<_>>())
+        });
+        Self {
+            files,
+            bytes,
+            gone: gone.map(|g| g.0),
+            gone_bytes: gone.map(|g| g.1),
+        }
+    }
+}
+
 /// What the site got since the switch, which an undo loses.
 #[derive(Debug, Default, Serialize)]
 pub struct UndoLook {
@@ -179,6 +213,8 @@ pub struct RestoreLook {
     pub gained: Option<Gained>,
     /// Who gets the rights of an administrator back. `None`: the backup doesn't say who had them.
     pub returning: Option<Vec<String>>,
+    /// What a person's lists left out of the backup. `None`: nothing.
+    pub left_out: Option<LeftOut>,
     /// Why only the files can be restored, or empty.
     pub files_only: String,
     /// So many sites, if it is a network. Otherwise 0.
@@ -228,6 +264,8 @@ pub struct Restore {
     pub hand: Option<Hand>,
     /// What became of the site's object cache: cleared, nothing (to clear), failed. Empty: not known.
     pub cache: String,
+    /// What the lists left out of the backup, so it wasn't brought back. `None`: nothing, or it isn't known yet.
+    pub left_out: Option<LeftOut>,
     /// The app has to sign in to the site again.
     pub signed_out: bool,
     /// While it runs.
@@ -254,7 +292,7 @@ impl Restore {
 }
 
 const COLUMNS: &str = "r.id, r.backup_id, r.backup_at, r.site_id, s.name, s.url, r.what, r.config, r.work, r.step, r.state, r.address, \
-     r.expires_at, r.started_at, r.switched_at, r.ended_at, r.message, r.well, r.reach, r.waits, r.hand, s.sign_in_again, r.cache";
+     r.expires_at, r.started_at, r.switched_at, r.ended_at, r.message, r.well, r.reach, r.waits, r.hand, s.sign_in_again, r.cache, r.left_out";
 
 fn restore(r: &Row) -> rusqlite::Result<Restore> {
     Ok(Restore {
@@ -281,6 +319,7 @@ fn restore(r: &Row) -> rusqlite::Result<Restore> {
         hand: serde_json::from_str(&r.get::<_, String>(20)?).ok(),
         signed_out: r.get(21)?,
         cache: r.get(22)?,
+        left_out: serde_json::from_str(&r.get::<_, String>(23)?).ok(),
         busy: None,
     })
 }
@@ -439,6 +478,7 @@ impl Core {
             files: list.files.len() as u64,
             tables: list.tables.len() as u64,
             network: hand::network(&list),
+            left_out: (!list.left.is_empty()).then(|| LeftOut::of(&list, None)),
             ..Default::default()
         };
         let asked = match &site {
@@ -452,12 +492,55 @@ impl Core {
         if said.get("gained").is_none() || said.get("ties").is_none() {
             return Err(plain(OLD_PLUGIN));
         }
+        let mut look = look;
+        if let (Some(left), Some(s)) = (&mut look.left_out, &site)
+            && let Some((files, bytes)) = self.left_and_gone(s.id, &list).await
+        {
+            (left.gone, left.gone_bytes) = (Some(files), Some(bytes));
+        }
         Ok(RestoreLook {
             gained: serde_json::from_value(said["gained"].clone()).ok(),
             returning: hand::returning(&list, &said["people"]),
             files_only: Ties::of(&said).text(),
             ..look
         })
+    }
+
+    /// How many of the files the lists left out aren't on the site any more, and their size. `None`: too many to ask for
+    /// each, or the site didn't say. The restore itself finds out.
+    async fn left_and_gone(self: &Arc<Self>, site: i64, list: &List) -> Option<(u64, u64)> {
+        if list.left.len() > ASKED_FOR {
+            return None;
+        }
+        let (_open, stop) = watch::channel(false);
+        let mut ask = Asking::new(self.clone(), super::run::NOBODY, site, stop);
+        ask.quick = true;
+        let (mut files, mut bytes, mut left) = (0, 0, &list.left[..]);
+        while !left.is_empty() {
+            // Nothing of any of them: only whether it is there.
+            let items = left.iter().take(500);
+            let items =
+                items.map(|f| json!({ "root": f.root, "path": f.path, "offset": 0, "length": 0 }));
+            let args = json!({ "items": items.collect::<Vec<_>>() });
+            let (said, _) = ask.call("backup-read-files", |_| args.clone()).await.ok()?;
+            let mut n = 0;
+            for (part, f) in rows(&said["parts"]).zip(left) {
+                if (part["root"].as_str(), part["path"].as_str())
+                    != (Some(&*f.root), Some(&*f.path))
+                {
+                    return None;
+                }
+                if part["error"] == "missing" {
+                    (files, bytes) = (files + 1, bytes + f.size);
+                }
+                n += 1;
+            }
+            if n == 0 {
+                return None;
+            }
+            left = &left[n..];
+        }
+        Some((files, bytes))
     }
 
     /// Restore a backup. `name`: what the person typed, which has to be the site's name. Answers as soon as it is under way.
@@ -750,17 +833,6 @@ struct Line {
     file: usize,
 }
 
-/// A path as the site names it, as bytes: `b64:` ones too.
-fn raw(path: &str) -> Vec<u8> {
-    path.strip_prefix("b64:")
-        .and_then(|b| B64.decode(b).ok())
-        .unwrap_or_else(|| path.as_bytes().to_vec())
-}
-
-fn parent(path: &[u8]) -> &[u8] {
-    &path[..path.iter().rposition(|b| *b == b'/').unwrap_or(0)]
-}
-
 /// Whether one of the folders is this path or above it.
 fn inside(path: &[u8], folders: &HashSet<Vec<u8>>) -> bool {
     let mut p = path;
@@ -814,10 +886,51 @@ enum Config {
     Decided,
 }
 
-/// What has to change so that the site's files are those of the backup, and the files that look the same and have to be
-/// compared. What goes comes first, a folder before what is in it.
-fn plan(list: &List, now: &Listing, config: Config) -> (Vec<Line>, Vec<Line>) {
-    let (mut out, mut look) = (vec![], vec![]);
+/// What the backup's own lists left out of it. A restore doesn't bring that back, so it never takes it from the site either.
+struct Keeps<'a> {
+    rules: Rules,
+    left: HashSet<(&'a str, Vec<u8>)>,
+}
+
+impl<'a> Keeps<'a> {
+    /// `layout`: where the site's folders are today. Null: it can't be asked.
+    fn of(list: &'a List, layout: &Value) -> Self {
+        let left = list.left.iter().map(|f| (f.root.as_str(), raw(&f.path)));
+        Self {
+            rules: Rules::of(&list.leave_out, &[&list.layout, layout], &list.roots),
+            left: left.collect(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.rules.is_empty() && self.left.is_empty()
+    }
+
+    fn keeps(&self, root: &str, path: &[u8]) -> bool {
+        self.rules.why(root, path).is_some()
+            || (!self.left.is_empty() && self.left.contains(&(root, path.to_vec())))
+    }
+
+    /// Whether a folder nobody can look into may have something of it.
+    fn could(&self, root: &str, path: &[u8]) -> bool {
+        let inside = |l: &[u8]| l.starts_with(path) && l.get(path.len()) == Some(&b'/');
+        self.rules.could(root, path) || self.left.iter().any(|(r, l)| *r == root && inside(l))
+    }
+}
+
+/// What a restore does to the files of a site.
+#[derive(Default)]
+struct Plan {
+    lines: Vec<Line>,
+    /// Files that look the same and have to be compared.
+    look: Vec<Line>,
+    /// Why it can't be done without taking away what the lists left out.
+    clash: Option<String>,
+}
+
+/// What has to change so that the site's files are those of the backup. What goes comes first, a folder before what is in it.
+fn plan(list: &List, now: &Listing, config: Config, keeps: &Keeps) -> Plan {
+    let (mut out, mut look, mut clash) = (vec![], vec![], None);
     for root in rows(&list.roots).filter_map(|r| r["id"].as_str()) {
         let line = |kind, path: &str, mode, file| Line {
             kind,
@@ -854,11 +967,43 @@ fn plan(list: &List, now: &Listing, config: Config) -> (Vec<Line>, Vec<Line>) {
             .iter()
             .filter(|p| p.root.as_deref() == Some(root))
             .collect();
-        let left: Vec<Vec<u8>> = odd
-            .iter()
-            .filter(|p| STAYS.contains(&p.why.as_str()))
-            .map(|p| raw(&p.path))
-            .collect();
+        let one = |p: &store::Missing| p.why == "link" || p.why == "not_a_file";
+        // A file, and not a folder nobody can look into.
+        let file = |p: &store::Missing| match p.why.as_str() {
+            "log" => true,
+            "unreadable" => !folders.contains(p.path.as_str()),
+            "cache" => p.path.contains(".ht.object-cache"),
+            _ => one(p),
+        };
+        // Files and links that stay, and folders of which not everything may go.
+        let mut kept: HashSet<Vec<u8>> = HashSet::new();
+        let mut closed: HashSet<Vec<u8>> = HashSet::new();
+        for path in there.keys().filter(|p| !want.contains_key(*p)) {
+            let path = raw(path);
+            if keeps.keeps(root, &path) {
+                kept.insert(path);
+            }
+        }
+        for p in &odd {
+            let path = raw(&p.path);
+            let in_backup = want.contains_key(p.path.as_str()) || wanted.contains(p.path.as_str());
+            if file(p) {
+                if !in_backup && keeps.keeps(root, &path) {
+                    kept.insert(path);
+                }
+            } else if STAYS.contains(&p.why.as_str()) || keeps.could(root, &path) {
+                closed.insert(path);
+            }
+        }
+        let left_out = |p: &&&str| keeps.rules.folder(root, &raw(p)).is_some();
+        closed.extend(folders.iter().filter(left_out).map(|p| raw(p)));
+        let mut above: HashSet<&[u8]> = HashSet::new();
+        for path in kept.iter().chain(&closed) {
+            let mut p = parent(path);
+            while !p.is_empty() && above.insert(p) {
+                p = parent(p);
+            }
+        }
         let known: HashSet<&str> = list
             .missing
             .iter()
@@ -872,16 +1017,25 @@ fn plan(list: &List, now: &Listing, config: Config) -> (Vec<Line>, Vec<Line>) {
             .map(|p| raw(&p.path))
             .collect();
 
+        if clash.is_none() {
+            clash = in_the_way(
+                root,
+                &want,
+                &want_folders,
+                &folders,
+                &odd,
+                &kept,
+                &closed,
+                keeps,
+            );
+        }
+
         // A folder goes at once, unless something in it stays.
         let mut extra: Vec<(&str, Vec<u8>)> = folders
             .iter()
             .filter(|p| !wanted.contains(*p))
             .map(|p| (*p, raw(p)))
-            .filter(|(_, p)| {
-                !left
-                    .iter()
-                    .any(|l| l.len() > p.len() && l.starts_with(p) && l[p.len()] == b'/')
-            })
+            .filter(|(_, p)| !above.contains(p.as_slice()) && !closed.contains(p))
             .collect();
         extra.sort_by(|a, b| a.1.cmp(&b.1));
         let gone: HashSet<Vec<u8>> = extra.iter().map(|(_, p)| p.clone()).collect();
@@ -892,14 +1046,15 @@ fn plan(list: &List, now: &Listing, config: Config) -> (Vec<Line>, Vec<Line>) {
         }
         let odd_names = odd
             .iter()
-            .filter(|p| p.why == "link" || p.why == "not_a_file")
+            .filter(|p| one(p))
             .map(|p| p.path.as_str())
             .filter(|p| !known.contains(p) && !wanted.contains(p));
         let mut names: Vec<&str> = there.keys().copied().chain(odd_names).collect();
         names.sort_unstable();
         for p in names {
             let stays = p == NEVER || (p == CONFIG && config != Config::Decided);
-            if !want.contains_key(p) && !stays && !inside(&raw(p), &gone) {
+            let at = raw(p);
+            if !want.contains_key(p) && !stays && !inside(&at, &gone) && !kept.contains(&at) {
                 out.push(line("gone", p, 0, 0));
             }
         }
@@ -937,7 +1092,130 @@ fn plan(list: &List, now: &Listing, config: Config) -> (Vec<Line>, Vec<Line>) {
             }
         }
     }
-    (out, look)
+    Plan {
+        lines: out,
+        look,
+        clash,
+    }
+}
+
+/// Whether the backup has something where the site has what the lists left out, in one sentence for the person.
+#[allow(clippy::too_many_arguments)]
+fn in_the_way(
+    root: &str,
+    want: &HashMap<&str, (usize, &FileEntry)>,
+    want_folders: &[&store::FolderEntry],
+    folders: &HashSet<&str>,
+    odd: &[&store::Missing],
+    kept: &HashSet<Vec<u8>>,
+    closed: &HashSet<Vec<u8>>,
+    keeps: &Keeps,
+) -> Option<String> {
+    let say = |path: &[u8]| shown(root, path);
+    let files: HashSet<Vec<u8>> = want.keys().map(|p| raw(p)).collect();
+    // A folder where the backup has a file.
+    let inside = |path: &Vec<u8>| {
+        let mut p = path.as_slice();
+        while !p.is_empty() {
+            if files.contains(p) {
+                return Some(p.to_vec());
+            }
+            p = parent(p);
+        }
+        None
+    };
+    let mut all: Vec<_> = kept.iter().chain(closed).collect();
+    all.sort();
+    if let Some((file, path)) = all.iter().find_map(|p| Some((inside(p)?, *p))) {
+        return Some(format!(
+            "{} is a file in the backup and a folder on the site now, and something in it isn't in the backup and has to stay: {}. Move or rename that folder on the server, then restore again.",
+            say(&file),
+            say(path)
+        ));
+    }
+    // A file or a link where the backup has a folder.
+    let mut need: HashSet<Vec<u8>> = HashSet::new();
+    for path in want_folders.iter().map(|f| raw(&f.path)) {
+        need.insert(path);
+    }
+    for path in &files {
+        let mut p = parent(path);
+        while !p.is_empty() && need.insert(p.to_vec()) {
+            p = parent(p);
+        }
+    }
+    if let Some(path) = all
+        .iter()
+        .find(|p| kept.contains(**p) && need.contains(**p))
+    {
+        return Some(format!(
+            "{} is a folder in the backup and a file on the site now, and your lists leave such files out of backups. Move or rename that file on the server, then restore again.",
+            say(path)
+        ));
+    }
+    // It would be replaced, and the site doesn't say what is in it.
+    let hidden = odd.iter().find(|p| {
+        let path = raw(&p.path);
+        need.contains(&path)
+            && !folders.contains(p.path.as_str())
+            && keeps.could(root, &path)
+            && (p.why == "link" || p.why == "not_a_file" || p.path.starts_with("wp-content/"))
+    })?;
+    let path = say(&raw(&hidden.path));
+    Some(match hidden.why.as_str() {
+        "link" | "not_a_file" => format!(
+            "{path} is a folder in the backup and a link on the site now. There may be files behind it that your lists left out of the backup. Move or rename the link on the server, then restore again."
+        ),
+        _ => format!(
+            "The site doesn't say any more what is in the folder {path}, which the backup has. There may be files in it that your lists left out of the backup. Move or rename it on the server, then restore again."
+        ),
+    })
+}
+
+/// A path as a person knows it.
+fn shown(root: &str, path: &[u8]) -> String {
+    let path = super::leave::seen(root, path);
+    super::notes::readable(&String::from_utf8_lossy(&path))
+}
+
+/// Change a plan of which everything is sent already, so that what goes is what goes by a newer one. Its lines keep their
+/// numbers, because what was sent has them. `Some`: it can't be, and why.
+fn spare(plan: &mut Vec<Line>, new: &[Line], now: &Listing) -> Option<String> {
+    let mut gone: HashMap<&str, HashSet<Vec<u8>>> = HashMap::new();
+    for l in new.iter().filter(|l| l.kind == "gone") {
+        gone.entry(&l.root).or_default().insert(raw(&l.path));
+    }
+    let files: HashSet<_> = (now.files.iter().map(|f| (f.root.as_str(), &*f.path)))
+        .chain((now.problems.iter()).filter_map(|p| Some((p.root.as_deref()?, &*p.path))))
+        .collect();
+    let modes: HashMap<_, _> = (now
+        .folders
+        .iter()
+        .map(|f| ((f.root.as_str(), &*f.path), f.mode)))
+    .collect();
+    let mut stays: HashMap<String, HashSet<Vec<u8>>> = HashMap::new();
+    for l in plan.iter_mut().filter(|l| l.kind == "gone") {
+        let path = raw(&l.path);
+        let goes = gone.get(l.root.as_str());
+        if goes.is_some_and(|g| inside(&path, g)) {
+            continue;
+        }
+        let at = (l.root.as_str(), l.path.as_str());
+        if let Some(mode) = modes.get(&at) {
+            // A folder where one is: nothing happens to it.
+            (l.kind, l.mode) = ("dir", *mode);
+            stays.entry(l.root.clone()).or_default().insert(path);
+        } else if files.contains(&at) {
+            return Some(format!(
+                "{} changed on the site while the restore was sent, and it has to stay now. Restore again.",
+                shown(&l.root, &path)
+            ));
+        }
+    }
+    let more = new.iter().filter(|l| l.kind == "gone");
+    let more = more.filter(|l| (stays.get(&l.root)).is_some_and(|s| inside(&raw(&l.path), s)));
+    plan.extend(more.cloned());
+    None
 }
 
 /// The parts of a file as the backup has them: where, how long, and the hash.
@@ -1270,6 +1548,7 @@ impl Run {
                 _ => return self.lost_by_hand().await,
             }
         }
+        let again = self.row.step == "switch" && self.not_begun().await?;
         let end = match self.row.step.as_str() {
             "undo" => self.back().await,
             "keep" => self.clean("keep", "kept").await,
@@ -1281,6 +1560,7 @@ impl Run {
                 };
                 self.clean("discard", end).await
             }
+            "switch" if again => self.forward().await,
             "switch" => self.switch().await,
             "check" => self.check().await,
             _ => self.forward().await,
@@ -1567,6 +1847,9 @@ impl Run {
         if !tables.is_empty() {
             self.load(&list, &mut from).await?;
         }
+        if files {
+            self.look_again(&list, &start, &mut plan).await?;
+        }
         let mut lines = vec![];
         for l in &plan {
             let mut line = json!({ "k": l.kind, "r": l.root, "p": l.path });
@@ -1670,7 +1953,18 @@ impl Run {
     /// The whole plan, after comparing what looks the same.
     async fn compare(&mut self, list: &List, start: &Start) -> Go<Vec<Line>> {
         let now = self.listing(&start.roots).await?;
-        let (mut plan, look) = plan(list, &now, self.config());
+        let keeps = Keeps::of(list, &start.said["layout"]);
+        let Plan {
+            lines: mut plan,
+            look,
+            clash,
+        } = plan(list, &now, self.config(), &keeps);
+        if self.row.what != "database" {
+            if let Some(m) = clash {
+                return Err(End::Refused(m));
+            }
+            self.not_back(list, &now)?;
+        }
         let mut asked = vec![];
         for (i, l) in look.iter().enumerate() {
             let f = &list.files[l.file];
@@ -1689,6 +1983,31 @@ impl Run {
                 .map(|(_, l)| l),
         );
         Ok(plan)
+    }
+
+    /// Sending can take hours, and what goes as a whole takes along what somebody put there meanwhile. So the site is listed
+    /// once more right before the switch, and a folder with something in it now that the lists left out stays after all.
+    async fn look_again(&mut self, list: &List, start: &Start, plan: &mut Vec<Line>) -> Go<()> {
+        let keeps = Keeps::of(list, &start.said["layout"]);
+        if keeps.is_empty() || !plan.iter().any(|l| l.kind == "gone") {
+            return Ok(());
+        }
+        self.step("compare", 0)?;
+        let now = self.listing(&start.roots).await?;
+        let new = self::plan(list, &now, self.config(), &keeps);
+        match new.clash.or_else(|| spare(plan, &new.lines, &now)) {
+            Some(m) => Err(End::Refused(m)),
+            None => Ok(()),
+        }
+    }
+
+    /// Written down with the restore: what it doesn't bring back.
+    fn not_back(&mut self, list: &List, now: &Listing) -> Go<()> {
+        if list.left.is_empty() {
+            return Ok(());
+        }
+        let said = serde_json::to_string(&LeftOut::of(list, Some(now))).expect("plain struct");
+        Ok(self.save("left_out = ?2", &said)?)
     }
 
     /// Which of these are on the site as the backup has them: all parts of the same number.
@@ -2023,6 +2342,24 @@ impl Run {
         Err(End::Killed)
     }
 
+    /// It stopped right before the site did the first of it, maybe long ago: what goes has to be looked at again.
+    async fn not_begun(&mut self) -> Go<bool> {
+        let b = self.row.backup_id.map(|id| self.core().backup_row(id));
+        let lists = b
+            .transpose()?
+            .is_some_and(|b| b.leave_out != LeaveOut::default());
+        // Once it is switched the rules that came in may shut the file, so it isn't asked.
+        if self.row.what == "database" || self.row.switched_at.is_some() || !lists {
+            return Ok(false);
+        }
+        self.ready = true;
+        let said = self.sure(json!({ "do": "state" })).await?;
+        if !self.ready {
+            return self.ran_out().await;
+        }
+        Ok(said["phase"] == "0")
+    }
+
     async fn switch(&mut self) -> Go<()> {
         self.on_its_way();
         self.step("switch", 0)?;
@@ -2337,9 +2674,11 @@ mod tests {
         let mut now = Listing::default();
         (now.files, now.folders, now.problems) = (files, folders, problems.collect());
         let config = if config { Config::Asked } else { Config::Stays };
-        let (out, look) = plan(&list, &now, config);
+        let Plan { lines, look, clash } =
+            plan(&list, &now, config, &Keeps::of(&list, &Value::Null));
+        assert_eq!(clash, None);
         let look: Vec<_> = look.into_iter().map(|l| l.path).collect();
-        let out = out.iter().map(|l| format!("{} {}", l.kind, l.path));
+        let out = lines.iter().map(|l| format!("{} {}", l.kind, l.path));
         (out.collect(), look.join(" "))
     }
 
@@ -2409,7 +2748,8 @@ mod tests {
         };
         let mut now = Listing::default();
         now.problems.clone_from(&list.missing);
-        assert_eq!(plan(&list, &now, Config::Stays), (vec![], vec![]));
+        let plan = plan(&list, &now, Config::Stays, &Keeps::of(&list, &Value::Null));
+        assert!(plan.lines.is_empty() && plan.look.is_empty());
     }
 
     #[test]
@@ -2419,6 +2759,461 @@ mod tests {
         let (out, look) = planned(&had, &["wp-content/"], &odd, false);
         assert_eq!(out, ["swap wp-content/x", "file wp-content/x/a.php"]);
         assert_eq!(look, "");
+    }
+
+    fn listed(files: &[&str], odd: &[(&str, &str)]) -> Listing {
+        let mut now = Listing::default();
+        (now.files, now.folders) = files_of(files);
+        now.problems = (odd.iter())
+            .map(|(path, why)| store::Missing {
+                root: Some("abspath".into()),
+                path: (*path).into(),
+                why: (*why).into(),
+                ..Default::default()
+            })
+            .collect();
+        now
+    }
+
+    /// A backup that left out .zip files, and x/old/film.mov by a name in its list alone. The plan, or why there is none.
+    fn with_lists(
+        had: &[&str],
+        there: &[&str],
+        odd: &[(&str, &str)],
+    ) -> Result<Vec<String>, String> {
+        let (files, folders) = files_of(had);
+        let list = List {
+            roots: json!([{ "id": "abspath" }]),
+            leave_out: LeaveOut {
+                types: vec![".zip".into()],
+                folders: vec![],
+            },
+            left: vec![store::LeftFile {
+                root: "abspath".into(),
+                path: "x/old/film.mov".into(),
+                size: 9,
+            }],
+            files,
+            folders,
+            ..Default::default()
+        };
+        let keeps = Keeps::of(&list, &Value::Null);
+        let p = plan(&list, &listed(there, odd), Config::Stays, &keeps);
+        let lines = p.lines.iter().map(|l| format!("{} {}", l.kind, l.path));
+        p.clash.map_or(Ok(lines.collect()), Err)
+    }
+
+    #[test]
+    fn a_folder_goes_but_for_what_the_lists_left_out() {
+        let there = [
+            "x/",
+            "x/a.php",
+            "x/old/",
+            "x/old/film.mov",
+            "x/old/evil.php",
+            "x/no/",
+            "x/no/b.php",
+            "y/",
+            "y/deep/",
+            "y/deep/NEW.ZIP",
+            "y/c.php",
+            "z/",
+            "z/d.php",
+            "top.zip",
+            "f.zip.php",
+        ];
+        let out = with_lists(&[], &there, &[]).unwrap();
+        let want = [
+            "gone x/no",
+            "gone z",
+            "gone f.zip.php",
+            "gone x/a.php",
+            "gone x/old/evil.php",
+            "gone y/c.php",
+        ];
+        assert_eq!(out, want);
+        // One in the backup comes back, whatever the lists of today say of it.
+        let out = with_lists(&["x/", "x/in.zip:3"], &["x/", "x/in.zip:4"], &[]).unwrap();
+        assert_eq!(out, ["file x/in.zip"]);
+        // Folders nobody can look into, and links by their name.
+        let odd = [
+            ("y/node_modules", "node_modules"),
+            ("z/a.zip", "link"),
+            ("w/b", "link"),
+            ("v/error.log", "log"),
+        ];
+        let out = with_lists(&[], &["y/", "z/", "w/", "v/"], &odd).unwrap();
+        assert_eq!(out, ["gone v", "gone w"]);
+    }
+
+    #[test]
+    fn what_cant_be_restored_without_taking_what_was_left_out_is_said_before() {
+        let no = |had: &[&str], there: &[&str], odd: &[(&str, &str)]| {
+            with_lists(had, there, odd).unwrap_err()
+        };
+        let said = no(&["a"], &["a/", "a/deep/", "a/deep/b.zip"], &[]);
+        assert!(
+            said.starts_with("wp-content/abspath/a is a file in the backup")
+                && said.contains("stay: wp-content/abspath/a/deep/b.zip."),
+            "{said}"
+        );
+        let said = no(&["b.zip/", "b.zip/c.php"], &["b.zip"], &[]);
+        assert!(
+            said.starts_with("wp-content/abspath/b.zip is a folder in the backup and a file"),
+            "{said}"
+        );
+        // Also when the backup doesn't name the folder.
+        assert!(no(&["b.zip/c.php"], &["b.zip"], &[]).contains("a file on the site"));
+        assert!(no(&["b.zip/"], &[], &[("b.zip", "link")]).contains("a link on the site"));
+        assert!(no(&["c/"], &[], &[("c", "link")]).contains("a link on the site"));
+        let said = no(
+            &["wp-content/", "wp-content/c/"],
+            &["wp-content/"],
+            &[("wp-content/c", "other_site")],
+        );
+        assert!(
+            said.contains("in the folder wp-content/abspath/wp-content/c,"),
+            "{said}"
+        );
+        assert!(
+            no(&["d"], &[], &[("d", "node_modules")])
+                .contains("has to stay: wp-content/abspath/d.")
+        );
+        // These are files, so nothing is in them.
+        let odd = [
+            ("e.php", "unreadable"),
+            ("debug.log", "log"),
+            ("wp-content/.ht.object-cache.sqlite", "cache"),
+        ];
+        let had = [
+            "e.php",
+            "debug.log",
+            "wp-content/",
+            "wp-content/.ht.object-cache.sqlite",
+        ];
+        assert!(with_lists(&had, &["wp-content/"], &odd).is_ok());
+        // Without what stays there is nothing in the way.
+        assert_eq!(
+            with_lists(&["a"], &["a/", "a/b.php"], &[]).unwrap(),
+            ["gone a", "file a"]
+        );
+    }
+
+    /// A site as the disk has it. Under a folder that the site doesn't look into is what only the disk knows.
+    #[derive(Clone, PartialEq, Eq, Debug)]
+    enum Node {
+        File(u32),
+        Dir,
+        Link,
+        /// What the site says of it.
+        Hidden(&'static str),
+    }
+    type Tree = std::collections::BTreeMap<Vec<u8>, Node>;
+
+    struct Dice(u64);
+    impl Dice {
+        fn roll(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % n as u64) as usize
+        }
+
+        fn one<T: Copy>(&mut self, of: &[T]) -> T {
+            of[self.roll(of.len())]
+        }
+    }
+
+    fn cut(tree: &mut Tree, path: &[u8]) {
+        let below = [path, b"/"].concat();
+        tree.retain(|p, _| p != path && !p.starts_with(&below));
+    }
+
+    /// Put something somewhere, over whatever is in its way.
+    fn grow(tree: &mut Tree, dice: &mut Dice, n: usize, now: bool) {
+        const DIRS: [&[u8]; 5] = [b"wp-content", b"a", b"b", b"x.zip", b"\xe9"];
+        const FILES: [&[u8]; 6] = [b"f.php", b"y.zip", b"Z.ZIP", b"a", b"\xe9.zip", b"x.zip"];
+        for _ in 0..n {
+            let mut path = vec![];
+            for _ in 0..dice.roll(4) {
+                path = [
+                    &path[..],
+                    if path.is_empty() { b"" } else { b"/" },
+                    dice.one(&DIRS),
+                ]
+                .concat();
+                if !matches!(tree.get(&path), Some(Node::Dir)) {
+                    cut(tree, &path);
+                    tree.insert(path.clone(), Node::Dir);
+                }
+            }
+            let mut end = [&path[..], if path.is_empty() { b"" } else { b"/" }].concat();
+            let odd = now && dice.roll(8) == 0;
+            end.extend(if odd {
+                dice.one(&DIRS)
+            } else {
+                dice.one(&FILES)
+            });
+            cut(tree, &end);
+            if !odd {
+                tree.insert(end, Node::File(dice.0 as u32));
+                continue;
+            }
+            let why = dice.one(&["link", "cache", "node_modules", "other_site", "unreadable"]);
+            if why == "link" {
+                tree.insert(end, Node::Link);
+                continue;
+            }
+            for name in ["h.zip", "h.php", "a"] {
+                tree.insert([&end[..], b"/", name.as_bytes()].concat(), Node::File(1));
+            }
+            tree.insert(end, Node::Hidden(why));
+        }
+    }
+
+    fn name(path: &[u8]) -> String {
+        match std::str::from_utf8(path) {
+            Ok(p) => p.into(),
+            Err(_) => format!("b64:{}", B64.encode(path)),
+        }
+    }
+
+    fn hidden(tree: &Tree, path: &[u8]) -> Option<&'static str> {
+        let mut p = parent(path);
+        while !p.is_empty() {
+            if let Some(Node::Hidden(why)) = tree.get(p) {
+                return Some(why);
+            }
+            p = parent(p);
+        }
+        None
+    }
+
+    fn seen_by_site(tree: &Tree) -> Listing {
+        let mut out = Listing::default();
+        for (path, node) in tree.iter().filter(|(p, _)| hidden(tree, p).is_none()) {
+            let (root, path) = ("wordpress".to_owned(), name(path));
+            let folder = store::FolderEntry {
+                root: root.clone(),
+                path: path.clone(),
+                mode: 0o755,
+            };
+            let mut odd = |why: &str| {
+                out.problems.push(store::Missing {
+                    root: Some(root.clone()),
+                    path: path.clone(),
+                    why: why.into(),
+                    ..Default::default()
+                });
+            };
+            match node {
+                Node::File(n) => out.files.push(FileEntry {
+                    root,
+                    path,
+                    size: u64::from(*n),
+                    mode: 0o644,
+                    ..Default::default()
+                }),
+                Node::Dir => out.folders.push(folder),
+                Node::Link => odd("link"),
+                Node::Hidden(why) => {
+                    odd(why);
+                    if *why == "unreadable" {
+                        out.folders.push(folder);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// As the restore file on the site does it.
+    fn done(mut tree: Tree, list: &List, lines: &[Line]) -> Tree {
+        let mut gone = HashSet::new();
+        for l in lines {
+            let path = raw(&l.path);
+            assert!(
+                l.kind == "gone" || !inside(parent(&path), &gone),
+                "the site refuses {l:?}"
+            );
+            match l.kind {
+                "dir" if matches!(tree.get(&path), Some(Node::Dir | Node::Hidden(_))) => {}
+                kind => {
+                    cut(&mut tree, &path);
+                    gone.remove(&path);
+                    match kind {
+                        "gone" => _ = gone.insert(path),
+                        "file" => _ = tree.insert(path, Node::File(list.files[l.file].size as u32)),
+                        _ => _ = tree.insert(path, Node::Dir),
+                    }
+                }
+            }
+        }
+        tree
+    }
+
+    fn a_backup(tree: &Tree, dice: &mut Dice) -> List {
+        let mut some = |of: &[&str]| -> Vec<String> {
+            let picked = of.iter().filter(|_| dice.roll(3) == 0);
+            picked.map(|s| (*s).to_owned()).collect()
+        };
+        let leave_out = LeaveOut {
+            folders: some(&[
+                "a",
+                "a/b",
+                "b/a",
+                "wp-content/a",
+                "wp-content/b/a",
+                "b64:6Q==",
+            ]),
+            types: some(&[".zip", ".zip"]),
+        };
+        let mut list = List {
+            roots: json!([{ "id": "wordpress" }]),
+            leave_out,
+            ..Default::default()
+        };
+        let rules = Rules::of(&list.leave_out, &[&Value::Null], &list.roots);
+        let all = seen_by_site(tree);
+        for f in all.files {
+            match rules.why("wordpress", &raw(&f.path)) {
+                Some(_) => list.left.push(store::LeftFile {
+                    root: f.root,
+                    path: f.path,
+                    size: f.size,
+                }),
+                None => list.files.push(f),
+            }
+        }
+        let folders = all.folders.into_iter();
+        list.folders = folders
+            .filter(|f| rules.folder("wordpress", &raw(&f.path)).is_none())
+            .collect();
+        // What an app that sealed another reason in it said.
+        if dice.roll(4) == 0 {
+            list.leave_out = LeaveOut::default();
+        }
+        list
+    }
+
+    /// Everything on the site that isn't in the backup and that its lists leave out.
+    fn precious(tree: &Tree, list: &List) -> Vec<(Vec<u8>, Node)> {
+        let keeps = Keeps::of(list, &Value::Null);
+        let had: HashSet<Vec<u8>> = list.files.iter().map(|f| raw(&f.path)).collect();
+        let all = tree.iter().filter(|(p, n)| {
+            let kind = matches!(n, Node::File(_) | Node::Link);
+            kind && !had.contains(*p) && keeps.keeps("wordpress", p)
+        });
+        all.map(|(p, n)| (p.clone(), n.clone())).collect()
+    }
+
+    fn all_there(after: &Tree, of: &[(Vec<u8>, Node)]) -> bool {
+        of.iter().all(|(p, n)| after.get(p) == Some(n))
+    }
+
+    #[test]
+    fn no_restore_takes_or_replaces_what_the_lists_left_out() {
+        let (mut refused, mut kept, mut freed) = (0, 0, 0);
+        for seed in 1..=6000 {
+            let dice = &mut Dice(0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(seed));
+            let mut site = Tree::new();
+            grow(&mut site, dice, 12, false);
+            let list = a_backup(&site, dice);
+            if dice.roll(3) == 0 {
+                site.clear();
+            }
+            grow(&mut site, dice, 8, true);
+            let keeps = Keeps::of(&list, &Value::Null);
+            let now = seen_by_site(&site);
+            let p = plan(&list, &now, Config::Asked, &keeps);
+            let mut lines = p.lines;
+            lines.extend(p.look);
+            let before = precious(&site, &list);
+            let after = done(site.clone(), &list, &lines);
+            if let Some(m) = p.clash {
+                refused += 1;
+                // Not for nothing: it would have taken something, or could have.
+                let odd = now.problems.iter().any(|p| {
+                    let path = raw(&p.path);
+                    keeps.could("wordpress", &path) || p.why == "other_site"
+                });
+                assert!(odd || !all_there(&after, &before), "{seed}: {m}");
+                continue;
+            }
+            assert!(
+                all_there(&after, &before),
+                "{seed}: {:?} {lines:?}",
+                list.leave_out
+            );
+            for f in &list.files {
+                assert_eq!(
+                    after.get(&raw(&f.path)),
+                    Some(&Node::File(f.size as u32)),
+                    "{seed}: {}",
+                    f.path
+                );
+            }
+            // And everything else that isn't in the backup goes, as ever.
+            let had: HashSet<Vec<u8>> = list.files.iter().map(|f| raw(&f.path)).collect();
+            for (path, node) in &after {
+                let may = !matches!(node, Node::File(_) | Node::Link)
+                    || had.contains(path)
+                    || keeps.keeps("wordpress", path)
+                    || hidden(&after, path).is_some();
+                assert!(may, "{seed}: {} is still there", name(path));
+            }
+            kept += before.len();
+            freed += lines.iter().filter(|l| l.kind == "gone").count();
+        }
+        assert!(
+            refused > 100 && kept > 5000 && freed > 5000,
+            "{refused} {kept} {freed}"
+        );
+    }
+
+    #[test]
+    fn what_came_while_a_restore_was_sent_is_spared_too() {
+        let (mut changed, mut refused) = (0, 0);
+        for seed in 1..=6000 {
+            let dice = &mut Dice(0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(seed));
+            let mut site = Tree::new();
+            grow(&mut site, dice, 8, false);
+            let list = a_backup(&site, dice);
+            site.clear();
+            grow(&mut site, dice, 8, false);
+            let keeps = Keeps::of(&list, &Value::Null);
+            let now = seen_by_site(&site);
+            let first = plan(&list, &now, Config::Asked, &keeps);
+            if first.clash.is_some() || !first.lines.iter().any(|l| l.kind == "gone") {
+                continue;
+            }
+            let mut lines = first.lines;
+            lines.extend(first.look);
+            let sent = lines.clone();
+            // An upload, or a backup plugin at its work.
+            grow(&mut site, dice, 2, true);
+            let now = seen_by_site(&site);
+            let new = plan(&list, &now, Config::Asked, &keeps);
+            if new
+                .clash
+                .or_else(|| spare(&mut lines, &new.lines, &now))
+                .is_some()
+            {
+                refused += 1;
+                continue;
+            }
+            for (was, is) in sent.iter().zip(&lines) {
+                assert!(
+                    was == is || (was.kind == "gone" && is.kind == "dir"),
+                    "{seed}"
+                );
+            }
+            let before = precious(&site, &list);
+            let after = done(site.clone(), &list, &lines);
+            assert!(all_there(&after, &before), "{seed}: {lines:?}");
+            changed += usize::from(!all_there(&done(site, &list, &sent), &before));
+        }
+        assert!(changed > 50 && refused < 1500, "{changed} {refused}");
     }
 
     #[test]

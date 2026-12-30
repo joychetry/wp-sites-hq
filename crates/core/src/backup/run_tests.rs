@@ -123,7 +123,7 @@ impl Setup {
     }
 
     /// The next backup is stopped at the `n`th question for rows, and each question takes the site so many `seconds`.
-    fn stop_at(&self, core: &Arc<Core>, n: usize, seconds: i64) {
+    pub(super) fn stop_at(&self, core: &Arc<Core>, n: usize, seconds: i64) {
         let (c, site) = (Arc::downgrade(core), self.id);
         self.before(move |f, tool, _| {
             if tool == "backup-read-rows" {
@@ -184,7 +184,7 @@ pub(super) type Contents = (
     BTreeMap<String, (String, String, u64)>,
 );
 
-fn list_of(core: &Core, b: &Backup) -> (SiteStore, List) {
+pub(super) fn list_of(core: &Core, b: &Backup) -> (SiteStore, List) {
     let store = core.open_store(b).unwrap();
     let list = store.read_list(&b.list).unwrap();
     (store, list)

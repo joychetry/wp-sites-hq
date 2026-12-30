@@ -488,6 +488,7 @@ async fn an_upgraded_folder_goes_on_working() {
             "deliveries",
             "backups",
             "backup_plans",
+            "backup_leave_out",
             "report_schedules",
             "report_runs",
             "pictures",
@@ -498,6 +499,10 @@ async fn an_upgraded_folder_goes_on_working() {
                 .unwrap();
             assert_eq!(n, 0, "{table} of {version}");
         }
+
+        // From now on backups leave out .zip files, also here, and no folder.
+        let lists = core.backups().unwrap().leave_out;
+        assert_eq!((lists.types, lists.folders), (vec![".zip".into()], vec![]));
 
         // The plan that waited still waits, and runs once a person confirms it. The old one stays too old.
         let waiting = core.waiting_plans().unwrap();

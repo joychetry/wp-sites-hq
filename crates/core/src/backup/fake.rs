@@ -57,6 +57,8 @@ type Before = Box<dyn FnMut(&mut Site, &str, &Value) -> Trick + Send>;
 pub struct Site {
     pub files: BTreeMap<String, File>,
     pub tables: Vec<(String, Table)>,
+    /// Folders it lists besides the two it always has.
+    pub folders: Vec<&'static str>,
     pub left_out: Vec<Value>,
     pub problems: Vec<Value>,
     pub chunk: usize,
@@ -117,6 +119,7 @@ impl Default for Site {
         let mut s = Self {
             files: BTreeMap::new(),
             tables: vec![],
+            folders: vec![],
             left_out: vec![
                 json!({ "what": "folder", "root": "wordpress", "path": "wp-content/cache", "why": "cache" }),
             ],
@@ -291,9 +294,15 @@ impl Site {
         }
         let next = left.peek().map(|_| files.last().unwrap()["path"].clone());
         let first = after.is_empty();
+        let mut folders = vec![
+            json!({ "path": "wp-content", "mode": 493 }),
+            json!({ "path": "nothing in it", "mode": 448 }),
+        ];
+        let more = self.folders.iter();
+        folders.extend(more.map(|f| json!({ "path": f, "mode": 493 })));
         json!({
             "files": files, "next": next, "time": self.now,
-            "folders": if first { json!([{ "path": "wp-content", "mode": 493 }, { "path": "nothing in it", "mode": 448 }]) } else { json!([]) },
+            "folders": if first { json!(folders) } else { json!([]) },
             "problems": if first { json!(self.problems) } else { json!([]) },
         })
     }
@@ -872,26 +881,16 @@ impl Site {
         }
         for (i, l) in lines.iter().enumerate() {
             let path = l["p"].as_str().unwrap();
-            match l["k"].as_str().unwrap() {
-                "gone" => {
-                    self.files
-                        .retain(|p, _| p != path && !p.starts_with(&format!("{path}/")));
-                }
-                "file" => {
-                    let (data, mtime) = (
-                        work.parts[&(i + 1).to_string()].clone(),
-                        l["m"].as_i64().unwrap(),
-                    );
-                    self.files.insert(
-                        path.into(),
-                        File {
-                            data,
-                            mtime,
-                            ctime: self.now,
-                        },
-                    );
-                }
-                _ => {}
+            let kind = l["k"].as_str().unwrap();
+            // As on a disk: whatever is there goes with all that is in it. Only a folder where one is changes nothing.
+            let below = format!("{path}/");
+            self.files
+                .retain(|p, _| p != path && !(kind != "dir" && p.starts_with(&below)));
+            if kind == "file" {
+                let data = work.parts[&(i + 1).to_string()].clone();
+                let (mtime, ctime) = (l["m"].as_i64().unwrap(), self.now);
+                let file = File { data, mtime, ctime };
+                self.files.insert(path.into(), file);
             }
         }
         (work.half, work.phase, work.since) = (false, 'S', self.now);

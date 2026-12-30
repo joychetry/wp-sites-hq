@@ -21,10 +21,11 @@ use tokio::sync::watch;
 
 use super::guess::{self, Cost, Left, Still, Took, Work};
 use super::keys::{BackupKey, Kind};
+use super::leave::{BigFolder, LeaveOut, Left as LeftOut, Rules, raw};
 use super::notes::{self, Level, Note};
 use super::store::{
-    self, FileEntry, FolderEntry, List, Missing, PIECE, Record, SiteStore, StoreError, TableEntry,
-    Writer,
+    self, FileEntry, FolderEntry, LeftFile, List, Missing, PIECE, Record, SiteStore, StoreError,
+    TableEntry, Writer,
 };
 use super::{READ_ALL_EVERY, select};
 use crate::Core;
@@ -492,6 +493,33 @@ impl Listing {
         }
     }
 
+    /// Take out what the lists leave out, and say what that was. Of a folder on them only a problem with the folder itself
+    /// is still worth a word: that it is a link, for instance.
+    fn sift(&mut self, rules: &Rules) -> Vec<LeftFile> {
+        if rules.is_empty() {
+            return vec![];
+        }
+        let mut left = vec![];
+        self.files.retain(|f| {
+            let out = rules.why(&f.root, &raw(&f.path)).is_some();
+            if out {
+                left.push(LeftFile {
+                    root: f.root.clone(),
+                    path: f.path.clone(),
+                    size: f.size,
+                });
+            }
+            !out
+        });
+        let out = |root: &str, path: &[u8]| rules.folder(root, path).is_some();
+        self.folders.retain(|f| !out(&f.root, &raw(&f.path)));
+        self.problems.retain(|p| {
+            let (root, path) = (p.root.as_deref().unwrap_or_default(), raw(&p.path));
+            path.is_empty() || !out(root, super::leave::parent(&path))
+        });
+        left
+    }
+
     /// Changed so lately that its times can't show another change.
     fn fresh(&self, ctime: i64) -> bool {
         ctime >= self.since - 1
@@ -500,6 +528,7 @@ impl Listing {
 
 /// What a look before a backup found. The backup reads by it what it would by a list of its own: what changed, came or
 /// went since then is in the second list, which every backup makes at its end and which alone says what is in it.
+#[derive(Clone)]
 pub(super) struct Listed {
     pub(super) site_id: i64,
     /// Where and as whom it was asked.
@@ -509,6 +538,9 @@ pub(super) struct Listed {
     list: Arc<Listing>,
     seconds: f64,
     at: i64,
+    /// What the site said of itself, and how long its answers took: with these a look for other lists asks nothing.
+    start: Start,
+    pace: Pace,
 }
 
 impl Listed {
@@ -535,6 +567,16 @@ pub struct Look {
     pub big: bool,
     pub left_out: Vec<Note>,
     pub free: Option<u64>,
+    /// The lists that count for this backup, and what they leave out.
+    pub leave_out: LeaveOut,
+    pub left: LeftOut,
+    /// It goes on with one that isn't finished, so with the lists that one was begun with, whatever they are now.
+    pub goes_on: bool,
+    /// The largest folders that are in it and don't have to be.
+    pub biggest: Vec<BigFolder>,
+    /// How many `.zip` files are in the site's uploads, and how large they are, on the lists or not.
+    pub zips: u64,
+    pub zip_bytes: u64,
 }
 
 impl Core {
@@ -546,70 +588,151 @@ impl Core {
         }
         let stop = self.begin_look(site_id);
         let mut ask = Asking::new(self.clone(), NOBODY, site_id, stop);
+        let (lists, _) = self.lists_for(site_id)?;
         let look = async {
             let start = Start::ask(&mut ask).await?;
             let began = Instant::now();
             let list = Arc::new(ask.list(&start.roots).await?);
             let seconds = began.elapsed().as_secs_f64();
             ask.go()?;
-            *self.backups.listed.lock().unwrap() = Some(Listed {
+            let mut found = Listed {
                 site_id,
                 url: site.url.clone(),
                 oauth: site.oauth.clone(),
                 roots: start.roots.clone(),
-                list: list.clone(),
+                list,
                 seconds,
                 at: self.now(),
-            });
-            let guess = ask.guess(&start, &list, seconds).await?;
-            Go::Ok((start, list, guess))
+                start,
+                pace: Pace::default(),
+            };
+            // A backup that is started now can use what there is so far.
+            *self.backups.listed.lock().unwrap() = Some(found.clone());
+            found.pace = ask.pace(&found, &lists).await?;
+            let mut kept = self.backups.listed.lock().unwrap();
+            if let Some(l) = kept.as_mut().filter(|l| Arc::ptr_eq(&l.list, &found.list)) {
+                l.pace = found.pace;
+            }
+            Go::Ok(found)
         }
         .await;
-        let (start, list, (least, most, speed)) = look.map_err(|e| match e {
+        let found = look.map_err(|e| match e {
             End::Failed(m) => plain(m),
             _ => plain("Stopped."),
         })?;
-        let bytes = list.files.iter().map(|f| f.size).sum::<u64>() + start.bytes();
-        let mut out = list.problems.clone();
-        out.extend(start.left_out);
+        self.look_of(&found)
+    }
+
+    /// The same look with the lists as they are now, from what it found a moment ago. The site isn't asked anything.
+    pub fn look_again(&self, site_id: i64) -> Result<Look, SiteError> {
+        let site = self.site(site_id)?;
+        let found = self.backups.listed.lock().unwrap().clone();
+        let found = found.filter(|l| l.site_id == site_id && l.pace.done);
+        match found.filter(|l| l.fits(&site, &l.roots, self.now())) {
+            Some(l) => self.look_of(&l),
+            None => Err(plain("That look at the site is too old. Look at it again.")),
+        }
+    }
+
+    /// What the next backup of a site leaves out, and whether it goes on with one that has its own.
+    fn lists_for(&self, site_id: i64) -> Result<(LeaveOut, bool), SiteError> {
         let (root, _) = self.backup_root()?;
+        Ok(match self.unfinished(site_id, &root)? {
+            Some(b) => (b.leave_out, true),
+            None => (self.db(|c| super::lists_of(c, site_id))?, false),
+        })
+    }
+
+    fn look_of(&self, found: &Listed) -> Result<Look, SiteError> {
+        let (lists, goes_on) = self.lists_for(found.site_id)?;
+        let start = &found.start;
+        let rules = start.rules(&lists);
+        let (mut left, mut have) = (vec![], vec![]);
+        for f in &found.list.files {
+            let of = (&*f.root, &*f.path, f.size);
+            match rules.why(&f.root, &raw(&f.path)) {
+                Some(_) => left.push(of),
+                None => have.push(of),
+            }
+        }
+        let bytes = have.iter().map(|f| f.2).sum::<u64>() + start.bytes();
+        let mut out = found.list.problems.clone();
+        out.extend(start.left_out.iter().cloned());
+        let (least, most) = found.range(&rules);
+        let (root, _) = self.backup_root()?;
+        let all = left.iter().chain(&have).copied();
+        let zips = Rules::zips(all, &start.said["layout"], &start.said["roots"]);
         Ok(Look {
-            files: list.files.len() as u64,
+            files: have.len() as u64,
             bytes,
             tables: start.tables.len() as u64,
             least,
             most,
-            slow: speed < 100_000.0 && bytes > PIECE as u64,
+            slow: found.pace.speed < 100_000.0 && bytes > PIECE as u64,
             big: bytes > 20 * 1024 * 1024 * 1024,
             left_out: notes::grouped(&out),
             free: store::free(if root.exists() { &root } else { &self.home }),
+            left: rules.count(left.into_iter()),
+            biggest: rules.biggest(have.into_iter()),
+            leave_out: lists,
+            goes_on,
+            zips: zips.files,
+            zip_bytes: zips.bytes,
         })
     }
 }
 
-impl Asking {
-    /// The fewest and the most seconds a first backup may take, and the bytes a second of the site's quickest answer.
-    /// Asks four things at the most: next to nothing, many small files, few large ones, and rows.
-    async fn guess(&mut self, start: &Start, list: &Listing, listing: f64) -> Go<(u64, u64, f64)> {
-        let want: VecDeque<Want> = list.files.iter().map(|f| Want::new(f.clone(), 0)).collect();
-        let mut work = Work {
+/// How quick a site is, by a few of its answers.
+#[derive(Default, Clone, Copy)]
+struct Pace {
+    cost: Cost,
+    /// Seconds for a byte of rows.
+    row: f64,
+    /// Bytes a second of its quickest answer.
+    speed: f64,
+    /// So much is asked for at once.
+    size: u64,
+    /// Every answer was a good one.
+    steady: bool,
+    done: bool,
+}
+
+impl Listed {
+    /// The files a first backup reads.
+    fn want(&self, rules: &Rules) -> VecDeque<Want> {
+        let files = self.list.files.iter();
+        let files = files.filter(|f| rules.why(&f.root, &raw(&f.path)).is_none());
+        files.map(|f| Want::new(f.clone(), 0)).collect()
+    }
+
+    /// The fewest and the most seconds a first backup may take.
+    fn range(&self, rules: &Rules) -> (u64, u64) {
+        let (want, rows) = (self.want(rules), self.start.bytes() as f64);
+        let work = Work {
             files: want.len() as f64,
             bytes: want.iter().map(Want::left).sum::<u64>() as f64,
-            rows: start.bytes() as f64,
-            row_answers: (start.bytes() as f64 / self.size as f64).ceil(),
+            rows,
+            row_answers: (rows / self.pace.size.max(1) as f64).ceil(),
             // The backup takes over the list of this look, and makes another at its end.
-            listing,
-            limit: start.said["limits"]["seconds"].as_f64().unwrap_or(0.0),
-            ..Default::default()
+            listing: self.seconds,
+            limit: self.start.said["limits"]["seconds"].as_f64().unwrap_or(0.0),
+            answers: requests(want, self.pace.size.max(1)).0,
         };
-        let (answers, small, large) = requests(want, self.size);
-        work.answers = answers;
-        let tiny = list.files.iter().min_by_key(|f| f.size).map(|f| {
+        guess::range(&work, &self.pace.cost, self.pace.row, self.pace.steady)
+    }
+}
+
+impl Asking {
+    /// Asks four things at the most: next to nothing, many small files, few large ones, and rows.
+    async fn pace(&mut self, found: &Listed, lists: &LeaveOut) -> Go<Pace> {
+        let want = found.want(&found.start.rules(lists));
+        let tiny = want.iter().map(|w| &w.f).min_by_key(|f| f.size).map(|f| {
             json!({ "items": [{ "root": f.root, "path": f.path, "offset": 0, "length": f.size.min(self.size) }] })
         });
+        let (_, small, large) = requests(want, self.size);
         // A site without files has no such answer: a list takes at least one.
         let mut least = Took {
-            seconds: listing,
+            seconds: found.seconds,
             ..Default::default()
         };
         if let Some(tiny) = tiny {
@@ -622,7 +745,7 @@ impl Asking {
             }
         }
         let cost = Cost::of(least, each[0], each[1]);
-        let biggest = start.tables.iter().max_by_key(|t| t["bytes"].as_u64());
+        let biggest = (found.start.tables.iter()).max_by_key(|t| t["bytes"].as_u64());
         let row = match biggest {
             Some(t) => {
                 let ask =
@@ -632,8 +755,14 @@ impl Asking {
             }
             None => 0.0,
         };
-        let (least, most) = guess::range(&work, &cost, row, self.bad == 0);
-        Ok((least, most, each[1].bytes / each[1].seconds))
+        Ok(Pace {
+            cost,
+            row,
+            speed: each[1].bytes / each[1].seconds,
+            size: self.size,
+            steady: self.bad == 0,
+            done: true,
+        })
     }
 
     /// One answer, for the time it takes.
@@ -653,6 +782,7 @@ impl Asking {
 }
 
 /// The site's `backup-start`.
+#[derive(Clone)]
 pub(super) struct Start {
     pub(super) said: Value,
     pub(super) roots: Vec<String>,
@@ -690,6 +820,10 @@ impl Start {
                 .collect(),
             said,
         })
+    }
+
+    fn rules(&self, lists: &LeaveOut) -> Rules {
+        Rules::of(lists, &[&self.said["layout"]], &self.said["roots"])
     }
 
     fn bytes(&self) -> u64 {
@@ -1010,7 +1144,9 @@ impl Run {
                 Arc::new(list)
             }
         };
-        let want = self.wanted(&mut w, &first)?;
+        let lists = core.backup_row(id)?.leave_out;
+        let rules = start.rules(&lists);
+        let want = self.wanted(&mut w, &first, &rules)?;
         self.room_for(&w, &want, &start)?;
         let bytes = want.iter().map(Want::left).sum::<u64>() + start.bytes();
         self.step("files", bytes);
@@ -1028,10 +1164,11 @@ impl Run {
         self.read_tables(&mut w, &start).await?;
         // The database names files that came while it was read.
         self.step("again", 0);
-        let second = self.ask.list(&start.roots).await?;
+        let mut second = self.ask.list(&start.roots).await?;
+        let left = second.sift(&rules);
         // The site's own clock, which only ever keeps this app from deleting something.
         let odd = (second.since - core.now()).abs() > super::DAY;
-        let want = self.wanted(&mut w, &second)?;
+        let want = self.wanted(&mut w, &second, &rules)?;
         self.done = 0;
         let bytes = want.iter().map(Want::left).sum();
         self.step("again", bytes);
@@ -1047,13 +1184,17 @@ impl Run {
 
         let mut list = self.list(&w, &site, start, second);
         list.odd_clock = odd;
+        (list.leave_out, list.left) = (lists, left);
         self.finish(w, list, id).await
     }
 
-    /// The files that aren't here yet as they are on the site.
-    fn wanted(&self, w: &mut Writer, l: &Listing) -> Go<VecDeque<Want>> {
+    /// The files that aren't here yet as they are on the site, but for those that stay out.
+    fn wanted(&self, w: &mut Writer, l: &Listing, rules: &Rules) -> Go<VecDeque<Want>> {
         let mut want = VecDeque::new();
         for f in &l.files {
+            if rules.why(&f.root, &raw(&f.path)).is_some() {
+                continue;
+            }
             if !w.unchanged(f).map_err(|e| self.broke(e))? {
                 want.push_back(Want::new(f.clone(), w.begun(f)));
             }
