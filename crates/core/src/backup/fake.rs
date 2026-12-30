@@ -600,7 +600,10 @@ impl Site {
             }
             let chosen = self.work.as_ref().unwrap().chosen.clone();
             let typed = chosen.as_ref().is_some_and(|c| c.0 == "typed");
-            let needs = !matches!(what, "put" | "compare" | "files" | "state" | "good");
+            let needs = !matches!(
+                what,
+                "put" | "compare" | "files" | "state" | "good" | "settle" | "clear"
+            );
             if needs && typed && ask["typed"].is_null()
                 || matches!(what, "look" | "tables") && chosen.is_none()
             {

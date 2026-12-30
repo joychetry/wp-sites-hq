@@ -556,9 +556,13 @@ async fn a_typed_password_is_only_in_memory_and_goes_with_every_request() {
     t.is(&t.bad, "undone");
     t.s.fake(|f| {
         assert!(f.bodies.len() > 20);
+        // Not with those that run code of the site: it could read it there.
+        let bare = |b: &str| b.contains("\"settle\"") || b.contains("\"clear\"");
+        assert_eq!(f.bodies.iter().filter(|b| bare(b)).count(), 3);
         for b in f.bodies.iter().filter(|b| !b.contains("\"open\"")) {
-            assert!(
+            assert_eq!(
                 b.contains("\"DB_PASSWORD\":\"right\""),
+                !bare(b),
                 "{}",
                 &b[..b.len().min(200)]
             );

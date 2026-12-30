@@ -1411,8 +1411,10 @@ impl Run {
     }
 
     fn written(&self, body: &Value) -> String {
+        // These run code of the site, which could read what comes with them.
+        let bare = body["do"] == "settle" || body["do"] == "clear";
         match self.typed() {
-            Some(t) if body["typed"].is_null() => {
+            Some(t) if body["typed"].is_null() && !bare => {
                 with(body.clone(), json!({ "typed": t })).to_string()
             }
             _ => body.to_string(),
