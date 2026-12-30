@@ -185,5 +185,12 @@ check 'an emptied site: it answers' "$(code "$SITE/")" 200
 hand keep; state 'an emptied site, kept' kept
 check 'nothing of the restores is left' "$(leftover)" ''
 
+# --- The plugins are somewhere else now, with a link in their place. Last, because PHP remembers where a folder was
+echo x >"$CONTENT/plugins/proof/demo.zip"; mv "$CONTENT/plugins" "$PROOF_DIR/elsewhere"; ln -s "$PROOF_DIR/elsewhere" "$CONTENT/plugins"
+restore start files
+check 'plugins that were moved are said, and nothing is done' "$(said .state) $(said .message)" '~wp-content/plugins is in another place on the server now than in the backup'
+check 'and what was left out is still on the site' "$(cat "$CONTENT/plugins/proof/demo.zip") $(leftover)" 'x '
+rm "$CONTENT/plugins"; mv "$PROOF_DIR/elsewhere" "$CONTENT/plugins"
+
 app remove "$SITE" >/dev/null 2>&1
 rs_clean; rm -rf "${U:?}"/{old,shop,w-*} "${CONTENT:?}/plugins/proof" "${CONTENT:?}/plugins/after"; backup_done
