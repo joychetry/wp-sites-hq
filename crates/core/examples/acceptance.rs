@@ -84,6 +84,10 @@
 //!   back-up <url> [folder]  back the site up, or go on with a stopped one, into that folder;
 //!                       prints what the app says of it, the time and the memory it needed
 //!   check-backup <url>  read the newest backup back
+//!   leave-out <all|url> [lists JSON | null]   what backups leave out, of every site or of one; null: it has none of its own
+//!   look <url> [lists JSON]  what a backup would have and leave out; then the same with other lists of its own, without
+//!                       asking the site
+//!   left-out <url> <file>  the first names of what the newest backup left out, and all of them in that file
 //!   recovery-key <file> write the recovery key to a new file only this user can read
 //!   plan-backups <url> <hour> <days>  back it up every day at that hour, and keep those of so many days
 //!   run-schedule <url>  what the app does every 30 seconds, once; prints the backup it made, or that none was due.
@@ -122,6 +126,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use monks_core::backup::leave::LeaveOut;
 use monks_core::fleet::{Action, Change, Job};
 use monks_core::oauth::Tokens;
 use monks_core::rules::Rule;
@@ -307,6 +312,38 @@ async fn main() -> Res<()> {
             let began = std::time::Instant::now();
             core.check_backup(newest)?;
             wait_for_backup(&core, newest, began).await
+        }
+        "leave-out" => {
+            let lists = args
+                .get(2)
+                .map(|l| serde_json::from_str::<Option<LeaveOut>>(l));
+            let lists = lists.transpose()?;
+            let kept = match (arg(1)?, lists) {
+                ("all", None) => core.backups()?.leave_out,
+                ("all", Some(l)) => core.set_leave_out(&l.unwrap_or_default())?,
+                (url, l) => {
+                    let id = site_id(&core, local(url)?)?;
+                    core.set_leave_out_of(id, l.ok_or("which lists?")?.as_ref())?
+                }
+            };
+            println!("{}", json!(kept));
+            Ok(())
+        }
+        "look" => {
+            let id = site_id(&core, local(arg(1)?)?)?;
+            println!("{}", json!(core.look_at_backup(id).await?));
+            if let Some(lists) = args.get(2) {
+                core.set_leave_out_of(id, Some(&serde_json::from_str(lists)?))?;
+                println!("{}", json!(core.look_again(id)?));
+            }
+            Ok(())
+        }
+        "left-out" => {
+            let id = site_id(&core, local(arg(1)?)?)?;
+            let newest = *core.backup_ids(id)?.first().ok_or("no backup")?;
+            core.save_left_out(newest, Path::new(arg(2)?))?;
+            println!("{}", json!(core.left_out_of_backup(newest, 0)?));
+            Ok(())
         }
         "restore" if arg(2)? == "by-hand" => by_hand(&core, &home, &args).await,
         "restore" => {
@@ -1611,7 +1648,7 @@ async fn by_hand(core: &Arc<Core>, home: &Path, args: &[String]) -> Res<()> {
             let look = json!(core.look_at_restore(b.id).await?);
             println!(
                 "{}",
-                json!({ "by_hand": look["by_hand"], "reason": look["reason"], "network": look["network"] })
+                json!({ "by_hand": look["by_hand"], "reason": look["reason"], "network": look["network"], "left_out": look["left_out"] })
             );
             let what = serde_json::from_value(json!(what))?;
             core.start_restore_by_hand(b.id, what, false, &b.site_name)

@@ -609,6 +609,12 @@ async fn a_restore_that_would_take_what_was_left_out_changes_nothing() {
     }
     t.is(&bad, "refused");
     t.nothing_left();
+    t.s.fake(|f| {
+        assert!(
+            f.knocks.iter().all(|k| k != "put"),
+            "said before anything is sent"
+        )
+    });
     // It has nothing to do with the database.
     let id = t
         .core
