@@ -107,6 +107,9 @@ Honest limits of a desktop app, and of this first beta:
   seconds for requests that are still running, such as an import. One that takes longer can write old settings
   or users into the object cache afterwards. The WP Sites HQ plugin clears it once more
   five minutes later. Without the plugin, clear it yourself if something old shows.
+  It can also write old lists into the database that is in use by then: which plugins are active,
+  roles, scheduled tasks. Clearing a cache doesn't mend that. Start a restore only when no
+  import or update is running on the site, and look at its plugins afterwards.
 - **Undo doesn't put back everything.** What changed after a restore and wasn't part of it,
   such as a plugin that was updated since, stays as it is. The app names it first.
 - **Backups run only while this computer is on** and WP Sites HQ is open or in the tray.
