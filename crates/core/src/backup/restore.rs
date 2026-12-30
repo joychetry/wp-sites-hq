@@ -1168,6 +1168,14 @@ fn plan(list: &List, now: &Listing, config: Config, keeps: &Keeps) -> Plan {
     }
 }
 
+/// WordPress' own folders. Nobody keeps anything there, and whoever breaks in likes to hide one.
+fn is_wordpress(root: &str, path: &[u8]) -> bool {
+    root == "wordpress"
+        && [&b"wp-admin/"[..], b"wp-includes/"]
+            .iter()
+            .any(|p| path.starts_with(p))
+}
+
 /// Whether the backup has something where the site has what the lists left out, in one sentence for the person.
 #[allow(clippy::too_many_arguments)]
 fn in_the_way(
@@ -1228,7 +1236,7 @@ fn in_the_way(
         need.contains(&path)
             && !folders.contains(p.path.as_str())
             && keeps.could(root, &path)
-            && (p.why == "link" || p.why == "not_a_file" || p.path.starts_with("wp-content/"))
+            && (p.why == "link" || p.why == "not_a_file" || !is_wordpress(root, &path))
     })?;
     let path = say(&raw(&hidden.path));
     Some(match hidden.why.as_str() {
@@ -3094,6 +3102,10 @@ mod tests {
             said.contains("in the folder wp-content/abspath/wp-content/c,"),
             "{said}"
         );
+        // Anywhere, but for what is WordPress' own.
+        let old = [("old", "other_site")];
+        assert!(no(&["old/"], &[], &old).contains("in the folder wp-content/abspath/old,"));
+        assert!(is_wordpress("wordpress", b"wp-admin/old") && !is_wordpress("wordpress", b"old"));
         assert!(
             no(&["d"], &[], &[("d", "node_modules")])
                 .contains("has to stay: wp-content/abspath/d.")
