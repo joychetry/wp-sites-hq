@@ -689,7 +689,12 @@ async fn guarded() -> Shop {
     t
 }
 
-const OPEN: [&str; 2] = ["wp-content/plugins/new/byte", "wp-content/plugins/new/evil"];
+/// The first one is in the backup, without a guard, and got .zip files since.
+const OPEN: [&str; 3] = [
+    "wp-content/plugins",
+    "wp-content/plugins/new/byte",
+    "wp-content/plugins/new/evil",
+];
 
 #[tokio::test(flavor = "multi_thread")]
 async fn what_only_refuses_everybody_stays_with_what_the_lists_left_out() {

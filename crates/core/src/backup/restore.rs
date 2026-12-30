@@ -978,13 +978,17 @@ struct Plan {
     /// Of `lines`: what may be there only to refuse everybody (see `shut`), in a folder that isn't in the backup and stays
     /// because of what the lists left out. With its size.
     guards: Vec<(Line, u64)>,
+    /// Folders that lose what may keep visitors out because the backup, which has the folder, doesn't have it, although
+    /// something came since that the lists leave out. Root and path.
+    open: Vec<(String, Vec<u8>)>,
     /// Why it can't be done without taking away what the lists left out.
     clash: Option<String>,
 }
 
 /// What has to change so that the site's files are those of the backup. What goes comes first, a folder before what is in it.
 fn plan(list: &List, now: &Listing, config: Config, keeps: &Keeps) -> Plan {
-    let (mut out, mut look, mut guards, mut clash) = (vec![], vec![], vec![], None);
+    let (mut out, mut look, mut guards, mut open, mut clash) =
+        (vec![], vec![], vec![], vec![], None);
     for root in rows(&list.roots).filter_map(|r| r["id"].as_str()) {
         let line = |kind, path: &str, mode, file| Line {
             kind,
@@ -1056,6 +1060,8 @@ fn plan(list: &List, now: &Listing, config: Config, keeps: &Keeps) -> Plan {
             kept.iter()
                 .chain(closed.iter().filter(|p| keeps.could(root, p))),
         );
+        let new = |p: &&Vec<u8>| !keeps.left.contains(&(root, (*p).clone()));
+        let came = self::above(kept.iter().filter(new));
         // Also one that the backup only has files in.
         let ours: Vec<Vec<u8>> = (want_folders.iter().map(|f| raw(&f.path)))
             .chain(want.keys().map(|p| parent(&raw(p)).to_vec()))
@@ -1124,6 +1130,9 @@ fn plan(list: &List, now: &Listing, config: Config, keeps: &Keeps) -> Plan {
                 {
                     guards.push((line("gone", p, 0, 0), size));
                 }
+                if came.contains(folder) && ours.contains(folder) && shut::keeps_out(name(&at)) {
+                    open.push((root.into(), folder.to_vec()));
+                }
             }
         }
         for f in &want_folders {
@@ -1164,6 +1173,7 @@ fn plan(list: &List, now: &Listing, config: Config, keeps: &Keeps) -> Plan {
         lines: out,
         look,
         guards,
+        open,
         clash,
     }
 }
@@ -2035,6 +2045,7 @@ impl Run {
             lines: mut plan,
             look,
             guards,
+            open,
             clash,
         } = plan(list, &now, self.config(), &keeps);
         let mut guarded = false;
@@ -2044,7 +2055,7 @@ impl Run {
             }
             self.not_back(list, &now)?;
             guarded = !guards.is_empty();
-            self.guard(&mut plan, guards).await?;
+            self.guard(&mut plan, guards, open).await?;
         }
         let mut asked = vec![];
         for (i, l) in look.iter().enumerate() {
@@ -2067,8 +2078,13 @@ impl Run {
     }
 
     /// What does nothing but refuse everybody stays: it is taken out of the plan. Only by its content, which the site
-    /// compares; without a clear yes it goes. Those that go are returned, and their folders are written down.
-    async fn guard(&mut self, plan: &mut Vec<Line>, guards: Vec<(Line, u64)>) -> Go<Vec<Line>> {
+    /// compares; without a clear yes it goes. Those that go are returned, and their folders are written down with `open`.
+    async fn guard(
+        &mut self,
+        plan: &mut Vec<Line>,
+        guards: Vec<(Line, u64)>,
+        open: Vec<(String, Vec<u8>)>,
+    ) -> Go<Vec<Line>> {
         let (mut asked, mut of) = (vec![], vec![]);
         for (n, (l, size)) in guards.iter().enumerate() {
             for sum in shut::known(name(&raw(&l.path)), *size).unwrap_or_default() {
@@ -2095,6 +2111,7 @@ impl Run {
         let mut open: Vec<_> = (goes.iter().map(|l| (&l.root, raw(&l.path))))
             .filter(|(_, path)| shut::keeps_out(name(path)))
             .map(|(root, path)| shown(root, parent(&path)))
+            .chain(open.iter().map(|(root, folder)| shown(root, folder)))
             .collect();
         open.sort();
         open.dedup();
@@ -2122,7 +2139,7 @@ impl Run {
         if let Some(m) = new.clash {
             return Err(End::Refused(m));
         }
-        let goes = self.guard(&mut new.lines, new.guards).await?;
+        let goes = self.guard(&mut new.lines, new.guards, new.open).await?;
         if let Some(m) = spare(plan, &new.lines, &now) {
             return Err(End::Refused(m));
         }
