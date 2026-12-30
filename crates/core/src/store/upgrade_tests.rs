@@ -369,8 +369,9 @@ async fn an_upgraded_folder_goes_on_working() {
             };
             opts.feeds.vulnerabilities = "http://127.0.0.1:9".into();
             opts.feeds.rdap = "http://127.0.0.1:9".into();
-            // The background work of the core before lets go of the folder within a moment.
-            for _ in 0..500 {
+            // The background work of the core before still holds the folder while it asks addresses where nobody
+            // listens. Windows takes seconds to refuse each. In the app the process ends, and the lock with it.
+            for _ in 0..3000 {
                 match Core::start(home.path(), opts.clone()).await {
                     Err(CoreError::Lock(_)) => tokio::time::sleep(Duration::from_millis(20)).await,
                     r => return r.unwrap(),
