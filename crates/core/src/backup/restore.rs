@@ -173,23 +173,24 @@ pub struct LeftOut {
 }
 
 impl LeftOut {
-    fn of(list: &List, now: Option<&Listing>) -> Self {
-        let sum = |all: &[&store::LeftFile]| (all.len() as u64, all.iter().map(|f| f.size).sum());
-        let all: Vec<_> = list.left.iter().collect();
-        let (files, bytes) = sum(&all);
-        let gone = now.map(|now| {
-            let files = now.files.iter().map(|f| (f.root.as_str(), f.path.as_str()));
-            let there: HashSet<_> = files.collect();
-            let gone = |f: &&&store::LeftFile| !there.contains(&(f.root.as_str(), f.path.as_str()));
-            sum(&all.iter().copied().filter(|f| gone(&f)).collect::<Vec<_>>())
-        });
+    /// `gone`: the places in the list of those that aren't on the site, when that is known.
+    fn of(list: &List, gone: Option<&[usize]>) -> Self {
         Self {
-            files,
-            bytes,
-            gone: gone.map(|g| g.0),
-            gone_bytes: gone.map(|g| g.1),
+            files: list.left.len() as u64,
+            bytes: list.left.iter().map(|f| f.size).sum(),
+            gone: gone.map(|g| g.len() as u64),
+            gone_bytes: gone.map(|g| g.iter().map(|&i| list.left[i].size).sum()),
         }
     }
+}
+
+/// Which of the files the lists left out aren't in this listing of the site.
+fn gone_of(list: &List, now: &Listing) -> Vec<usize> {
+    let files = now.files.iter().map(|f| (f.root.as_str(), f.path.as_str()));
+    let there: HashSet<_> = files.collect();
+    let all = list.left.iter().enumerate();
+    let gone = all.filter(|(_, f)| !there.contains(&(f.root.as_str(), f.path.as_str())));
+    gone.map(|(i, _)| i).collect()
 }
 
 /// What the site got since the switch, which an undo loses.
@@ -504,9 +505,10 @@ impl Core {
         }
         let mut look = look;
         if let (Some(left), Some(s)) = (&mut look.left_out, &site)
-            && let Some((files, bytes)) = self.left_and_gone(s.id, &list).await
+            && let Some(gone) = self.left_and_gone(s.id, &list).await
         {
-            (left.gone, left.gone_bytes) = (Some(files), Some(bytes));
+            self.note_gone(b.id, &gone)?;
+            *left = LeftOut::of(&list, Some(&gone));
         }
         Ok(RestoreLook {
             gained: serde_json::from_value(said["gained"].clone()).ok(),
@@ -516,17 +518,18 @@ impl Core {
         })
     }
 
-    /// How many of the files the lists left out aren't on the site any more, and their size. `None`: too many to ask for
+    /// Which of the files the lists left out aren't on the site any more. `None`: too many to ask for
     /// each, or the site didn't say. The restore itself finds out.
-    async fn left_and_gone(self: &Arc<Self>, site: i64, list: &List) -> Option<(u64, u64)> {
+    async fn left_and_gone(self: &Arc<Self>, site: i64, list: &List) -> Option<Vec<usize>> {
         if list.left.len() > ASKED_FOR {
             return None;
         }
         let (_open, stop) = watch::channel(false);
         let mut ask = Asking::new(self.clone(), super::run::NOBODY, site, stop);
         ask.quick = true;
-        let (mut files, mut bytes, mut left) = (0, 0, &list.left[..]);
-        while !left.is_empty() {
+        let (mut gone, mut at) = (vec![], 0);
+        while at < list.left.len() {
+            let left = &list.left[at..];
             // Nothing of any of them: only whether it is there.
             let items = left.iter().take(500);
             let items =
@@ -541,16 +544,28 @@ impl Core {
                     return None;
                 }
                 if part["error"] == "missing" {
-                    (files, bytes) = (files + 1, bytes + f.size);
+                    gone.push(at + n);
                 }
                 n += 1;
             }
             if n == 0 {
                 return None;
             }
-            left = &left[n..];
+            at += n;
         }
-        Some((files, bytes))
+        Some(gone)
+    }
+
+    /// Kept, so that their names can be read. What was counted before doesn't matter any more.
+    fn note_gone(&self, backup: i64, gone: &[usize]) -> Result<(), SiteError> {
+        let gone = serde_json::to_string(gone).expect("numbers");
+        self.db(|c| {
+            c.execute(
+                "INSERT OR REPLACE INTO backup_gone (backup_id, files) SELECT id, ?2 FROM backups WHERE id = ?1",
+                params![backup, gone],
+            )
+        })?;
+        Ok(())
     }
 
     /// Restore a backup. `name`: what the person typed, which has to be the site's name. Answers as soon as it is under way.
@@ -2108,7 +2123,10 @@ impl Run {
         if list.left.is_empty() {
             return Ok(());
         }
-        let said = serde_json::to_string(&LeftOut::of(list, Some(now))).expect("plain struct");
+        let gone = gone_of(list, now);
+        self.core()
+            .note_gone(self.row.backup_id.unwrap_or(0), &gone)?;
+        let said = serde_json::to_string(&LeftOut::of(list, Some(&gone))).expect("plain struct");
         Ok(self.save("left_out = ?2", &said)?)
     }
 

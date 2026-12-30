@@ -916,7 +916,11 @@ impl Run {
                 Err(End::Failed(_) | End::Refused(_)) => None,
                 now => Some(now?),
             };
-            look.left_out = Some(LeftOut::of(&list, now.as_ref()));
+            let gone = now.map(|now| gone_of(&list, &now));
+            if let Some(gone) = &gone {
+                self.core().note_gone(b.id, gone)?;
+            }
+            look.left_out = Some(LeftOut::of(&list, gone.as_deref()));
         }
         look.database = chosen;
         Ok(look)

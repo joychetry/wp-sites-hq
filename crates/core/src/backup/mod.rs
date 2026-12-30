@@ -31,7 +31,7 @@ pub mod store;
 #[cfg(test)]
 mod store_tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -916,10 +916,34 @@ impl Core {
         Ok(lists)
     }
 
-    /// The files that lists left out of a backup, a page of them, as a person knows them.
-    pub fn left_out_of_backup(&self, id: i64, from: usize) -> Result<LeftPage, SiteError> {
+    /// The files that lists left out of a backup. `gone`: only those that weren't on the site when a restore last counted.
+    fn left_files(&self, id: i64, gone: bool) -> Result<Vec<store::LeftFile>, SiteError> {
         let b = self.backup_row(id)?;
         let left = self.open_store(&b)?.read_list(&b.list)?.left;
+        if !gone {
+            return Ok(left);
+        }
+        let sql = "SELECT files FROM backup_gone WHERE backup_id = ?1";
+        let places: Option<String> =
+            self.db(|c| c.query_row(sql, [id], |r| r.get(0)).optional())?;
+        let places: HashSet<usize> = places
+            .and_then(|p| serde_json::from_str(&p).ok())
+            .ok_or_else(|| plain("It isn't known which of them are missing."))?;
+        let left = left.into_iter().enumerate();
+        Ok(left
+            .filter(|(i, _)| places.contains(i))
+            .map(|(_, f)| f)
+            .collect())
+    }
+
+    /// A page of them, as a person knows them.
+    pub fn left_out_of_backup(
+        &self,
+        id: i64,
+        from: usize,
+        gone: bool,
+    ) -> Result<LeftPage, SiteError> {
+        let left = self.left_files(id, gone)?;
         let page = left.iter().skip(from).take(LEFT_PAGE);
         let page = page.map(|f| LeftName {
             path: f.seen(),
@@ -932,9 +956,8 @@ impl Core {
     }
 
     /// All of them, one in each line, in a file the person chose.
-    pub fn save_left_out(&self, id: i64, file: &Path) -> Result<(), SiteError> {
-        let b = self.backup_row(id)?;
-        let left = self.open_store(&b)?.read_list(&b.list)?.left;
+    pub fn save_left_out(&self, id: i64, gone: bool, file: &Path) -> Result<(), SiteError> {
+        let left = self.left_files(id, gone)?;
         let lines = left.iter();
         let lines = lines.map(|f| format!("{} ({})\n", f.seen(), run::bytes_text(f.size)));
         std::fs::write(file, lines.collect::<String>())

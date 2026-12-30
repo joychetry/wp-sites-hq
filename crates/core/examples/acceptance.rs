@@ -341,8 +341,8 @@ async fn main() -> Res<()> {
         "left-out" => {
             let id = site_id(&core, local(arg(1)?)?)?;
             let newest = *core.backup_ids(id)?.first().ok_or("no backup")?;
-            core.save_left_out(newest, Path::new(arg(2)?))?;
-            println!("{}", json!(core.left_out_of_backup(newest, 0)?));
+            core.save_left_out(newest, false, Path::new(arg(2)?))?;
+            println!("{}", json!(core.left_out_of_backup(newest, 0, false)?));
             Ok(())
         }
         "restore" if arg(2)? == "by-hand" => by_hand(&core, &home, &args).await,

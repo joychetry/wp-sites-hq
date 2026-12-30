@@ -380,7 +380,7 @@ async fn a_backup_stopped_by_an_older_app_goes_on_without_lists() {
     // As the app before this one left it.
     let c = Connection::open(crate::paths::database(s.home.path())).unwrap();
     c.execute_batch(
-        "DROP TABLE backup_leave_out; DROP TABLE backup_zip_hints; ALTER TABLE backups DROP COLUMN leave_out; ALTER TABLE restores DROP COLUMN left_out; ALTER TABLE restores DROP COLUMN open_folders;
+        "DROP TABLE backup_leave_out; DROP TABLE backup_zip_hints; DROP TABLE backup_gone; ALTER TABLE backups DROP COLUMN leave_out; ALTER TABLE restores DROP COLUMN left_out; ALTER TABLE restores DROP COLUMN open_folders;
          UPDATE settings SET value = json_remove(value, '$.leave_out') WHERE key = 'backups'; PRAGMA user_version = 26;",
     )
     .unwrap();
@@ -563,6 +563,8 @@ async fn by_hand_too_and_on_an_emptied_site() {
         ..LEFT
     };
     assert_eq!(look.left_out, Some(all.clone()));
+    let gone = t.core.left_out_of_backup(t.backup, 0, true).unwrap();
+    assert_eq!(gone.total as u64, LEFT.files);
     h.agree_to(look).await;
     h.done(Core::keep_restore).await;
     assert_eq!(
@@ -777,7 +779,7 @@ async fn a_restore_that_would_take_what_was_left_out_changes_nothing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_names_of_what_was_left_out_can_be_read_and_saved() {
     let t = shop().await;
-    let page = t.core.left_out_of_backup(t.backup, 0).unwrap();
+    let page = t.core.left_out_of_backup(t.backup, 0, false).unwrap();
     let names: Vec<_> = page
         .files
         .iter()
@@ -788,18 +790,41 @@ async fn the_names_of_what_was_left_out_can_be_read_and_saved() {
         names.contains(&("wp-content/uploads/export.zip", 5000))
             && names.contains(&("caf\u{fffd}.zip", 7))
     );
-    let rest = t.core.left_out_of_backup(t.backup, 5).unwrap();
+    let rest = t.core.left_out_of_backup(t.backup, 5, false).unwrap();
     assert_eq!((rest.total, rest.files.len()), (6, 1));
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("names.txt");
-    t.core.save_left_out(t.backup, &file).unwrap();
+    t.core.save_left_out(t.backup, false, &file).unwrap();
     let text = std::fs::read_to_string(&file).unwrap();
     assert_eq!(text.lines().count(), 6);
     assert!(
         text.contains("wp-content/uploads/export.zip (4.9 KB)\n"),
         "{text}"
     );
-    assert!(t.core.save_left_out(t.backup, folder.path()).is_err());
+    assert!(
+        t.core
+            .save_left_out(t.backup, false, folder.path())
+            .is_err()
+    );
+
+    // Those that won't come back have a list of their own, once somebody counted them.
+    assert!(t.core.left_out_of_backup(t.backup, 0, true).is_err());
+    t.core.look_at_restore(t.backup).await.unwrap();
+    let gone = t.core.left_out_of_backup(t.backup, 0, true).unwrap();
+    assert_eq!(gone.total, 1);
+    assert_eq!(gone.files[0].path, "wp-content/uploads/export.zip");
+    t.core.save_left_out(t.backup, true, &file).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(text, "wp-content/uploads/export.zip (4.9 KB)\n");
+    // The restore counts again, by what is on the site then.
+    t.s.fake(|f| {
+        f.files.remove("wp-content/uploads/OLD.ZIP");
+    });
+    let id = t.begun().await;
+    let gone = t.core.left_out_of_backup(t.backup, 0, true).unwrap();
+    assert_eq!(gone.total, 2);
+    t.core.keep_restore(id).unwrap();
+    idle(&t.core).await;
 
     // Too many to ask for each: the restore finds out.
     t.s.fake(|f| {
@@ -816,5 +841,5 @@ async fn the_names_of_what_was_left_out_can_be_read_and_saved() {
         .unwrap()
         .left_out
         .unwrap();
-    assert_eq!((left.files, left.gone), (2001 + 7, None));
+    assert_eq!((left.files, left.gone), (2001 + 6, None));
 }

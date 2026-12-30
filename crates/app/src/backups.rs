@@ -67,16 +67,30 @@ pub async fn backup_zips_said(state: State<'_, AppCore>, id: i64) -> Res<()> {
     core(&state)?.zips_said(id).map_err(|e| e.to_string())
 }
 
-/// The files that lists left out of a backup, a hundred at a time.
+/// The files that lists left out of a backup, a hundred at a time. `gone`: only those that weren't on the site any more.
 #[tauri::command]
-pub async fn backup_left(state: State<'_, AppCore>, id: i64, from: usize) -> Res<LeftPage> {
+pub async fn backup_left(
+    state: State<'_, AppCore>,
+    id: i64,
+    from: usize,
+    gone: bool,
+) -> Res<LeftPage> {
     let core = core(&state)?;
-    blocking(move || core.left_out_of_backup(id, from).map_err(|e| e.to_string())).await
+    blocking(move || {
+        core.left_out_of_backup(id, from, gone)
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// All of them in a text file. Asks where it goes. False: closed without choosing.
 #[tauri::command]
-pub async fn backup_left_save(app: AppHandle, state: State<'_, AppCore>, id: i64) -> Res<bool> {
+pub async fn backup_left_save(
+    app: AppHandle,
+    state: State<'_, AppCore>,
+    id: i64,
+    gone: bool,
+) -> Res<bool> {
     let core = core(&state)?;
     let mut dialog = app
         .dialog()
@@ -92,7 +106,8 @@ pub async fn backup_left_save(app: AppHandle, state: State<'_, AppCore>, id: i64
             return Ok(false);
         };
         let path = picked.into_path().map_err(|e| e.to_string())?;
-        core.save_left_out(id, &path).map_err(|e| e.to_string())?;
+        core.save_left_out(id, gone, &path)
+            .map_err(|e| e.to_string())?;
         Ok(true)
     })
     .await
