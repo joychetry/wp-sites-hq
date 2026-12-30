@@ -100,6 +100,8 @@ pub struct Site {
     pub bodies: Vec<String>,
     /// What a backup notes for a day on which the site is down. Null: an older plugin.
     pub layout: Value,
+    /// A folder of WordPress that is a link: it is listed on its own, with nothing in it here.
+    pub linked: Option<&'static str>,
 }
 
 fn noise(seed: u64, len: usize) -> Vec<u8> {
@@ -148,6 +150,7 @@ impl Default for Site {
             cache: "cleared",
             bodies: vec![],
             layout: Value::Null,
+            linked: None,
         };
         s.put("wp-config.php", b"<?php // DB_PASSWORD".to_vec());
         s.put("wp-content/themes/x/style.css", b"/* Theme */".to_vec());
@@ -266,10 +269,14 @@ impl Site {
                         "snapshot": t.snapshot })
             })
             .collect();
+        let roots = ["wordpress"].into_iter().chain(self.linked);
+        let roots: Vec<Value> = roots
+            .map(|id| json!({ "id": id, "mode": 493, "writable": true }))
+            .collect();
         json!({
             "wordpress": "7.1", "php": "8.4.1", "prefix": "wp_", "multisite": false, "zlib": true,
             "database": { "server": "MariaDB", "version": "11.4", "charset": "utf8mb4", "session": ["SET NAMES utf8mb4"] },
-            "roots": [{ "id": "wordpress", "mode": 493, "writable": true }],
+            "roots": roots,
             "tables": tables,
             "limits": { "seconds": 15, "memory": 1 << 27, "chunk": self.chunk },
             "left_out": self.left_out,
@@ -280,6 +287,9 @@ impl Site {
     }
 
     fn list(&self, args: &Value) -> Value {
+        if args["root"] != "wordpress" {
+            return json!({ "files": [], "next": null, "time": self.now, "folders": [], "problems": [] });
+        }
         let after = args["after"].as_str().unwrap_or("");
         let mut left = self
             .files

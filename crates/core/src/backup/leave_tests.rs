@@ -829,6 +829,42 @@ async fn a_folder_that_comes_in_the_place_of_a_file_is_seen_before_the_switch() 
     t.s.fake(|f| assert_eq!(f.files["empty.txt/late.zip"].data, b"late"));
 }
 
+/// Its files would be on the server still, but not on the site.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_was_moved_away_is_not_put_back_without_what_was_left_out() {
+    let (s, core) = Setup::new().await;
+    fill(&s);
+    s.fake(|f| f.folders.push("wp-content/plugins"));
+    let backup = made(&core, s.id).await.id;
+    core.set_leave_out(&lists(&[], &[])).unwrap();
+    let whole = made(&core, s.id).await.id;
+    let good = now(&s);
+    s.fake(|f| {
+        f.linked = Some("plugins");
+        f.folders.retain(|p| !p.starts_with("wp-content/plugins"));
+        f.files.retain(|p, _| !p.starts_with("wp-content/plugins"));
+    });
+    let bad = now(&s);
+    let t = Shop {
+        s,
+        core,
+        backup,
+        good,
+        bad,
+    };
+    let id = t.begun().await;
+    let r = t.row(id);
+    assert_eq!(r.state, "failed", "{}", r.message);
+    let said = "wp-content/plugins is in another place on the server now";
+    assert!(r.message.contains(said), "{}", r.message);
+    t.is(&t.bad, "refused");
+    // Nothing is missing in a backup without lists.
+    let t = Shop { backup: whole, ..t };
+    let id = t.begun().await;
+    assert_eq!(t.row(id).state, "ready", "{}", t.row(id).message);
+    t.is(&t.good, "restored");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restore_that_would_take_what_was_left_out_changes_nothing() {
     let t = shop().await;

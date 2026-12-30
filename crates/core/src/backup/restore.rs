@@ -1259,6 +1259,27 @@ fn in_the_way(
     })
 }
 
+/// A folder of the backup that the site has as a link to elsewhere now, or only elsewhere: the plugins or all of wp-content.
+/// The backup's would take its place, without what the lists left out. In one sentence for the person.
+fn moved_away(list: &List, start: &Start, now: &Listing) -> Option<String> {
+    let had: Vec<_> = (rows(&list.roots).filter_map(|r| r["id"].as_str())).collect();
+    let new = start
+        .roots
+        .iter()
+        .filter(|r| *r != "config" && !had.contains(&r.as_str()));
+    let has = |all: &[store::FolderEntry], (root, path): &(String, Vec<u8>)| {
+        all.iter().any(|f| f.root == *root && raw(&f.path) == *path)
+    };
+    let at = new.map(|r| super::leave::place(&list.layout, &had, r));
+    let (root, path) = at
+        .into_iter()
+        .find(|at| has(&list.folders, at) && !has(&now.folders, at))?;
+    Some(format!(
+        "{} is in another place on the server now than in the backup. A restore would put it back where it was, without the files that your lists left out of the backup. Move that folder back into the WordPress folder, in place of any link to it, then restore again.",
+        shown(&root, &path)
+    ))
+}
+
 /// A path as a person knows it.
 fn shown(root: &str, path: &[u8]) -> String {
     let path = super::leave::seen(root, path);
@@ -2050,7 +2071,8 @@ impl Run {
         } = plan(list, &now, self.config(), &keeps);
         let mut guarded = false;
         if self.row.what != "database" {
-            if let Some(m) = clash {
+            let moved = || moved_away(list, start, &now).filter(|_| !keeps.is_empty());
+            if let Some(m) = clash.or_else(moved) {
                 return Err(End::Refused(m));
             }
             self.not_back(list, &now)?;

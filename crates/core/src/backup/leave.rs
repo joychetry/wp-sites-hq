@@ -293,7 +293,7 @@ impl LeaveOut {
     }
 }
 
-type At = (String, Vec<u8>);
+pub(super) type At = (String, Vec<u8>);
 
 /// Where a site's folders are, as its layout says. One of an older plugin says nothing: then they are where they always are.
 struct Map<'a> {
@@ -355,6 +355,12 @@ impl Map<'_> {
         let wp = ["wp-admin", "wp-includes"].map(|n| ("wordpress".to_owned(), n.into()));
         own.into_iter().chain(wp).collect()
     }
+}
+
+/// Where one of a site's folders is by this layout, as a listing of these roots says it.
+pub(super) fn place(layout: &Value, roots: &[&str], name: &str) -> At {
+    let roots = roots.to_vec();
+    Map { layout, roots }.place(name)
 }
 
 /// One of the lists, and what it left out.
