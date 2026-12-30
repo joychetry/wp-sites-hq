@@ -1454,12 +1454,13 @@ function wpshq_restore_late( $c ) {
 /**
  * Where a file of the site is or belongs: only what a backup can hold, by the same rules.
  *
- * @param array $c    Context.
- * @param mixed $root Root id.
- * @param mixed $path Path as it travels.
+ * @param array $c      Context.
+ * @param mixed $root   Root id.
+ * @param mixed $path   Path as it travels.
+ * @param bool  $folder Whether it becomes a folder. A backup has a file named .git, but never a folder.
  * @return array{root: string, rel: string, full: string, dir: string, name: string}|null
  */
-function wpshq_restore_target( $c, $root, $path ) {
+function wpshq_restore_target( $c, $root, $path, $folder = false ) {
 	$dir = is_string( $root ) ? $c['site']['roots'][ $root ] ?? null : null;
 	$rel = wpshq_backup_path_in( $path );
 	if ( null === $dir || null === $rel || ( 'config' === $root && 'wp-config.php' !== $rel ) || '.maintenance' === $rel ) {
@@ -1470,7 +1471,7 @@ function wpshq_restore_target( $c, $root, $path ) {
 	foreach ( $parts as $i => $part ) {
 		$at  .= '/' . $part;
 		$last = count( $parts ) - 1 === $i;
-		$why  = wpshq_backup_left_out( $at, true, $c['site']['places'] );
+		$why  = $last && ! $folder ? '' : wpshq_backup_left_out( $at, true, $c['site']['places'] );
 		// A second WordPress is where the app decides: it may be one, or a file somebody left to hide a folder.
 		if ( ( '' !== $why && 'other_site' !== $why ) || ( $last && '' !== wpshq_backup_left_out( $at, false, $c['site']['places'] ) ) ) {
 			return null;
@@ -2515,7 +2516,7 @@ function wpshq_restore_kind( $path ) {
  */
 function wpshq_restore_line( $c, $line ) {
 	$plan   = json_decode( $line, true );
-	$target = is_array( $plan ) && in_array( $plan['k'] ?? '', array( 'file', 'dir', 'swap', 'gone' ), true ) ? wpshq_restore_target( $c, $plan['r'] ?? null, $plan['p'] ?? null ) : null;
+	$target = is_array( $plan ) && in_array( $plan['k'] ?? '', array( 'file', 'dir', 'swap', 'gone' ), true ) ? wpshq_restore_target( $c, $plan['r'] ?? null, $plan['p'] ?? null, 'dir' === $plan['k'] || 'swap' === $plan['k'] ) : null;
 	// Neither a folder the restore itself stands in, nor a name no disk takes.
 	foreach ( null === $target || 'dir' === $plan['k'] ? array() : array_merge( array( $c['work'] ), $c['site']['roots'] ) as $needed ) {
 		$target = null !== $target && ! wpshq_backup_inside( $needed, $target['full'] ) ? $target : null;
@@ -2546,6 +2547,11 @@ function wpshq_restore_check( $c, $line, $n, $moved ) {
 			throw new WPSHQ_Restore_Stop( 'not_allowed', $say );
 		}
 		$up = dirname( $up );
+	}
+	// Only here: after the switch another folder is in that place, and an undo has to go through.
+	$is = 'dir' === wpshq_restore_kind( $line['full'] ) ? wpshq_backup_left_out( $line['full'], true, $c['site']['places'] ) : '';
+	if ( '' !== $is && 'other_site' !== $is ) {
+		throw new WPSHQ_Restore_Stop( 'not_allowed', $say );
 	}
 	$disk = @stat( $up . '/' );
 	$work = @stat( $c['work'] . '/' );
