@@ -132,7 +132,7 @@ Building on Linux: [docs/dev-linux.md](docs/dev-linux.md).
   hours you choose.
 - **Backups.** A site's files and database, copied to this computer and encrypted. The
   next one stores only what is new. That is read back from the disk each time, and
-  each backup says what isn't in it. On a schedule if you like, and before an update. You decide how many are
+  each backup says what isn't in it. You can leave out file types and folders. On a schedule if you like, and before an update. You decide how many are
   kept. **Restore** puts a site back as it was, with 24 hours to undo it. That works for a site that is down or
   empty too, and for a network of sites ([the guide](docs/site/src/backups.md)).
 - **Alerts.** The bell lists what needs you until it is fixed: a site that is down, a known

@@ -136,6 +136,9 @@ can be the one an attacker left. Then upload what is **in** `files/` into the si
 hidden files too, such as `.htaccess`. If there is a `config/`, its `wp-config.php` goes one
 folder up. The other folders go where the program said they were.
 
+If a list in the app left files out of the backup, they aren't in `files/`. Copy them back from
+the place you moved the old ones to. If the site was broken into, look at each first.
+
 ### 6. Look at it
 
 Open the home page, a post, and `/wp-admin/`. Then, in wp-admin:

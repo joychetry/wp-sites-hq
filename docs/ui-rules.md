@@ -86,6 +86,7 @@ needs you on that page, never how much there is: Sites shows the sites that need
     change; **Put back** or **Bring back** for content.
   - **Alert** for a line in the list under the bell; **notice** for the message your desktop shows.
   - **Continue** for going on with something that stopped or a next step.
+  - **Leave out** for files that a person has backups go without; **lists** for what says which.
 - No ellipses: a button at work says "Saving", a wait says "Reading the backups".
 - A list that couldn't be read is never called empty or up to date ("Updates can't be read now").
 - A Classic Monks connection with no tools says so plainly on Sites and Overview: "Connected, but
