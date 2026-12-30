@@ -1946,9 +1946,15 @@ impl Run {
 
     /// Ask for a step until it is done.
     async fn until_done(&mut self, what: &str) -> Go<Result<(), No>> {
-        self.turned = None;
+        // Known from before: the app ended while only the object cache was left.
+        self.turned = (what == "switch" && self.row.switched_at.is_some()).then_some(0);
         loop {
-            match self.door(json!({ "do": what })).await? {
+            let ask = if self.turned.is_some() {
+                "settle"
+            } else {
+                what
+            };
+            match self.door(json!({ "do": ask })).await? {
                 Err(no) => return Ok(Err(no)),
                 Ok(v) if v["done"] == true => {
                     self.file_left = v["file_left"] == true;
@@ -1970,6 +1976,9 @@ impl Run {
                 Ok(v) => {
                     if v["phase"] == "S" || v["phase"] == "U" {
                         self.turned.get_or_insert(0);
+                        if what == "switch" {
+                            self.switched()?;
+                        }
                     }
                     let of = |k: &str| v[k].as_u64().unwrap_or(0);
                     self.core()
@@ -2029,19 +2038,28 @@ impl Run {
             }
             return failed(no.text());
         }
+        self.switched()?;
+        self.ask.could_die()?;
+        self.check().await
+    }
+
+    /// Written down as soon as it is known: the rules that came in may shut the file from now on.
+    fn switched(&mut self) -> Go<()> {
+        if self.row.switched_at.is_some() {
+            return Ok(());
+        }
         if self.by_hand() {
             self.switched_by_hand()?;
         }
         let now = self.core().now();
         self.core().db(|c| {
             c.execute(
-                "UPDATE restores SET step = 'check', switched_at = coalesce(switched_at, ?2) WHERE id = ?1",
+                "UPDATE restores SET switched_at = ?2 WHERE id = ?1",
                 params![self.row.id, now],
             )
         })?;
-        self.row.switched_at.get_or_insert(now);
-        self.ask.could_die()?;
-        self.check().await
+        self.row.switched_at = Some(now);
+        Ok(())
     }
 
     /// The site is restored. Load its home page as a visitor and read what it runs now.

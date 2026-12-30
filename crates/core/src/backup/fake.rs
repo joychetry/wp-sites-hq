@@ -722,6 +722,12 @@ impl Site {
                 }
                 json!({ "done": true, "file_left": self.stuck })
             }
+            "settle" => {
+                if !"SU".contains(phase) {
+                    return Err("not_switched");
+                }
+                return self.settle();
+            }
             "clear" if !self.cache.is_empty() => {
                 if !"SU".contains(phase) {
                     return Err("not_switched");

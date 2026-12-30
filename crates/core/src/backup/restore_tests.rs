@@ -1052,7 +1052,7 @@ async fn a_site_that_is_switched_and_says_no_more_is_restored() {
         let t = Shop::new().await;
         t.s.fake(|f| {
             f.on_knock = Some(Box::new(move |f, ask| match &f.work {
-                Some(w) if w.phase == 'S' && ask["do"] == "switch" => Knock::Status(status),
+                Some(w) if w.phase == 'S' && ask["do"] == "settle" => Knock::Status(status),
                 _ => Knock::None,
             }));
         });
@@ -1066,9 +1066,47 @@ async fn a_site_that_is_switched_and_says_no_more_is_restored() {
         );
         t.is(&t.good, "restored");
         let mut n = 0;
-        t.s.fake(|f| n = f.knocks.iter().filter(|k| *k == "switch").count());
-        assert!(n <= 6, "{n} times for {status}");
+        t.s.fake(|f| n = f.knocks.iter().filter(|k| *k == "settle").count());
+        assert!((1..=4).contains(&n), "{n} times for {status}");
     }
+}
+
+/// The app ends right after it heard that the site is switched, and the rules that came in shut the file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_switch_that_only_missed_its_end_is_known_after_a_restart() {
+    let t = Shop::new().await;
+    let c = t.core.clone();
+    t.s.fake(|f| {
+        f.on_knock = Some(Box::new(move |f, ask| match &f.work {
+            Some(w) if w.phase == 'S' => {
+                if ask["do"] == "settle" {
+                    c.backups.test.lock().unwrap().die_after = Some(1);
+                }
+                Knock::Status(403)
+            }
+            _ => Knock::None,
+        }));
+    });
+    let id = t.begun().await;
+    t.core.backups.test.lock().unwrap().die_after = None;
+    let Shop { s, core, good, .. } = t;
+    s.fake(|f| {
+        f.on_knock = Some(Box::new(|f, _| match &f.work {
+            Some(w) if w.phase == 'S' => Knock::Status(403),
+            _ => Knock::None,
+        }));
+    });
+    drop(core);
+    let c = s.start().await;
+    c.restores_at_start();
+    let r = c.restore_row(id).unwrap();
+    assert_eq!((&*r.step, &*r.state), ("switch", "stopped"));
+    c.continue_restore(id).unwrap();
+    idle(&c).await;
+    let r = c.restore_row(id).unwrap();
+    assert_eq!((&*r.state, &*r.cache), ("ready", "failed"), "{}", r.message);
+    assert!(r.message.contains("Undo can't be reached"), "{}", r.message);
+    assert!(now(&s) == good, "restored");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1088,7 +1126,7 @@ async fn the_object_cache_is_cleared_once_more_before_the_file_goes() {
     let id = t.begun().await;
     t.core.undo_restore(id).unwrap();
     idle(&t.core).await;
-    ends(&t, &["undo", "undo", "undo", "clear", "discard"]);
+    ends(&t, &["undo", "undo", "settle", "clear", "discard"]);
 
     // What didn't work while the site was closed can work now.
     t.s.fake(|f| f.cache = "dies");
