@@ -595,7 +595,8 @@ async fn a_site_that_only_fails_ends_it_and_says_where() {
     let b = made(&core, s.id).await;
     assert_eq!(b.state, "failed");
     assert!(
-        b.message.contains("got no answer in time, or none it could use (504)")
+        b.message
+            .contains("got no answer in time, or none it could use (504)")
             && b.message.contains(" It stopped at wp_"),
         "{}",
         b.message
@@ -892,7 +893,10 @@ async fn two_apps_on_one_folder_keep_out_of_each_others_way() {
     let (x, y) = (core_a.backup_row(x).unwrap(), core_b.backup_row(y).unwrap());
     assert_eq!(
         (x.state.as_str(), y.state.as_str()),
-        ("complete", "complete")
+        ("complete", "complete"),
+        "{:?} {:?}",
+        x.message,
+        y.message
     );
     assert_ne!(x.folder, y.folder, "another key, another folder");
     assert_eq!(contents(&core_a, &x), on_site(&a));

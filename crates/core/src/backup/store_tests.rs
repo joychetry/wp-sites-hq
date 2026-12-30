@@ -811,3 +811,280 @@ fn a_backup_knows_since_when_its_older_parts_were_read() {
     assert_eq!(since(&[(A, 9)], &[&x]), Some(9));
     assert_eq!(since(&[(A, 9)], &[&x, &y]), None);
 }
+
+/// `make` with `on` called before each thing it does with a file, with the count from 1. `None`: it crashed there.
+pub(super) fn stepwise<T>(
+    mut on: impl FnMut(u32) -> std::io::Result<()> + 'static,
+    make: impl FnOnce() -> T,
+) -> Option<T> {
+    let mut n = 0;
+    ON_ACT.set(Some(Box::new(move |_| {
+        n += 1;
+        on(n)
+    })));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make));
+    ON_ACT.set(None);
+    r.ok()
+}
+
+fn everything_in(root: &Path) -> Vec<PathBuf> {
+    let (mut out, mut dirs) = (vec![], vec![root.to_owned()]);
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(d).unwrap().flatten() {
+            if e.file_type().unwrap().is_dir() {
+                dirs.push(e.path());
+            }
+            out.push(e.path());
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn two_who_make_a_folder_at_once_get_one_each() {
+    for round in 0..300 {
+        let tmp = tempfile::tempdir().unwrap();
+        let keys = [(); 2].map(|_| BackupKey::new());
+        let go = std::sync::Barrier::new(2);
+        let dirs = std::thread::scope(|s| {
+            let both = keys.each_ref().map(|k| {
+                let (go, root) = (&go, tmp.path());
+                s.spawn(move || {
+                    // Both make the backup folder itself, too.
+                    go.wait();
+                    let marked = make_root(root);
+                    go.wait();
+                    marked?;
+                    make_site(root, "Corner Bakery", 7, "https://a.test", k)
+                })
+            });
+            both.map(|t| t.join().unwrap())
+        });
+        let dirs = dirs.map(|d| d.unwrap_or_else(|e| panic!("round {round}: {e}")));
+        assert_ne!(dirs[0], dirs[1], "round {round}");
+        for (dir, key) in dirs.iter().zip(&keys) {
+            assert!(is_of(dir, "https://a.test", key).unwrap(), "round {round}");
+        }
+    }
+}
+
+/// The slowest second app there can be: the other one makes its folder and a whole backup between two of its steps.
+#[test]
+fn nobody_gets_into_a_folder_that_is_being_made() {
+    for step in 1.. {
+        let p = place();
+        let (root, key) = (p.root.clone(), p.key.clone());
+        let (tell, told) = std::sync::mpsc::channel();
+        let slow = BackupKey::new();
+        let dir = stepwise(
+            move |n| {
+                if n == step {
+                    let p = Place {
+                        _tmp: tempfile::tempdir().unwrap(),
+                        root: root.clone(),
+                        key: key.clone(),
+                    };
+                    let dir = made(&p);
+                    backup(&p, &dir, A, &[("one", noise(1, 500))]);
+                    tell.send(dir).unwrap();
+                }
+                Ok(())
+            },
+            || make_site(&p.root, "Corner Bakery", 7, "https://a.test", &slow),
+        );
+        let dir = dir
+            .expect("no crash")
+            .unwrap_or_else(|e| panic!("step {step}: {e}"));
+        let Ok(quick) = told.try_recv() else {
+            assert!(step > 6, "only {step} steps");
+            return;
+        };
+        assert_ne!(dir, quick, "step {step}");
+        assert!(contents(&p, &quick, A).is_ok(), "step {step}");
+        assert!(is_of(&dir, "https://a.test", &slow).unwrap(), "step {step}");
+    }
+}
+
+#[test]
+fn a_crash_while_a_folder_is_made_leaves_nothing_in_the_way() {
+    for step in 1.. {
+        let p = place();
+        let crashed = stepwise(
+            move |n| {
+                if n == step {
+                    panic!("a crash, as it should be")
+                } else {
+                    Ok(())
+                }
+            },
+            || made(&p),
+        );
+        // Another one's, or this app's own after its next start.
+        let key = BackupKey::new();
+        let other = make_site(&p.root, "Corner Bakery", 7, "https://a.test", &key).unwrap();
+        let dir = made(&p);
+        assert_ne!(dir, other, "step {step}");
+        assert_eq!(made(&p), dir, "step {step}: found again");
+        backup(&p, &dir, A, &[("one", noise(1, 500))]);
+        assert!(contents(&p, &dir, A).is_ok(), "step {step}");
+        if crashed.is_some() {
+            assert!(step > 6, "only {step} steps");
+            return;
+        }
+    }
+}
+
+#[test]
+fn a_full_disk_leaves_no_half_folder() {
+    for step in 1.. {
+        let p = place();
+        let was = everything_in(&p.root);
+        // Deleting works on a full disk, making something new doesn't.
+        let full = move |n| {
+            if n == step {
+                Err(std::io::ErrorKind::StorageFull.into())
+            } else {
+                Ok(())
+            }
+        };
+        let make = || make_site(&p.root, "Corner Bakery", 7, "https://a.test", &p.key);
+        match stepwise(full, make).unwrap() {
+            Err(StoreError::Full) => assert_eq!(everything_in(&p.root), was, "step {step}"),
+            // Its look at the mark of the backup folder, first and last.
+            Err(StoreError::Gone(_)) => {}
+            Err(e) => panic!("step {step}: {e}"),
+            Ok(_) => {
+                assert!(step > 5, "only {step} steps");
+                return;
+            }
+        }
+        assert_eq!(
+            made(&p).file_name().unwrap(),
+            "corner-bakery-7",
+            "step {step}"
+        );
+    }
+}
+
+/// One app leaves a backup folder while another makes its first folder in there, whoever is slower.
+#[test]
+fn a_backup_folder_with_somebody_in_it_keeps_its_mark() {
+    for leaving_is_slow in [true, false] {
+        for step in 1.. {
+            let p = place();
+            let (tell, told) = std::sync::mpsc::channel();
+            let (root, key) = (p.root.clone(), p.key.clone());
+            let make = move || make_site(&root, "Corner Bakery", 7, "https://a.test", &key);
+            let root = p.root.clone();
+            let leave = move || unmark_root(&root).unwrap();
+            let got = if leaving_is_slow {
+                let on = move |n| {
+                    if n == step {
+                        tell.send(make()).unwrap();
+                    }
+                    Ok(())
+                };
+                stepwise(on, leave).unwrap();
+                told.try_recv()
+            } else {
+                let on = move |n| {
+                    if n == step {
+                        leave();
+                        tell.send(Err(StoreError::Stopped)).unwrap();
+                    }
+                    Ok(())
+                };
+                let got = stepwise(on, make).unwrap();
+                told.try_recv().map(|_| got)
+            };
+            let Ok(got) = got else {
+                assert!(step > 1, "{leaving_is_slow}");
+                break;
+            };
+            assert!(
+                got.is_err() || root_ready(&p.root),
+                "{leaving_is_slow} {step}: a folder that is good, in one that isn't the backup folder"
+            );
+        }
+    }
+}
+
+/// Not even for a moment, when somebody's folder was there before.
+#[test]
+fn leaving_never_takes_the_mark_from_others() {
+    let p = place();
+    made(&p);
+    let mark = p.root.join("wp-sites-hq-backups.json");
+    let on = move |_| {
+        assert!(mark.exists());
+        Ok(())
+    };
+    assert!(!stepwise(on, || unmark_root(&p.root)).unwrap().unwrap());
+    assert!(root_ready(&p.root));
+}
+
+/// A network drive can do what it was asked and lose the answer.
+#[test]
+fn a_folder_that_got_its_label_is_not_taken_apart() {
+    let p = place();
+    ON_ACT.set(Some(Box::new(|path| {
+        let part = path.with_file_name("about.json.part");
+        if path.ends_with("about.json") && part.exists() {
+            std::fs::rename(&part, path)?;
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        Ok(())
+    })));
+    let r = make_site(&p.root, "Corner Bakery", 7, "https://a.test", &p.key);
+    ON_ACT.set(None);
+    assert!(matches!(r, Err(StoreError::Io(_))), "{r:?}");
+    let dir = made(&p);
+    assert_eq!(dir.file_name().unwrap(), "corner-bakery-7");
+    let has = |d: &str| dir.join(d).is_dir();
+    assert!(has("packs") && has("backups"));
+}
+
+#[test]
+fn two_apps_mark_the_same_backup_to_stay() {
+    let p = place();
+    let dir = made(&p);
+    backup(&p, &dir, A, &[("one", noise(1, 500))]);
+    for step in 1..=5 {
+        let d = dir.clone();
+        let on = move |n| {
+            if n == step {
+                keep_mark(&d, A, true).unwrap();
+            }
+            Ok(())
+        };
+        stepwise(on, || keep_mark(&dir, A, true)).unwrap().unwrap();
+        assert!(SiteStore::look(&dir, p.key.clone()).unwrap().is_kept(A));
+        keep_mark(&dir, A, false).unwrap();
+    }
+}
+
+#[test]
+fn deleting_the_last_backup_can_be_cut_short_anywhere() {
+    for step in 1.. {
+        let p = place();
+        let dir = made(&p);
+        backup(&p, &dir, A, &[("one", noise(1, 500))]);
+        let store = SiteStore::open(&dir, p.key.clone(), "me").unwrap();
+        let crash = move |n| {
+            if n == step {
+                panic!("a crash, as it should be")
+            } else {
+                Ok(())
+            }
+        };
+        let over = stepwise(crash, || store.delete(A)).is_some();
+        let dir = made(&p);
+        backup(&p, &dir, B, &[("two", noise(2, 500))]);
+        assert!(contents(&p, &dir, B).is_ok(), "step {step}");
+        if over {
+            assert!(step > 5, "only {step} steps");
+            return;
+        }
+    }
+}

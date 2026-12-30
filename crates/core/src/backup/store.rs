@@ -283,6 +283,15 @@ pub(super) static HELD: std::sync::Mutex<std::collections::BTreeMap<PathBuf, (u3
 #[error("held by a test")]
 struct HeldByTest;
 
+/// What a test does right before each thing this thread does with a file: an error in place of it, or a panic, which
+/// ends it there as a crash would.
+#[cfg(test)]
+type OnAct = Box<dyn FnMut(&Path) -> io::Result<()>>;
+#[cfg(test)]
+thread_local! {
+    pub(super) static ON_ACT: std::cell::RefCell<Option<OnAct>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Another program (a virus scanner, a sync client) has the file open on Windows. One that is deleted while somebody
 /// has it open says so too, until they let go. Missing rights look the same.
 pub(super) fn is_held(e: &io::Error) -> bool {
@@ -296,6 +305,12 @@ pub(super) fn is_held(e: &io::Error) -> bool {
 
 /// Do something with a file or folder once. Only here can tests hold it.
 pub(super) fn act_on<T>(path: &Path, act: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    #[cfg(test)]
+    if let Some(mut on) = ON_ACT.take() {
+        let r = on(path);
+        ON_ACT.set(Some(on));
+        r?;
+    }
     #[cfg(test)]
     match HELD.lock().unwrap().get_mut(path) {
         Some((well @ 1.., _)) => *well -= 1,
@@ -411,6 +426,17 @@ pub(super) fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
+/// A file that says something by being there, in a folder others are in too: whoever was first, it is there.
+fn put_mark(path: &Path, text: &[u8]) -> Res<()> {
+    let mut f = match make_new(path) {
+        Err(e) if e.kind() == ErrorKind::AlreadyExists && is_there(path) => return Ok(()),
+        r => r?,
+    };
+    f.write_all(text)?;
+    f.sync_all()?;
+    Ok(sync_dir(path.parent().expect("a file in a folder"))?)
+}
+
 /// Make a folder the backup folder.
 pub fn make_root(root: &Path) -> Res<()> {
     make_dir(root)?;
@@ -428,11 +454,24 @@ pub fn root_ready(root: &Path) -> bool {
 /// Its first file: with it the folder is the backup folder.
 pub(super) fn mark_root(root: &Path) -> Res<()> {
     let text = json!({ "format": FORMAT, "about": "Encrypted backups made by WP Sites HQ. Keep this file." });
-    write_whole(&root.join(MARK), text.to_string().as_bytes())
+    put_mark(&root.join(MARK), text.to_string().as_bytes())
 }
 
-pub(super) fn unmark_root(root: &Path) -> io::Result<()> {
-    remove(&root.join(MARK))
+/// This app has nothing in there any more. It stays the backup folder, and `false`, while others have.
+pub(super) fn unmark_root(root: &Path) -> Res<bool> {
+    let others = || -> io::Result<bool> {
+        let mut all = std::fs::read_dir(root)?.flatten();
+        Ok(all.any(|e| is_there(&e.path().join(ABOUT))))
+    };
+    if !others()? {
+        remove(&root.join(MARK))?;
+        // Whoever makes a folder looks for the mark after its label, so one of the two sees the other.
+        if !others()? {
+            return Ok(true);
+        }
+    }
+    mark_root(root)?;
+    Ok(false)
 }
 
 fn ready(root: &Path) -> Res<()> {
@@ -493,7 +532,9 @@ fn is_name(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// The folder for a site's backups: `corner-bakery-7`. One of the same name with another key or site is left alone.
+/// The folder for a site's backups: `corner-bakery-7`. It is whose `create_dir` made it, from then on and for good: that
+/// is the one step only one can do, on every disk. All others go by one that doesn't say it is theirs, also an empty
+/// one: somebody may be making it just now. What a crash leaves of one stays.
 pub fn make_site(root: &Path, name: &str, id: i64, url: &str, key: &BackupKey) -> Res<PathBuf> {
     ready(root)?;
     let words: String = name
@@ -520,22 +561,32 @@ pub fn make_site(root: &Path, name: &str, id: i64, url: &str, key: &BackupKey) -
             Ok(()) => {}
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                 // Held, it may be this site's own: then a second one would begin with everything.
-                let there = read_about(&dir)?;
-                if there.is_some_and(|a| a["key"] == about["key"] && a["url"] == about["url"]) {
+                if is_of(&dir, url, key)? {
                     return Ok(dir);
                 }
-                // Made, but never got its first file.
-                let inside = unless_held(patiently(&dir, || std::fs::read_dir(&dir)))?;
-                if !inside.is_some_and(|mut d| d.next().is_none()) {
-                    continue;
-                }
+                continue;
             }
             Err(e) => return Err(e.into()),
         }
-        crate::paths::ensure_private_dir(&dir)?;
-        make_dir(&dir.join("packs"))?;
-        make_dir(&dir.join("backups"))?;
-        write_whole(&dir.join(ABOUT), about.to_string().as_bytes())?;
+        let label = dir.join(ABOUT);
+        let fill = || {
+            crate::paths::ensure_private_dir(&dir)?;
+            make_dir(&dir.join("packs"))?;
+            make_dir(&dir.join("backups"))?;
+            write_whole(&label, about.to_string().as_bytes())
+        };
+        if let Err(e) = fill() {
+            // Its own, and only what is empty. With its label it is whole, and found again.
+            let _ = remove(&beside(&label));
+            if !is_there(&label) {
+                for d in [dir.join("packs"), dir.join("backups"), dir] {
+                    let _ = patiently(&d, || std::fs::remove_dir(&d));
+                }
+            }
+            return Err(e);
+        }
+        // An app that left the folder just now may have taken the mark along.
+        ready(root)?;
         return Ok(dir);
     }
     Err(io::Error::other("too many folders with that name").into())
@@ -577,7 +628,7 @@ pub fn keep_mark(dir: &Path, name: &str, on: bool) -> Res<()> {
         return Err(StoreError::Gone(dir.display().to_string()));
     }
     if on {
-        write_whole(&keep_path(dir, name), b"")
+        put_mark(&keep_path(dir, name), b"")
     } else {
         Ok(remove(&keep_path(dir, name))?)
     }
@@ -1047,6 +1098,10 @@ impl Writer {
         careful: bool,
         read: &HashMap<String, i64>,
     ) -> Res<Self> {
+        // Deleting the last backup takes them away before the label, and may have been cut short there.
+        for d in ["packs", "backups"] {
+            let _ = std::fs::create_dir(store.dir.join(d));
+        }
         let (mut frames, mut end) = store.read_progress(name)?;
         let mut ends = pack_ends(&frames);
         // The notes come after what they are about, so a pack that is shorter lost something.
