@@ -3,7 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::leave::Rules;
 use super::store::{List, Missing};
+use crate::alerts::count;
 
 /// The most names a note carries; the list on the disk has them all.
 const NAMES: usize = 100;
@@ -266,7 +268,7 @@ const WORDS: &[(&str, Level, &str, &str)] = {
     ]
 };
 
-fn name_of(path: &str) -> String {
+pub(super) fn name_of(path: &str) -> String {
     use base64::Engine;
     let raw = path.strip_prefix("b64:");
     let raw = raw.and_then(|p| base64::engine::general_purpose::STANDARD.decode(p).ok());
@@ -274,21 +276,22 @@ fn name_of(path: &str) -> String {
         Some(b) => String::from_utf8_lossy(&b).into_owned(),
         None => path.to_owned(),
     };
-    // Shown to a person: no line breaks or tricks with the writing direction.
-    let name: String = name
-        .chars()
-        .map(|c| match c {
-            c if c.is_control() => ' ',
-            '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => ' ',
-            c => c,
-        })
-        .take(300)
-        .collect();
+    let name: String = readable(&name).chars().take(300).collect();
     if name.is_empty() {
         "The whole folder".into()
     } else {
         name
     }
+}
+
+/// Shown to a person: no line breaks or tricks with the writing direction.
+pub(super) fn readable(name: &str) -> String {
+    let plain = |c: char| match c {
+        c if c.is_control() => ' ',
+        '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => ' ',
+        c => c,
+    };
+    name.chars().map(plain).collect()
 }
 
 /// The same reasons together, the worst first.
@@ -343,6 +346,41 @@ fn says(what: &str, path: &str, why: &str) -> Missing {
     }
 }
 
+/// What a person's own lists left out, and what of them did nothing on this site.
+fn of_lists(list: &List) -> Vec<Note> {
+    let rules = Rules::of(&list.leave_out, &[&list.layout], &list.roots);
+    let mut out = vec![];
+    if !list.left.is_empty() {
+        let left = list.left.iter().map(|f| (&*f.root, &*f.path, f.size));
+        let left = rules.count(left);
+        let said = |files, bytes| {
+            let files = count(files as usize, "file");
+            format!("{files}, {}", super::run::bytes_text(bytes))
+        };
+        let by = left.by.iter().take(NAMES);
+        out.push(Note {
+            level: Level::Miss,
+            title: format!("Left out by your lists: {}", said(left.files, left.bytes)),
+            why: "They can't come back from this backup. A restore leaves those that are on the site then where they are.".into(),
+            names: by
+                .map(|b| format!("{}: {}", b.name, said(b.files, b.bytes)))
+                .collect(),
+            more: left.by.len().saturating_sub(NAMES),
+        });
+    }
+    if !rules.refused.is_empty() {
+        let names = rules.refused.iter().map(|f| name_of(f)).collect();
+        out.push(Note {
+            level: Level::Info,
+            title: "On your list, but in every backup".into(),
+            why: "On this site WordPress, the plugins or the themes are in it, and no site runs without them.".into(),
+            names,
+            more: 0,
+        });
+    }
+    out
+}
+
 /// Everything there is to say about a finished list, on top of what the site named itself.
 pub fn of_list(list: &List) -> Vec<Note> {
     let mut all = needed(list);
@@ -376,6 +414,8 @@ pub fn of_list(list: &List) -> Vec<Note> {
     all.extend(moving.map(|f| says("file", &f.path, "moving")));
     all.extend(list.missing.iter().cloned());
     let mut out = grouped(&all);
+    out.extend(of_lists(list));
+    out.sort_by_key(|n| n.level);
     let from = list.tables.iter().map(|t| t.from).filter(|t| *t > 0).min();
     let to = list.tables.iter().map(|t| t.to).max();
     if let (Some(from), Some(to)) = (from, to)

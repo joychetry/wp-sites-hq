@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import "../styles/screens/settings.css";
 import { api, useAppUpdate, useAutostart, useBackups, useRules, type AppSettings, type GscStatus, type Imported, type Rule, type Site, type SiteInventory } from "../api";
 import { BeforeUpdates, KeepBackups, MoveBackups, OpenBackupFolder } from "../components/BackupFolder";
+import { LeaveOut } from "../components/LeaveOut";
 import { Channels } from "../components/Channels";
 import { fileSize } from "../components/MediaPicker";
 import { PictureSettings } from "../components/Pictures";
@@ -581,6 +582,13 @@ function BackupSettings() {
       {data?.has_key && <small className="lockline">{data.key_saved_at ? `You saved the recovery key on ${day(data.key_saved_at)}.` : "You haven't saved the recovery key yet. If this computer is lost, only that key opens your backups."}</small>}
       {data && <KeepBackups data={data} />}
       {data && <BeforeUpdates data={data} />}
+      {data && (
+        <div className="field">
+          <span>Leave out</span>
+          <small>Files of these types and in these folders stay out of the backups of every site that has no lists of its own.</small>
+          <LeaveOut data={data} />
+        </div>
+      )}
       {open === "key" && <RecoveryKeySheet saved={data?.key_saved_at != null} onClose={() => setOpen(null)} />}
       {open === "other" && <OpenBackupFolder onClose={() => setOpen(null)} />}
       {open === "move" && data && <MoveBackups data={data} onClose={() => setOpen(null)} />}

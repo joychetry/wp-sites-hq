@@ -224,11 +224,34 @@ same 'its own next one' "$PROOF_DIR/A" d
 
 # --- Killed again and again. The site counts what it handed out and hands out no more than the next kill needs, so a fast
 # computer can't be done before the last one.
-# killed HOME FOLDER ANSWER...: a backup killed at each of these answers, then left to its end.
+# killed HOME FOLDER ANSWER...: a backup killed at each of these answers, then left to its end. The next one may need fewer
+# answers than the unbroken one and be done before a kill. Such a kill is none: all of them are tried again on a new backup,
+# each as far into the answers this one took. Only a backup that is complete was too fast; one that ends otherwise has failed.
+HOMES=(a b c d e)
 killed() {
-    local home=$1 to=$PROOF_DIR/$2 i=0 n=0 at job pid R
+    local home=$1 to=$PROOF_DIR/$2 whole=$WHOLE i n at job pid ended state late R try
     shift 2
-    add "$home"
+    for try in 1 2 3 4; do
+        add "$home"
+        kills "$@"
+        [[ -n $late ]] || break
+        echo "  kill $i of $# came too late: the backup was done after $late of $whole answers. Again from the start"
+        [[ $try != 4 ]] || break
+        local all=("$@"); set --
+        for at in "${all[@]}"; do set -- "$@" "$((1 + at * late / (whole + 1)))"; done
+        rm -rf "$to"; whole=$late home=$home$try to=$to$try; HOMES+=("$home")
+    done
+    gate open 999999999
+    R=$(app "$home" back-up "$SITE"); echo "after $n kills: $(last "$short" <<<"$R")"
+    check 'it was killed that often' "$n" $#
+    check 'killed on the way it still ends complete' "$(last .state <<<"$R")" '"complete"'
+    check 'nothing half-done stays in the folder' "$(find "$to" -name '*.progress' -o -name '*.part' -o -name '*.tmp')" ''
+    same "after $n kills" "$to" "$home"
+    echo "  same content twice? $(du -sm "$to" | cut -f1) MB, unbroken $(du -sm "$PROOF_DIR/A" | cut -f1) MB with two backups"
+}
+# kills ANSWER...: for killed, which has the variables. n: how many landed. late: after how many answers it was done before one.
+kills() {
+    i=0 n=0 late=''
     for at in "$@"; do
         i=$((i + 1))
         gate "$i" "$at"
@@ -242,18 +265,18 @@ killed() {
         sleep "$(awk -v r="$RANDOM" 'BEGIN { printf "%.3f", 0.15 * r / 32768 }')"
         pid=$(pgrep -P "$job" -f "$ACCEPTANCE" || echo "$job")
         # shellcheck disable=SC2086 # may be several
-        kill -KILL $pid 2>/dev/null && n=$((n + 1))
-        wait "$job" 2>/dev/null
-        grep -q '"state"' "$PROOF_DIR/run" && { cat "$PROOF_DIR/run"; check "it still ran at kill $i" no yes; break; }
-        echo "  killed $i at answer $at of $WHOLE: $(du -sm "$to" | cut -f1) MB in the folder"
+        kill -KILL $pid 2>/dev/null
+        wait "$job" 2>/dev/null; ended=$?
+        # Killed, and it hadn't said that it is done: otherwise it ended by itself.
+        state=$(grep '"state"' "$PROOF_DIR/run" | last .state)
+        if [[ ${state:-$ended} != '"complete"' && ${state:-$ended} != 137 ]]; then
+            cat "$PROOF_DIR/run"; check "it still ran at kill $i" "no, it ended by itself: ${state:-$ended}" yes; return
+        fi
+        # The list is the last thing a backup writes.
+        if [[ -n $state || -n $(find "$to" -name '*.list' -print -quit) ]]; then late=$(given); return; fi
+        n=$((n + 1))
+        echo "  killed $i at answer $at of $whole: $(du -sm "$to" | cut -f1) MB in the folder"
     done
-    gate open 999999999
-    R=$(app "$home" back-up "$SITE"); echo "after $n kills: $(last "$short" <<<"$R")"
-    check 'it was killed that often' "$n" $#
-    check 'killed on the way it still ends complete' "$(last .state <<<"$R")" '"complete"'
-    check 'nothing half-done stays in the folder' "$(find "$to" -name '*.progress' -o -name '*.part' -o -name '*.tmp')" ''
-    same "after $n kills" "$to" "$home"
-    echo "  same content twice? $(du -sm "$to" | cut -f1) MB, unbroken $(du -sm "$PROOF_DIR/A" | cut -f1) MB with two backups"
 }
 echo "  the unbroken one took $WHOLE answers with content"
 # Each a random way into its own tenth, up to 95 %: what comes after the last answer is short.
@@ -297,7 +320,7 @@ check 'with the clock a year on it is backed up, marked, and nothing goes' "$(la
 R=$(app c run-schedule "$SITE"); echo "and back: $(last "$short" <<<"$R")"
 check 'with the clock right again nothing whole goes either' "$(lists C)" 3
 
-check 'the recovery key is in no log' "$(grep -rlE '[0-9A-Z]{4}(-[0-9A-Z]{4}){12}' "$PROOF_DIR"/{a,b,c,d,e} "$SITE_ROOT/wp-content/debug.log" 2>/dev/null)" ''
-for h in a b c d e; do app $h remove "$SITE" >/dev/null; done
+check 'the recovery key is in no log' "$(grep -rlE '[0-9A-Z]{4}(-[0-9A-Z]{4}){12}' "${HOMES[@]/#/$PROOF_DIR/}" "$SITE_ROOT/wp-content/debug.log" 2>/dev/null)" ''
+for h in "${HOMES[@]}"; do app "$h" remove "$SITE" >/dev/null; done
 mariadb_sql -e 'DROP DATABASE IF EXISTS wp_copy'
 backup_done

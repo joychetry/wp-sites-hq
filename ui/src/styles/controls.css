@@ -213,7 +213,7 @@ body:has(.sheet:not(.dialog)) .toasts ol { justify-items: start; }
 .toast .icon-btn { width: 28px; padding: 0; }
 .toast .btn:hover:not(:disabled), .toast .icon-btn:hover:not(:disabled) { background: color-mix(in srgb, currentColor 14%, transparent); border-color: transparent; }
 .toast :focus-visible { outline-color: currentColor; }
-.toast .grow { flex: 1; min-width: 0; }
+.toast .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .toast .glyph { width: 16px; height: 16px; color: #5bd394; }
 .toast.ok .ico { color: #5bd394; }
 [data-theme="dark"] .toast .glyph, [data-theme="dark"] .toast.ok .ico { color: var(--accent); }

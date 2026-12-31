@@ -124,6 +124,11 @@ Honest limits of a desktop app, and of this first beta:
 - **Not everything on a site is in a backup:** links, folders outside WordPress, database
   views and triggers, for example. [Backups](backups.md) has the list, and each backup
   names what it left out.
+- **What you leave out isn't protected.** `.zip` files stay out of every backup until you change
+  that, and so does what you add to the lists. Nothing brings it back when the site loses it, and a
+  restore doesn't clean it: what an attacker put into a folder you leave out is still there. Leaving
+  files out hardly shortens the look before a backup, because the site still lists all of them. See
+  [Leave files out](backups.md#leave-files-out).
 - **Two computers with one backup folder** each see only the backups they made or took
   over. On a disk that is synced with a delay, use one folder per computer.
 - **WordPress updates are checked but not undone.** A plugin or theme that breaks

@@ -81,6 +81,8 @@ sql "CREATE TABLE wp_proof_log (id bigint unsigned NOT NULL AUTO_INCREMENT PRIMA
 check 'a site elsewhere is refused' "$(app restore https://example.com start everything)" '~is not on this computer'
 app connect-oauth "$SITE" "$SITE_ROOT" | grep -q '^added' || { echo 'FAIL the app could not connect'; exit 1; }
 curl -s "$SITE/" >/dev/null
+# Every file is compared, so nothing is left out. scripts/leave-out-proof.sh has the lists, and what they say of the link below.
+app leave-out all '{}' >/dev/null
 R=$(app back-up "$SITE" "$PROOF_DIR/backups" | tail -1); echo "backed up: $(said '{state, files, tables, rows, mb: (.bytes/1048576|floor), seconds}')"
 check 'the backup is complete' "$(said .state)" '"complete"'
 snap original; sleep 1.1

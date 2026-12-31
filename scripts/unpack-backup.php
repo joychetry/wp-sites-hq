@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Unpacks a backup made by WP Sites HQ, without WP Sites HQ: its files into folders, its database into database.sql.
 //
-//   php unpack-backup.php <backup folder> <empty target folder> [--key-file <file>]
+//   php unpack-backup.php <backup folder> <empty target folder> [--key-file <file>] [--left-out]
 //
 // It needs PHP 8 with sodium and zlib and nothing else, shows the sites and backups in the folder, asks which one, and
-// asks for the recovery key. The backup folder is only read. docs/restore-by-hand.md says what to do with the result and
+// asks for the recovery key. --left-out names each file that a list in the app left out. The backup folder is only read. docs/restore-by-hand.md says what to do with the result and
 // describes the format.
 //
 // Every part is checked. A backup may come from a site that was broken into: nothing in it can write outside of the target
@@ -255,7 +255,32 @@ function text( mixed $value ): string {
 	return is_scalar( $value ) ? shown( (string) $value ) : '?';
 }
 
+/** The files that the lists of a person left out of the backup, and each of their names if asked for. */
+function left_out( array $list, bool $names ): void {
+	$left = array_filter( (array) ( $list['left'] ?? array() ), 'is_array' );
+	if ( ! $left ) {
+		return;
+	}
+	$words = array_merge( (array) ( $list['leave_out']['types'] ?? array() ), (array) ( $list['leave_out']['folders'] ?? array() ) );
+	$bytes = array_sum( array_filter( array_column( $left, 's' ), 'is_int' ) );
+	say( sprintf( '  %d files with %s MB are not in the backup, because the lists in WP Sites HQ left them out: %s', count( $left ), number_format( $bytes / 1024 ** 2, 1 ), implode( ', ', array_map( 'text', $words ) ) ) );
+	if ( ! $names ) {
+		say( '  --left-out names each of them' );
+		return;
+	}
+	foreach ( $left as $f ) {
+		$at = match ( $f['r'] ?? '' ) {
+			'wordpress', 'config' => '',
+			'content'             => 'wp-content/',
+			default               => 'wp-content/' . text( $f['r'] ?? '' ) . '/',
+		};
+		say( "  left out: $at" . text( $f['p'] ?? '' ) );
+	}
+}
+
 function main( array $args ): void {
+	$names = in_array( '--left-out', $args, true );
+	$args  = array_values( array_diff( $args, array( '--left-out' ) ) );
 	$key_file = null;
 	$at       = array_search( '--key-file', $args, true );
 	if ( false !== $at ) {
@@ -263,7 +288,7 @@ function main( array $args ): void {
 		array_splice( $args, $at, 2 );
 	}
 	if ( count( $args ) !== 2 ) {
-		throw new Problem( 'Use it like this: php unpack-backup.php <backup folder> <empty target folder> [--key-file <file>]' );
+		throw new Problem( 'Use it like this: php unpack-backup.php <backup folder> <empty target folder> [--key-file <file>] [--left-out]' );
 	}
 	if ( PHP_VERSION_ID < 80000 || PHP_INT_SIZE < 8 || ! function_exists( 'sodium_crypto_aead_xchacha20poly1305_ietf_decrypt' ) || ! function_exists( 'gzinflate' ) ) {
 		throw new Problem( 'This needs PHP 8, 64 bit, with the extensions sodium and zlib. php -m lists what yours has.' );
@@ -367,6 +392,7 @@ function main( array $args ): void {
 	if ( count( $list['missing'] ?? array() ) > 50 ) {
 		say( sprintf( '  and %d more that are not in the backup', count( $list['missing'] ) - 50 ) );
 	}
+	left_out( $list, $names );
 }
 
 ini_set( 'memory_limit', '-1' ); // The list of a big site is big.

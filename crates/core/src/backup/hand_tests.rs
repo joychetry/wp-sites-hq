@@ -24,7 +24,7 @@ fn typed(password: &str) -> Option<Typed> {
 }
 
 /// WordPress answers with an error, or not at all.
-fn down(s: &Setup) {
+pub(super) fn down(s: &Setup) {
     s.site.state().home_status = 500;
     s.before(|_, _, _| fake::Trick::Status(500));
 }
@@ -36,16 +36,16 @@ async fn shop() -> Shop {
     t
 }
 
-struct Hand<'a> {
-    s: &'a Setup,
-    core: Arc<Core>,
-    id: i64,
+pub(super) struct Hand<'a> {
+    pub(super) s: &'a Setup,
+    pub(super) core: Arc<Core>,
+    pub(super) id: i64,
     /// Where the person saves files.
     folder: tempfile::TempDir,
 }
 
 impl<'a> Hand<'a> {
-    async fn start(s: &'a Setup, core: &Arc<Core>, backup: i64, what: What) -> Self {
+    pub(super) async fn start(s: &'a Setup, core: &Arc<Core>, backup: i64, what: What) -> Self {
         let name = core.backup_row(backup).unwrap().site_name;
         let id = core.start_restore_by_hand(backup, what, false, &name);
         Self {
@@ -60,7 +60,7 @@ impl<'a> Hand<'a> {
         Self::start(&t.s, &t.core, t.backup, What::Everything).await
     }
 
-    fn row(&self) -> Restore {
+    pub(super) fn row(&self) -> Restore {
         self.core.restore_row(self.id).unwrap()
     }
 
@@ -86,7 +86,7 @@ impl<'a> Hand<'a> {
     }
 
     /// Save it, upload it, and say so.
-    async fn upload(&self) {
+    pub(super) async fn upload(&self) {
         let f = self.save();
         self.s.fake(|s| s.upload(&f.name, &f.text));
         self.uploaded().await;
@@ -102,7 +102,7 @@ impl<'a> Hand<'a> {
         self.agree_to(look).await;
     }
 
-    async fn agree_to(&self, look: HandLook) {
+    pub(super) async fn agree_to(&self, look: HandLook) {
         let d = look.database.expect(&look.error);
         self.core
             .confirm_restore(self.id, &d.name, &d.host)
@@ -110,7 +110,7 @@ impl<'a> Hand<'a> {
         idle(&self.core).await;
     }
 
-    async fn done(&self, press: impl FnOnce(&Arc<Core>, i64) -> Result<(), SiteError>) {
+    pub(super) async fn done(&self, press: impl FnOnce(&Arc<Core>, i64) -> Result<(), SiteError>) {
         press(&self.core, self.id).unwrap();
         idle(&self.core).await;
     }

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the Backups page, a site's panel and Settings say about backups, in one place.
-import type { Backup, BackupBusy, BackupFirst, BackupKeep, BackupPlan, Backups, Gained, Restore, Site, Tone } from "./api";
-import { day, time, toDate } from "./format";
+import type { Backup, BackupBusy, BackupFirst, BackupKeep, BackupPlan, Backups, Gained, LeaveOut, LeftOut, Restore, Site, Tone } from "./api";
+import { day, fileSize, time, toDate } from "./format";
 
 /** Said by the core while it waits (crates/core/src/backup/run.rs). */
 export const OFFLINE_BACKUPS = "This computer is offline. Backups go on when it's back.";
+/** How the core's note begins about what the lists left out of a backup (crates/core/src/backup/notes.rs). */
+export const LEFT_BY_LISTS = "Left out by your lists";
 export const NEEDS_PLUGIN = "Backups need the WP Sites HQ plugin on the site.";
 
 /** One site's backups, newest first. A removed site has no `site`, only what its backups say of it. */
@@ -16,6 +18,9 @@ export const finished = (b: Backup) => b.state === "complete" || b.state === "in
 export const readWhole = (b: Backup) => b.checked_at != null && b.ended_at != null && b.checked_at >= b.ended_at;
 /** The newest one that would bring the site back whole. */
 export const lastGood = (all: Backup[]) => all.find((b) => b.state === "complete" && !b.damaged) ?? null;
+
+/** Whole, but something isn't in it: "Complete, with a note". */
+export const noted = (b: Backup) => b.notes.some((x) => x.level === "miss");
 
 /** Every site, then the removed ones that still have backups here. */
 export function bySite(sites: Site[], b: Backups, removed: boolean): SiteBackups[] {
@@ -45,6 +50,42 @@ export const planWords = (p: BackupPlan | undefined) => (!p || p.every === "off"
 const n = (k: number, one: string, many = `${one}s`) => `${k.toLocaleString("en")} ${k === 1 ? one : many}`;
 export const keepWords = (k: BackupKeep) =>
   `All of the last ${n(k.days, "day")}${k.weeks ? `, then one a week for ${n(k.weeks, "week")}` : ""}${k.months ? `${k.weeks ? " and" : ", then"} one a month for ${n(k.months, "month")}` : ""}`;
+
+/** "312 files, 1.2 GB" */
+export const filesOf = (files: number, bytes: number) => `${n(files, "file")}, ${fileSize(bytes)}`;
+
+/** The lists that count for this site. */
+export const listsOf = (b: Pick<Backups, "leave_out" | "leave_out_of">, site?: number): LeaveOut => (site == null ? undefined : b.leave_out_of[site]) ?? b.leave_out;
+export const sameLists = (a: LeaveOut, b: LeaveOut) => JSON.stringify([a.types, a.folders]) === JSON.stringify([b.types, b.folders]);
+
+/** A folder of the lists to read: its name as far as it can be shown, without line breaks or tricks with the writing direction. */
+export function folderName(entry: string): string {
+  let name = entry;
+  if (entry.startsWith("b64:"))
+    try {
+      name = new TextDecoder().decode(Uint8Array.from(atob(entry.slice(4)), (c) => c.charCodeAt(0)));
+    } catch {
+      // Not what it says it is, so it is its own name.
+    }
+  return name.replace(/[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, " ");
+}
+
+/** Said beside a folder without which a backup isn't one of the whole site. */
+export function notWhole(entry: string): string {
+  const at = folderName(entry).toLowerCase();
+  if (at === "wp-content/uploads") return "Pictures and other uploads are in here. A backup without them isn't a full copy of the site.";
+  const of = at.match(/^wp-content\/(plugins|mu-plugins|themes)\/./)?.[1];
+  return of ? `This belongs to a ${of === "themes" ? "theme" : "plugin"}. A backup without it isn't a full copy of the site.` : "";
+}
+
+/** Before a restore: which of the files the lists left out aren't there to stay. `late`: when that will be known. */
+export function goneWords({ files, gone, gone_bytes }: LeftOut, late: string): string {
+  if (gone == null) return `${files === 1 ? "If it is still on the site, it stays where it is. If not, it won't come back." : "Those that are still on the site stay where they are. The others won't come back."} ${late}`;
+  if (files === 1) return gone ? "It isn't on the site any more, so it won't come back." : "It is still on the site and stays where it is.";
+  if (!gone) return "All of them are still on the site and stay where they are.";
+  if (gone === files) return "None of them is on the site any more, so none will come back.";
+  return `${gone.toLocaleString("en")} of them (${fileSize(gone_bytes ?? 0)}) ${gone === 1 ? "isn't" : "aren't"} on the site any more and won't come back. The others stay where they are.`;
+}
 
 /** The sites a job backs up before it updates them, as the core decides it (fleet.rs, back_up_first). */
 export function backedUpFirst(sites: Site[], b: Backups | null, first: BackupFirst, now = Date.now() / 1000): Site[] {
@@ -172,12 +213,25 @@ export const LET_FINISH = "Let imports and updates on the site finish first. One
 /** For every site that was just switched. Not a warning: nobody can know from here whether anything keeps its pages. */
 export const KEPT_PAGES = "If your host or a CDN keeps copies of pages, visitors may see older ones for a while. You can clear those there.";
 
+/** Folders that stayed for what is in them, but lost a file that may have kept visitors out. Each name keeps its own writing direction. */
+export function openWords(folders: string[]): string {
+  if (!folders.length) return "";
+  const names = folders.slice(0, 3).map((f) => `\u2068${folderName(f)}\u2069`);
+  if (folders.length > 3) names.push(`${(folders.length - 3).toLocaleString("en")} more`);
+  const last = names.pop();
+  return `Files in ${names.length ? `${names.join(", ")} and ` : ""}${last} may be open to everybody now.`;
+}
+
 /** Where a restore is, for the strip, the list and its dialog. */
 export function restoreSaid(r: Restore): { tone: Tone | "info"; title: string; detail: string; pct: number | null } {
   const b = r.busy;
   const name = r.site_name;
   // Files alone change nothing of what an object cache holds.
   const not = r.cache === "failed" && r.what !== "files" ? NOT_CLEARED : "";
+  const gone = r.left_out?.gone;
+  const lost = gone ? `${n(gone, "file")} (${fileSize(r.left_out!.gone_bytes ?? 0)}) didn't come back: the backup leaves ${gone === 1 ? "it" : "them"} out, and ${gone === 1 ? "it wasn't" : "they weren't"} on the site any more.` : "";
+  // Its dialog names them and says what to do.
+  const open = r.open_folders.length > 1 ? `Files in ${n(r.open_folders.length, "folder")} may be open to everybody now.` : openWords(r.open_folders);
   const words = (...all: string[]) => all.filter(Boolean).join(" ");
   const pct = b && b.total > 0 ? Math.min(99, Math.floor((b.done / b.total) * 100)) : null;
   if (b || r.state === "running") {
@@ -189,7 +243,7 @@ export function restoreSaid(r: Restore): { tone: Tone | "info"; title: string; d
   switch (r.state) {
     case "ready": {
       const end = r.well ? `You can undo it until ${until(r.until)}.` : "It stays open until you keep it or undo it. What was there before takes room on the site until then.";
-      return { tone: r.message || not ? "warning" : "ok", title: `${name} is restored. Have a look at it.`, detail: words(r.message, not, end), pct: null };
+      return { tone: r.message || not || open ? "warning" : "ok", title: `${name} is restored. Have a look at it.`, detail: words(r.message, not, open, lost, end), pct: null };
     }
     case "stopped": {
       const why = r.message ? `${r.message} ` : "";
@@ -208,7 +262,7 @@ export function restoreSaid(r: Restore): { tone: Tone | "info"; title: string; d
       return { tone: "warning", title, detail: r.message || detail, pct: null };
     }
     case "kept":
-      return { tone: r.message || not ? "warning" : "ok", title: `${name} stays as it was restored.`, detail: words(r.message, not), pct: null };
+      return { tone: r.message || not || open ? "warning" : "ok", title: `${name} stays as it was restored.`, detail: words(r.message, not, open, lost), pct: null };
     case "undone":
       return { tone: r.message || not ? "warning" : "ok", title: `${name} is back as it was before the restore.`, detail: words(r.message, not, KEPT_PAGES), pct: null };
     case "discarded":

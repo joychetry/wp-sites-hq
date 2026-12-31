@@ -57,6 +57,8 @@ type Before = Box<dyn FnMut(&mut Site, &str, &Value) -> Trick + Send>;
 pub struct Site {
     pub files: BTreeMap<String, File>,
     pub tables: Vec<(String, Table)>,
+    /// Folders it lists besides the two it always has.
+    pub folders: Vec<&'static str>,
     pub left_out: Vec<Value>,
     pub problems: Vec<Value>,
     pub chunk: usize,
@@ -98,6 +100,8 @@ pub struct Site {
     pub bodies: Vec<String>,
     /// What a backup notes for a day on which the site is down. Null: an older plugin.
     pub layout: Value,
+    /// A folder of WordPress that is a link: it is listed on its own, with nothing in it here.
+    pub linked: Option<&'static str>,
 }
 
 fn noise(seed: u64, len: usize) -> Vec<u8> {
@@ -117,6 +121,7 @@ impl Default for Site {
         let mut s = Self {
             files: BTreeMap::new(),
             tables: vec![],
+            folders: vec![],
             left_out: vec![
                 json!({ "what": "folder", "root": "wordpress", "path": "wp-content/cache", "why": "cache" }),
             ],
@@ -145,6 +150,7 @@ impl Default for Site {
             cache: "cleared",
             bodies: vec![],
             layout: Value::Null,
+            linked: None,
         };
         s.put("wp-config.php", b"<?php // DB_PASSWORD".to_vec());
         s.put("wp-content/themes/x/style.css", b"/* Theme */".to_vec());
@@ -263,10 +269,14 @@ impl Site {
                         "snapshot": t.snapshot })
             })
             .collect();
+        let roots = ["wordpress"].into_iter().chain(self.linked);
+        let roots: Vec<Value> = roots
+            .map(|id| json!({ "id": id, "mode": 493, "writable": true }))
+            .collect();
         json!({
             "wordpress": "7.1", "php": "8.4.1", "prefix": "wp_", "multisite": false, "zlib": true,
             "database": { "server": "MariaDB", "version": "11.4", "charset": "utf8mb4", "session": ["SET NAMES utf8mb4"] },
-            "roots": [{ "id": "wordpress", "mode": 493, "writable": true }],
+            "roots": roots,
             "tables": tables,
             "limits": { "seconds": 15, "memory": 1 << 27, "chunk": self.chunk },
             "left_out": self.left_out,
@@ -277,6 +287,9 @@ impl Site {
     }
 
     fn list(&self, args: &Value) -> Value {
+        if args["root"] != "wordpress" {
+            return json!({ "files": [], "next": null, "time": self.now, "folders": [], "problems": [] });
+        }
         let after = args["after"].as_str().unwrap_or("");
         let mut left = self
             .files
@@ -291,9 +304,15 @@ impl Site {
         }
         let next = left.peek().map(|_| files.last().unwrap()["path"].clone());
         let first = after.is_empty();
+        let mut folders = vec![
+            json!({ "path": "wp-content", "mode": 493 }),
+            json!({ "path": "nothing in it", "mode": 448 }),
+        ];
+        let more = self.folders.iter();
+        folders.extend(more.map(|f| json!({ "path": f, "mode": 493 })));
         json!({
             "files": files, "next": next, "time": self.now,
-            "folders": if first { json!([{ "path": "wp-content", "mode": 493 }, { "path": "nothing in it", "mode": 448 }]) } else { json!([]) },
+            "folders": if first { json!(folders) } else { json!([]) },
             "problems": if first { json!(self.problems) } else { json!([]) },
         })
     }
@@ -651,7 +670,8 @@ impl Site {
                     let n = |k: &str| i[k].as_u64().unwrap() as usize;
                     let data = match i["id"].as_u64() {
                         Some(id) => work.parts.get(&id.to_string()),
-                        None => self.files.get(i["p"].as_str().unwrap()).map(|f| &f.data),
+                        None => (self.files.get(i["p"].as_str().unwrap()).map(|f| &f.data))
+                            .filter(|d| d.len() == n("size")),
                     };
                     data.and_then(|d| d.get(n("at")..n("at") + n("len")))
                         .is_some_and(|d| i["sha256"] == super::keys::hex(&Sha256::digest(d)))
@@ -872,26 +892,16 @@ impl Site {
         }
         for (i, l) in lines.iter().enumerate() {
             let path = l["p"].as_str().unwrap();
-            match l["k"].as_str().unwrap() {
-                "gone" => {
-                    self.files
-                        .retain(|p, _| p != path && !p.starts_with(&format!("{path}/")));
-                }
-                "file" => {
-                    let (data, mtime) = (
-                        work.parts[&(i + 1).to_string()].clone(),
-                        l["m"].as_i64().unwrap(),
-                    );
-                    self.files.insert(
-                        path.into(),
-                        File {
-                            data,
-                            mtime,
-                            ctime: self.now,
-                        },
-                    );
-                }
-                _ => {}
+            let kind = l["k"].as_str().unwrap();
+            // As on a disk: whatever is there goes with all that is in it. Only a folder where one is changes nothing.
+            let below = format!("{path}/");
+            self.files
+                .retain(|p, _| p != path && !(kind != "dir" && p.starts_with(&below)));
+            if kind == "file" {
+                let data = work.parts[&(i + 1).to_string()].clone();
+                let (mtime, ctime) = (l["m"].as_i64().unwrap(), self.now);
+                let file = File { data, mtime, ctime };
+                self.files.insert(path.into(), file);
             }
         }
         (work.half, work.phase, work.since) = (false, 'S', self.now);

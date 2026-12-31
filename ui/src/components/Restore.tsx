@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, useRestores, type Backup, type Gained, type Restore, type RestoreLook, type RestoreWhat, type Site, type Tone } from "../api";
 import { gainedWords, KEPT_PAGES, LET_FINISH, restoreSaid, until, untouched, when } from "../backups";
 import { askSignIn, Progress, Skeleton, toast } from "./feedback";
+import { LeftNames, NotBack, OpenFolders } from "./LeaveOut";
 import { Guide, WaitingSheet } from "./RestoreByHand";
 import { Sheet } from "./Sheet";
 import { Button, Glyph } from "./ui";
@@ -25,12 +26,13 @@ const watched = new Set<number>();
 export function RestoreStrip() {
   const { data } = useRestores();
   const [opened, setOpened] = useState<number | null>(null);
+  const [folders, setFolders] = useState<Restore | null>(null);
   const was = useRef(new Set<number>());
   const all = data ?? [];
   useEffect(() => {
     for (const r of all) {
       if (r.ended_at == null) was.current.add(r.id);
-      else if (was.current.delete(r.id) && !(r.state === "failed" && watched.has(r.id))) sayEnd(r);
+      else if (was.current.delete(r.id) && !(r.state === "failed" && watched.has(r.id))) sayEnd(r, () => setFolders(r));
     }
   }, [data]);
   const open = all.filter((r) => r.ended_at == null);
@@ -53,13 +55,18 @@ export function RestoreStrip() {
         );
       })}
       {shown && <RestoreSheet restore={shown} onClose={() => setOpened(null)} />}
+      {folders && (
+        <Sheet dialog title={`Restore ${folders.site_name}`} onClose={() => setFolders(null)} footer={<Button onClick={() => setFolders(null)}>Close</Button>}>
+          <OpenFolders folders={folders.open_folders} />
+        </Sheet>
+      )}
     </>
   );
 }
 
-function sayEnd(r: Restore) {
+function sayEnd(r: Restore, what: () => void) {
   const s = restoreSaid(r);
-  toast([s.title, s.detail].filter(Boolean).join(" "), { tone: s.tone as Tone, stay: s.tone !== "ok" });
+  toast([s.title, s.detail].filter(Boolean).join(" "), { tone: s.tone as Tone, stay: s.tone !== "ok", action: r.state === "kept" && r.open_folders.length ? { label: "What to do", run: what } : undefined });
 }
 
 /** Restore one backup: what of it, then the site's name, then how it goes. */
@@ -93,6 +100,9 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
   const what = look?.files_only ? "files" : chosen;
   const title = site?.name ?? backup.site_name;
   const byHand = !!look?.by_hand;
+  const listed = backup.leave_out.types.length + backup.leave_out.folders.length > 0;
+  const left = what === "database" || look?.older ? null : (look?.left_out ?? null);
+  const late = byHand ? "How many that is, you see before anything is changed." : "How many that is, you see when the restore is done.";
   const right = name.trim() === title.trim();
   const go = async () => {
     setBusy(true);
@@ -169,8 +179,9 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
           {byHand ? (
             <p>Next you get a file to put on the site. Nothing is changed before you have seen what it finds there and agreed to it.</p>
           ) : (
-            <Lost what={what} gained={look.gained} />
+            <Lost what={what} gained={look.gained} listed={listed} />
           )}
+          <NotBack short left={left} backup={backup.id} late={late} />
           {!byHand && what !== "files" && <p>{LET_FINISH}</p>}
           {!byHand && <p className="dim-2">The site goes on running while the backup is sent. At the end visitors see a maintenance page for a short time. After that you have 24 hours to undo it. If something is wrong with the site then, it stays open for longer.</p>}
         </form>
@@ -186,10 +197,11 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
             <NotAsked look={look} />
           ) : (
             <>
-              <Lost what={what} gained={look.gained} since={when(backup.started_at)} />
+              <Lost what={what} gained={look.gained} since={when(backup.started_at)} listed={listed} />
               {what !== "files" && <People look={look} />}
             </>
           )}
+          <NotBack left={left} backup={backup.id} late={late} />
           {look.network > 0 && (
             <p className="callout">
               <Glyph name="info" />
@@ -205,7 +217,10 @@ export function RestoreBackup({ backup, site, onClose }: { backup: Backup; site:
                 <input type="radio" name="restore-what" checked={what === w} disabled={!!look.files_only && w !== "files"} onChange={() => setWhat(w)} />
                 <span>
                   <b>{WHAT[w][0]}</b>
-                  <small>{WHAT[w][1]}</small>
+                  <small>
+                    {WHAT[w][1]}
+                    {w === "everything" && listed && " Only what its lists leave out stays."}
+                  </small>
                 </span>
               </label>
             ))}
@@ -276,12 +291,12 @@ export function Admins({ names, there }: { names: string[] | null; there: boolea
 const UNCOUNTED = "Not counted, but lost too: changes to older orders, comments and users, and to settings, menus and design.";
 
 /** What is new or changed on the site since the backup, which a restore of the database takes away. */
-export function Lost({ what, gained, since }: { what: RestoreWhat; gained: Gained | null; since?: string }) {
+export function Lost({ what, gained, since, listed }: { what: RestoreWhat; gained: Gained | null; since?: string; /** The backup was made with lists that leave something out. */ listed: boolean }) {
   if (what === "files") {
     return (
       <p className="callout">
         <Glyph name="info" />
-        <span>Newer posts, orders and comments stay. Files that were added or changed since the backup will be gone.</span>
+        <span>Newer posts, orders and comments stay. Files that were added or changed since the backup will be gone{listed && ", but not those its lists leave out"}.</span>
       </p>
     );
   }
@@ -361,6 +376,7 @@ function UndoAsk({ restore: r, checking, sent, onBack, onUndo }: { restore: Rest
     <div className="rs-sure" role="alertdialog" aria-label="Undo the restore">
       <p>
         What the restore replaced goes back to how it was right before, also what was broken then.
+        {r.what !== "database" && " What was added since to a folder that the restore brought back goes with that folder."}
         {!files && ` Everybody has to log in to WordPress again. ${UNCOUNTED}`}
       </p>
       {!files && (
@@ -426,7 +442,8 @@ export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClos
     // The question whether to undo stays when the check of the home page is done.
     setAsk((a) => (a === "undo" && r.step === "check" ? a : null));
   }, [r.state, r.step, !!r.busy]);
-  const said = restoreSaid(r);
+  // The folders that may be open have a place of their own below, with what to do.
+  const said = restoreSaid({ ...r, open_folders: [] });
   const over = r.ended_at != null;
   const good = over && r.state !== "failed";
   useEffect(() => {
@@ -537,6 +554,7 @@ export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClos
             {said.pct != null && <Progress label={said.title} value={said.pct} max={100} />}
           </>
         )}
+        {ready && !ask && r.open_folders.length > 0 && <OpenFolders folders={r.open_folders} />}
         {ready && !ask && r.hand && r.signed_out && (
           <div className="callout with-act">
             <Glyph name="lock" />
@@ -548,6 +566,7 @@ export function RestoreSheet({ restore: r, onClose }: { restore: Restore; onClos
             </Button>
           </div>
         )}
+        {ready && !ask && !!r.left_out?.gone && r.backup_id != null && <LeftNames id={r.backup_id} gone />}
         {ready && !ask && <p className="dim-2">{KEPT_PAGES}</p>}
         {ready && !ask && (
           <p className="dim-2">

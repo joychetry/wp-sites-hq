@@ -13,6 +13,8 @@ Open **Backups** and choose **Back up a site**.
    between which times the first backup may take. Many small files take longer than a
    few large ones of the same size. On a large site this look takes minutes. You can stop
    it, or continue without waiting: the backup itself checks that there is enough room.
+   It also says what your lists leave out, and you can change them right there. See
+   [Leave files out](#leave-files-out).
 2. **Where.** All backups go to one folder. The app suggests one of its own; choose
    another, for example on a disk you can take away. If the folder you pick has files
    in it, the app makes a folder called "WP Sites HQ backups" inside.
@@ -26,6 +28,39 @@ You can close the window: a backup keeps running in the tray. (On a desktop with
 window quits the app. The backup then stops, and **Continue** takes it up again.) The next backup of the same
 site reads only the files that changed, and the whole database, and stores only what is new. Two sites are
 backed up at a time, and never while a job runs on the same site.
+
+## Leave files out
+
+Some files take a lot of room and are easy to get again, or you have them elsewhere. Two lists say what
+stays out of backups: **File types**, by the end of a file's name such as `.mp4`, and **Folders**, as they
+are seen from the WordPress folder, such as `wp-content/uploads/videos`. A folder stays out with
+everything in it.
+
+- **For all sites**, the lists are under **Settings > Backups > Leave out**. At first there is one entry, `.zip`.
+- **For one site**, open it under **Backups** and choose **Give this site its own lists**. Then only those
+  count for it. **Use the lists for all sites** goes back. If the site has a finished backup, **Pick a folder**
+  shows the biggest folders in the newest one, each with **Leave out**.
+- **Before a first backup**, the app also names the biggest folders in it, each with **Leave out**. That
+  is for this site only.
+
+A change counts from the next backup on. Backups you already have stay as they are, and one that
+isn't finished goes on with the lists it began with.
+
+**Look at `.zip` files once.** They are often old packages of plugins or exports, but a shop may sell them
+as downloads, or they may be documents. If a site has some in its uploads, the app says so at its first
+backup, with how many and how large, beside a switch that takes them in for that site.
+
+What a site can't run without can't be left out: WordPress itself, all plugins or all themes at once, and
+files such as `.php`, `.css` and `.js`. In a folder you leave out, those stay out too. So a backup without
+`wp-content/uploads`, or without the folder of a plugin or a theme, isn't a full copy of the site. The app
+says that beside the entry.
+
+**The backup doesn't protect what you leave out.** If such a file is deleted on the site, or the site is
+lost, no backup brings it back. Under **What's in it**, each backup says how much its lists left out, and
+**Show the names** and **Save the names** give you every file.
+
+Leaving files out makes backups smaller and faster. The look before a backup hardly gets shorter, because
+the site still lists all of its files.
 
 ## On a schedule
 
@@ -76,6 +111,9 @@ Open a site under **Backups** and choose **Restore** beside a complete backup.
    database, that will be gone. Not counted, but lost too, are changes to older orders,
    comments and users, and to settings, menus and design. An older draft that was
    changed counts as a new post. It also names who can log in to WordPress after it, see below.
+   If your lists left files out of this backup, the app says how many there are, and how many of
+   them aren't on the site any more and so won't come back, with their names. When there are more than
+   2,000, it knows that only when the restore is done.
 2. **The site's name.** Type it, so the wrong site isn't restored by a slip.
 3. **The restore.** The app compares the site with the backup and sends only what is
    different. All of that waits beside the site, which goes on running. Then the site is
@@ -88,9 +126,10 @@ Open a site under **Backups** and choose **Restore** beside a complete backup.
    - **Undo the restore** puts back what the restore replaced, as it was right before.
      The app says what is new or changed since the restore, because that goes, and
      what else changed, because that stays: a plugin that was updated since keeps its
-     new version. Files that were deleted since aren't noticed. Counting that takes a
-     large or slow site minutes. You don't have to wait for it: the button works at once,
-     also while the app is still checking the restored site.
+     new version. What was added since to a folder that the restore brought back goes with
+     that folder, and isn't named. Files that were deleted since aren't noticed. Counting
+     that takes a large or slow site minutes. You don't have to wait for it: the button works
+     at once, also while the app is still checking the restored site.
    - If you do nothing and the site was fine, the restore is kept after 24 hours. The app
      asks the site first, and says so if it doesn't confirm it.
 
@@ -107,6 +146,24 @@ Restoring everything also removes files that aren't in the backup, such as ones 
 attacker left. `wp-config.php` on the site stays as it is, unless you ask for the one in the
 backup. What a backup leaves out, such as another site in a folder below or the backups of
 other plugins, stays where it is.
+
+**What your lists left out stays too.** That goes by the lists the backup was made with, not by those of
+today. A restore doesn't delete or replace a file they cover, also not one that came after the backup.
+If it can't do without, it stops before anything is changed and says what is in the way. That happens when
+such a file is where the backup has a folder, or in a folder where the backup has a file, when it may be in a
+folder the app can't look into, and when the plugins or all of `wp-content` were moved elsewhere since. A file
+that comes in the last moments, while the site is switched, isn't seen.
+
+This has two sides:
+
+- What an attacker put into such a folder, or into a file of such a type, is still there after the restore.
+  Look at those places yourself. So is a folder the app doesn't look into, such as `node_modules` or `.git`,
+  because such files may be in it.
+- A folder that stays only for such files can lose a file that kept visitors out of it. The app leaves the
+  usual ones where they are, such as a `.htaccess` that only denies access. If it doesn't know the file, or
+  the backup has the folder without it, that file goes, and the app names the folder that may be open to
+  everybody now. Save the settings of the plugin that made the folder once more, because most plugins write
+  such a file again. Or move the files to a place that isn't part of the website.
 
 ### Who can sign in after it
 
@@ -208,6 +265,8 @@ already, and when the restore is cut off right at the last of these files. **Con
 - For the database: no tables of another program that point into the site's, and no triggers
   on its tables. A restore would break them, so the app names them before anything is sent,
   and restores only the files.
+- The files your lists left out, if you want those too: from the site itself, or from a copy you have
+  elsewhere. The backup doesn't have them.
 - A host that lets one new PHP file answer. Some security plugins block that; the app says so.
 
 If the backup holds an older WP Sites HQ plugin, the site has that one again after the
@@ -258,7 +317,8 @@ on this computer. Whoever has it can read your backups. You find it again under
   What it shares with older backups was read back before that; the app says when. One you
   took over from another computer wasn't read back on this one until you choose **Check**.
 - **Complete, with a note**: the site can be rebuilt from it, but something you may
-  want to know about isn't in it. Open it and choose **What's in it**.
+  want to know about isn't in it, for example files your lists left out. Open it and choose
+  **What's in it**. If the uploads or a plugin are on your lists, the site is rebuilt without those.
 - **Not complete**: something every site needs is missing, a table couldn't be read,
   or parts of it can't be read back from the disk. Don't count on this one.
 - **Failed**: it didn't get to the end. The reason is beside it, with the last backup that
@@ -271,6 +331,7 @@ on this computer. Whoever has it can read your backups. You find it again under
 
 The app names what it left out in every backup, under **What's in it**. Usually:
 
+- what [your lists](#leave-files-out) leave out, at first every `.zip` file;
 - caches, temporary files, error logs, version history (`.git`) and `node_modules`;
 - backups other plugins made;
 - the sign-ins of connected apps, so a backup can't be used to sign in to your site;
@@ -305,6 +366,6 @@ choose **Delete them too**.
 - The WP Sites HQ plugin on the site, in a version that can make backups. Basic mode
   can't.
 - This computer on and online, with WP Sites HQ open or in the tray.
-- AI apps can't list, start, skip, read, delete or restore backups, and never see the recovery
-  key. When you confirm an update an AI app planned, the backup before it is made as you
+- AI apps can't list, start, skip, read, delete or restore backups, can't change what they leave out,
+  and never see the recovery key. When you confirm an update an AI app planned, the backup before it is made as you
   set it, whatever the plan says.

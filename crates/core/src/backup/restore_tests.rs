@@ -91,13 +91,13 @@ impl Shop {
         self.core.site(self.s.id).unwrap().name
     }
 
-    fn start(&self) -> i64 {
+    pub(super) fn start(&self) -> i64 {
         self.core
             .start_restore(self.backup, What::Everything, false, &self.name())
             .unwrap()
     }
 
-    async fn begun(&self) -> i64 {
+    pub(super) async fn begun(&self) -> i64 {
         let id = self.start();
         idle(&self.core).await;
         id

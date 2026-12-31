@@ -11,6 +11,9 @@ mod guess;
 #[cfg(test)]
 mod hand_tests;
 pub mod keys;
+pub mod leave;
+#[cfg(test)]
+mod leave_tests;
 mod moved;
 pub mod notes;
 mod opened;
@@ -28,7 +31,7 @@ pub mod store;
 #[cfg(test)]
 mod store_tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -43,14 +46,38 @@ use crate::connect::{SiteError, plain};
 use crate::sites::Mode;
 use crate::{Changed, Core};
 use keys::BackupKey;
+use leave::LeaveOut;
 use notes::Note;
 use store::{SiteStore, StoreError};
 
+pub use leave::{BigFolder, Left, LeftBy, Zips};
 pub use opened::Opened;
 pub use plan::{Every, Keep, Plan, SitePlan};
 pub use restore::hand::{Chosen, Hand, HandLook, NewFile, Typed};
-pub use restore::{Gained, Restore, RestoreLook, UndoLook, What};
+pub use restore::{Gained, LeftOut, Restore, RestoreLook, UndoLook, What};
 pub use run::Look;
+
+/// A file that lists left out of a backup, for a person to read.
+#[derive(Debug, Serialize)]
+pub struct LeftName {
+    pub path: String,
+    pub bytes: u64,
+}
+
+/// What a person can pick a folder to leave out from.
+#[derive(Debug, Clone, Serialize)]
+pub struct BigFolders {
+    /// When the backup that they were counted in was begun.
+    pub started_at: i64,
+    pub folders: Vec<leave::BigFolder>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LeftPage {
+    /// Of all pages.
+    pub total: usize,
+    pub files: Vec<LeftName>,
+}
 
 /// The vault's name of the one key. Not `site:<id>:…`: a removed site's backups stay readable.
 const KEY: &str = "backup:key";
@@ -62,6 +89,8 @@ const READ_ALL_EVERY: i64 = 30 * DAY;
 const GOES_ON_FOR: i64 = DAY;
 /// Going on after a stop, the database starts over when its first table was begun longer ago than this.
 const TABLES_GO_ON_FOR: i64 = 15 * 60;
+/// So many names of files the lists left out are shown at once.
+const LEFT_PAGE: usize = 100;
 const MOVES: &str = "The backup folder is being moved. Wait until that is done.";
 const NO_BACKUP: &str = "Not run: the backup before it ";
 const NEEDS_PLUGIN: &str = "Backups need the WP Sites HQ plugin on the site.";
@@ -91,6 +120,14 @@ struct Settings {
     moving: Option<moved::Moving>,
     /// They were copied from there, and it is being cleared.
     leaving: Option<PathBuf>,
+    /// What backups of all sites leave out. `None`: nobody chose.
+    leave_out: Option<LeaveOut>,
+}
+
+impl Settings {
+    fn leaves_out(&self) -> LeaveOut {
+        self.leave_out.clone().unwrap_or_else(LeaveOut::usual)
+    }
 }
 
 /// Whether a site is backed up before it is updated.
@@ -168,6 +205,8 @@ pub struct Backup {
     pub odd_clock: bool,
     pub notes: Vec<Note>,
     pub message: String,
+    /// The lists it was begun with. One that goes on goes on with them.
+    pub leave_out: LeaveOut,
 }
 
 impl Backup {
@@ -233,6 +272,11 @@ pub struct Overview {
     pub plans: Vec<SitePlan>,
     pub keep: Keep,
     pub first: First,
+    /// What the backups of all sites leave out, and of the sites with lists of their own.
+    pub leave_out: LeaveOut,
+    pub leave_out_of: HashMap<i64, LeaveOut>,
+    /// `.zip` files in the uploads of a site that its first backup left out and nobody was told of. 0 files: never say it.
+    pub zip_hints: HashMap<i64, Zips>,
     /// Why the folder wasn't moved the last time.
     pub message: String,
     /// Bytes on the disk by site folder.
@@ -304,7 +348,7 @@ impl Default for Backups {
 }
 
 const COLUMNS: &str = "id, site_id, site_name, site_url, folder, list, why, state, files, tables, rows, bytes, new_bytes, \
-     started_at, ended_at, checked_at, damaged, notes, message, keep, odd_clock";
+     started_at, ended_at, checked_at, damaged, notes, message, keep, odd_clock, leave_out";
 
 fn backup(r: &Row) -> rusqlite::Result<Backup> {
     Ok(Backup {
@@ -329,6 +373,7 @@ fn backup(r: &Row) -> rusqlite::Result<Backup> {
         message: r.get(18)?,
         keep: r.get(19)?,
         odd_clock: r.get(20)?,
+        leave_out: serde_json::from_str(&r.get::<_, String>(21)?).unwrap_or_default(),
     })
 }
 
@@ -361,6 +406,39 @@ fn settings(c: &Connection) -> rusqlite::Result<Settings> {
     Ok(json
         .and_then(|j| serde_json::from_str(&j).ok())
         .unwrap_or_default())
+}
+
+/// The sites that have lists of their own.
+fn own_lists(c: &Connection) -> rusqlite::Result<HashMap<i64, LeaveOut>> {
+    c.prepare("SELECT site_id, lists FROM backup_leave_out")?
+        .query_map([], |r| {
+            let lists = serde_json::from_str(&r.get::<_, String>(1)?);
+            Ok((r.get(0)?, lists.unwrap_or_default()))
+        })?
+        .collect()
+}
+
+fn zip_hints(c: &Connection) -> rusqlite::Result<HashMap<i64, Zips>> {
+    c.prepare("SELECT site_id, files, bytes FROM backup_zip_hints")?
+        .query_map([], |r| {
+            let (files, bytes): (i64, i64) = (r.get(1)?, r.get(2)?);
+            Ok((
+                r.get(0)?,
+                Zips {
+                    files: files as u64,
+                    bytes: bytes as u64,
+                },
+            ))
+        })?
+        .collect()
+}
+
+/// What a backup of this site leaves out that begins now.
+fn lists_of(c: &Connection, site: i64) -> rusqlite::Result<LeaveOut> {
+    match own_lists(c)?.remove(&site) {
+        Some(own) => Ok(own),
+        None => Ok(settings(c)?.leaves_out()),
+    }
 }
 
 fn save_settings(c: &Connection, s: &Settings) -> rusqlite::Result<()> {
@@ -482,6 +560,9 @@ impl Core {
             plans: self.backup_plans()?,
             keep: set.keep,
             first: set.first,
+            leave_out: set.leaves_out(),
+            leave_out_of: self.db(own_lists)?,
+            zip_hints: self.db(zip_hints)?,
             message: self.backups.said.lock().unwrap().clone(),
             used,
         })
@@ -586,6 +667,17 @@ impl Core {
         self.begin_backup(site_id, Some(Why::You))
     }
 
+    /// The backup of a site that the next one goes on with.
+    fn unfinished(&self, site_id: i64, root: &Path) -> Result<Option<Backup>, SiteError> {
+        let old = self.db(|c| {
+            let sql = "site_id = ?1 AND state IN ('running', 'stopped', 'failed')";
+            select(c, sql, [site_id])
+        })?;
+        // One in a folder that isn't used any more can't go on.
+        let here = |b: &Backup| b.folder.is_empty() || Path::new(&b.folder).parent() == Some(root);
+        Ok(old.into_iter().find(here))
+    }
+
     /// `why`: `None` goes on with one for the reason it has.
     fn begin_backup(self: &Arc<Self>, site_id: i64, why: Option<Why>) -> Result<i64, SiteError> {
         let site = self.site(site_id)?;
@@ -623,16 +715,7 @@ impl Core {
         })?;
         let now = self.now();
         let why = why.map(Why::as_str);
-        let mut old = self.db(|c| {
-            select(
-                c,
-                "site_id = ?1 AND state IN ('running', 'stopped', 'failed')",
-                [site_id],
-            )
-        })?;
-        // One in a folder that isn't used any more can't go on.
-        old.retain(|b| b.folder.is_empty() || Path::new(&b.folder).parent() == Some(&*root));
-        let (id, name) = match old.into_iter().next() {
+        let (id, name) = match self.unfinished(site_id, &root)? {
             Some(b) => {
                 // Also when the clock was set back since.
                 let over = !(0..=GOES_ON_FOR).contains(&(now - b.started_at));
@@ -650,9 +733,17 @@ impl Core {
                 let name = store::random_name();
                 let id = self.db(|c| {
                     c.execute(
-                        "INSERT INTO backups (site_id, site_name, site_url, list, why, state, started_at)
-                         VALUES (?1, ?2, ?3, ?4, ?6, 'running', ?5)",
-                        params![site_id, site.name, site.url, name, now, why.unwrap_or("you")],
+                        "INSERT INTO backups (site_id, site_name, site_url, list, why, state, started_at, leave_out)
+                         VALUES (?1, ?2, ?3, ?4, ?6, 'running', ?5, ?7)",
+                        params![
+                            site_id,
+                            site.name,
+                            site.url,
+                            name,
+                            now,
+                            why.unwrap_or("you"),
+                            serde_json::to_string(&lists_of(c, site_id)?).expect("plain struct")
+                        ],
                     )?;
                     Ok(c.last_insert_rowid())
                 })?;
@@ -817,6 +908,133 @@ impl Core {
         );
         self.backups_changed();
         Ok(())
+    }
+
+    /// What backups leave out from now on, of all sites that have no lists of their own. Answers as it is kept.
+    pub fn set_leave_out(&self, lists: &LeaveOut) -> Result<LeaveOut, SiteError> {
+        let lists = lists.cleaned()?;
+        self.db(|c| {
+            let s = Settings {
+                leave_out: Some(lists.clone()),
+                ..settings(c)?
+            };
+            save_settings(c, &s)
+        })?;
+        self.leave_out_changed(None);
+        Ok(lists)
+    }
+
+    /// The largest folders in this site's newest finished backup that could be left out, by the lists that count for it now. Read
+    /// from this computer: the site isn't asked.
+    pub fn big_folders(&self, site_id: i64) -> Result<BigFolders, SiteError> {
+        let (all, lists) = self.db(|c| {
+            let all = select(c, "site_id = ?1", [site_id])?;
+            Ok((all, lists_of(c, site_id)?))
+        })?;
+        let newest = all.into_iter().find(Backup::finished);
+        let b = newest.ok_or_else(|| plain("This site has no finished backup yet."))?;
+        let list = self.open_store(&b)?.read_list(&b.list)?;
+        let rules = leave::Rules::of(&lists, &[&list.layout], &list.roots);
+        // Also what that backup left out: it is on the site, and the lists may have changed since.
+        let left = list.left.iter().map(|f| (&*f.root, &*f.path, f.size));
+        let files = list.files.iter().map(|f| (&*f.root, &*f.path, f.size));
+        let have = files
+            .chain(left)
+            .filter(|(root, path, _)| rules.why(root, &leave::raw(path)).is_none());
+        Ok(BigFolders {
+            started_at: b.started_at,
+            folders: rules.biggest(have),
+        })
+    }
+
+    /// The files that lists left out of a backup. `gone`: only those that weren't on the site when a restore last counted.
+    fn left_files(&self, id: i64, gone: bool) -> Result<Vec<store::LeftFile>, SiteError> {
+        let b = self.backup_row(id)?;
+        let left = self.open_store(&b)?.read_list(&b.list)?.left;
+        if !gone {
+            return Ok(left);
+        }
+        let sql = "SELECT files FROM backup_gone WHERE backup_id = ?1";
+        let places: Option<String> =
+            self.db(|c| c.query_row(sql, [id], |r| r.get(0)).optional())?;
+        let places: HashSet<usize> = places
+            .and_then(|p| serde_json::from_str(&p).ok())
+            .ok_or_else(|| plain("It isn't known which of them are missing."))?;
+        let left = left.into_iter().enumerate();
+        Ok(left
+            .filter(|(i, _)| places.contains(i))
+            .map(|(_, f)| f)
+            .collect())
+    }
+
+    /// A page of them, as a person knows them.
+    pub fn left_out_of_backup(
+        &self,
+        id: i64,
+        from: usize,
+        gone: bool,
+    ) -> Result<LeftPage, SiteError> {
+        let left = self.left_files(id, gone)?;
+        let page = left.iter().skip(from).take(LEFT_PAGE);
+        let page = page.map(|f| LeftName {
+            path: f.seen(),
+            bytes: f.size,
+        });
+        Ok(LeftPage {
+            total: left.len(),
+            files: page.collect(),
+        })
+    }
+
+    /// All of them, one in each line, in a file the person chose.
+    pub fn save_left_out(&self, id: i64, gone: bool, file: &Path) -> Result<(), SiteError> {
+        let left = self.left_files(id, gone)?;
+        let lines = left.iter();
+        let lines = lines.map(|f| format!("{} ({})\n", f.seen(), run::bytes_text(f.size)));
+        std::fs::write(file, lines.collect::<String>())
+            .map_err(|e| plain(format!("The list couldn't be saved: {e}")))
+    }
+
+    /// Lists of a site's own, which count instead of those for all sites. `None`: it has none from now on.
+    pub fn set_leave_out_of(
+        &self,
+        site_id: i64,
+        lists: Option<&LeaveOut>,
+    ) -> Result<LeaveOut, SiteError> {
+        self.site(site_id)?;
+        let lists = lists.map(LeaveOut::cleaned).transpose()?;
+        let now = self.db(|c| {
+            match &lists {
+                Some(l) => c.execute(
+                    "INSERT INTO backup_leave_out (site_id, lists) VALUES (?1, ?2) ON CONFLICT (site_id) DO UPDATE SET lists = excluded.lists",
+                    params![site_id, serde_json::to_string(l).expect("plain struct")],
+                )?,
+                None => c.execute("DELETE FROM backup_leave_out WHERE site_id = ?1", [site_id])?,
+            };
+            lists_of(c, site_id)
+        })?;
+        self.leave_out_changed(Some(site_id));
+        Ok(now)
+    }
+
+    /// A person was told that the `.zip` files in this site's uploads aren't in its backups. It isn't said again.
+    pub fn zips_said(&self, site_id: i64) -> Result<(), SiteError> {
+        self.site(site_id)?;
+        self.db(|c| {
+            c.execute(
+                "INSERT INTO backup_zip_hints (site_id, files, bytes) VALUES (?1, 0, 0) ON CONFLICT (site_id) DO UPDATE SET files = 0, bytes = 0",
+                [site_id],
+            )
+        })?;
+        self.backups_changed();
+        Ok(())
+    }
+
+    fn leave_out_changed(&self, site: Option<i64>) {
+        // The log goes to more places than the lists do, so it doesn't say what is on them.
+        let what = "Changed what backups leave out";
+        self.record(Actor::Human, site, what, Outcome::Done, "");
+        self.backups_changed();
     }
 
     /// Whether an update of this site has to wait for a backup. A site nobody ever backed up doesn't get its first one,

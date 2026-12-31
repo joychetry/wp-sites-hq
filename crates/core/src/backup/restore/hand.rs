@@ -144,6 +144,8 @@ pub struct HandLook {
     pub outside: Vec<String>,
     /// Tables of another prefix in the same database, which stay.
     pub others: Vec<String>,
+    /// What a person's lists left out of the backup, and how much of it isn't on the site any more. `None`: nothing.
+    pub left_out: Option<LeftOut>,
     pub files_only: String,
 }
 
@@ -905,6 +907,20 @@ impl Run {
                 look.admins = returning(&list, &said["people"]);
                 look.files_only = Ties::of(&said).text();
             }
+        }
+        if !list.left.is_empty() {
+            let ids = rows(&list.roots).filter_map(|r| r["id"].as_str());
+            let roots: Vec<_> = ids.map(String::from).collect();
+            // It is only to know: a site that can't be listed can still be restored.
+            let now = match self.listing(&roots).await {
+                Err(End::Failed(_) | End::Refused(_)) => None,
+                now => Some(now?),
+            };
+            let gone = now.map(|now| gone_of(&list, &now));
+            if let Some(gone) = &gone {
+                self.core().note_gone(b.id, gone)?;
+            }
+            look.left_out = Some(LeftOut::of(&list, gone.as_deref()));
         }
         look.database = chosen;
         Ok(look)

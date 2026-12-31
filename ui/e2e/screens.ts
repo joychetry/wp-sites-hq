@@ -55,6 +55,11 @@ const backupsOf = (site: string) => async (page: Page) => {
   await page.getByRole("button", { name: `Open the backups of ${site}` }).click();
   await page.getByRole("dialog").waitFor();
 };
+/** What backups of this site leave out, at the top of what is seen. */
+const leaveOutOf = (site: string) => async (page: Page) => {
+  await backupsOf(site)(page);
+  await page.getByRole("region", { name: "Leave out" }).evaluate((h) => h.scrollIntoView({ block: "start" }));
+};
 const backupSettings = async (page: Page) => {
   await nav("Settings")(page);
   await page.getByRole("heading", { name: "Backups" }).evaluate((h) => h.scrollIntoView({ block: "start" }));
@@ -765,6 +770,44 @@ export const SCREENS: Screen[] = [
   { name: "backups-site-failed", open: backupsOf("Corner Bakery") },
   { name: "backups-site-removed", open: backupsOf("Old Shop") },
   { name: "backups-first-what", fixture: "bk-none", open: firstBackup() },
+  ...([["lists", "bk-none"], ["goes-on", "bk-goes-on"], ["nothing", "bk-nothing"]] as const).map(([name, fixture]): Screen => ({
+    name: `backups-first-${name}`,
+    fixture,
+    open: async (page) => {
+      await firstBackup()(page);
+      if (name === "lists") await page.getByRole("button", { name: "Change the lists" }).click();
+      await page.getByRole("heading", { name: "Not in the backup" }).evaluate((h) => h.scrollIntoView({ block: "start" }));
+    },
+  })),
+  { name: "backups-first-zips-in", fixture: "bk-none", open: (page) => firstBackup()(page).then(() => page.getByRole("switch", { name: /^Take .zip files/ }).check()).then(() => page.getByText("are in the backup").waitFor()) },
+  { name: "backups-first-biggest", fixture: "bk-none", open: async (page) => {
+    await firstBackup()(page);
+    await page.getByRole("button", { name: "Leave out wp-content/uploads", exact: true }).click();
+    await page.getByRole("list", { name: "Left out by your lists" }).getByText("isn't a full copy").waitFor();
+    await page.getByRole("button", { name: /^Leave out/ }).last().scrollIntoViewIfNeeded();
+  } },
+  { name: "backups-leave-out", open: (page) => leaveOutOf("MC A")(page) },
+  { name: "backups-leave-out-own", fixture: "bk-lists", open: (page) => leaveOutOf("MC A")(page) },
+  { name: "backups-leave-out-pick", fixture: "bk-lists", open: async (page) => {
+    await leaveOutOf("MC A")(page);
+    await page.getByRole("button", { name: "Take wp-content/uploads off the list" }).click();
+    await page.getByRole("button", { name: "Pick a folder" }).click();
+    await page.getByRole("group", { name: "Pick a folder" }).getByRole("button").last().scrollIntoViewIfNeeded();
+  } },
+  { name: "backups-leave-out-refused", fixture: "bk-lists", open: async (page) => {
+    await leaveOutOf("MC A")(page);
+    await page.getByRole("textbox", { name: "A folder to leave out" }).fill("wp-content/plugins");
+    await page.keyboard.press("Enter");
+    await page.getByText("can't run without its plugins").scrollIntoViewIfNeeded();
+  } },
+  { name: "backups-hint", fixture: "bk-hint", open: backupsOf("MC A") },
+  { name: "backups-left-names", fixture: "bk-lists", open: async (page) => {
+    await backupsOf("MC A")(page);
+    await page.getByRole("button", { name: /^What’s in it/ }).first().click();
+    await page.getByRole("button", { name: "Show the names" }).click();
+    await page.getByRole("button", { name: "Show 100 more" }).scrollIntoViewIfNeeded();
+  } },
+  { name: "backups-settings-leave-out", open: (page) => backupSettings(page).then(() => page.getByRole("textbox", { name: "A folder to leave out" }).scrollIntoViewIfNeeded()) },
   { name: "backups-first-slow", fixture: "bk-slow", open: firstBackup() },
   { name: "backups-first-looking", fixture: "bk-looking", open: firstBackup(false) },
   { name: "backups-first-stopped", fixture: "bk-looking", open: (page) => firstBackup(false)(page).then(() => page.getByRole("button", { name: "Stop looking" }).click()) },
@@ -801,10 +844,20 @@ export const SCREENS: Screen[] = [
   { name: "restore-what-ties", fixture: "rs-ties", open: (page) => restoreBackup(page).then(() => page.getByText(/crm_orders/).waitFor()) },
   { name: "restore-what-blind", fixture: "rs-blind", open: (page) => restoreBackup(page).then(() => page.getByText("couldn't count it").waitFor()) },
   { name: "restore-what-nothing", fixture: "rs-nothing", open: (page) => restoreBackup(page).then(() => page.getByText("has no new or changed").waitFor()) },
+  ...["left", "left-all", "left-unknown", "hand-down-left"].map((f): Screen => ({ name: `restore-what-${f}`, fixture: `rs-${f}`, open: (page) => restoreBackup(page).then(() => page.getByText("aren’t in this backup").scrollIntoViewIfNeeded()) })),
+  { name: "restore-what-left-names", fixture: "rs-left", open: (page) => restoreBackup(page).then(() => page.getByRole("button", { name: "Show the names" }).click()).then(() => page.getByRole("region", { name: "Files that aren’t on the site any more" }).scrollIntoViewIfNeeded()) },
+  { name: "restore-ready-open-names", fixture: "rs-ready-open-many", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Show all 7 folders" }).click()) },
+  ...["one", "many"].map((f): Screen => ({ name: `restore-kept-open-${f}`, fixture: `rs-ready-open-${f}`, open: async (page) => {
+    await openRestore(page);
+    await page.getByRole("button", { name: "Keep it" }).click();
+    await page.getByRole("button", { name: "Keep the restored site" }).click();
+    await page.getByRole("button", { name: "What to do" }).waitFor();
+  } })),
+  { name: "restore-name-left", fixture: "rs-left", open: restoreNamed },
   { name: "restore-refused", fixture: "rs-refused", open: (page) => restoreBackup(page).then(() => page.getByRole("alert").waitFor()) },
   { name: "restore-name", open: restoreNamed },
   { name: "restore-failed", fixture: "rs-failed", open: (page) => restoreNamed(page).then(() => page.getByRole("button", { name: "Restore Corner Bakery" }).click()).then(() => page.getByRole("alert").waitFor()) },
-  ...["look", "compare", "send", "waits", "load", "switch", "check", "ready", "ready-files", "warned", "uncached", "uncached-warned", "unreached", "keep-stopped", "stopped", "halfway", "undo", "undo-stopped"].map((f): Screen => ({ name: `restore-${f}`, fixture: `rs-${f}`, open: openRestore })),
+  ...["look", "compare", "send", "waits", "load", "switch", "check", "ready", "ready-left", "ready-open", "ready-open-one", "ready-open-many", "ready-files", "warned", "uncached", "uncached-warned", "unreached", "keep-stopped", "stopped", "halfway", "undo", "undo-stopped"].map((f): Screen => ({ name: `restore-${f}`, fixture: `rs-${f}`, open: openRestore })),
   { name: "restore-undo-ask", fixture: "rs-ready", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Undo the restore" }).click()).then(() => page.getByText("2 orders, 1 comment and 1 changed").waitFor()) },
   { name: "restore-undo-blind", fixture: "rs-unreached", open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Undo the restore" }).click()).then(() => page.getByText("couldn’t count").waitFor()) },
   ...([["counting", /^Still counting/], ["counted", /^Still looking/], ["check", /^The site is still being checked/], ["ready-files", /^Changed since the restore/]] as const).map(([f, text]): Screen => ({ name: `restore-undo-${f}`, fixture: `rs-${f}`, open: (page) => openRestore(page).then(() => page.getByRole("button", { name: "Undo the restore" }).click()).then(() => page.getByText(text).waitFor()) })),
@@ -833,7 +886,7 @@ export const SCREENS: Screen[] = [
     },
   },
   ...["new", "saved", "up", "missing", "outside", "gone", "asking", "login", "login-wrong", "login-discard", "ready"].map((f): Screen => ({ name: `restore-hand-${f}`, fixture: `rs-hand-${f}`, open: openRestore })),
-  ...["confirm", "empty", "both", "none", "elsewhere", "ties", "again", "typed"].map((f): Screen => ({ name: `restore-found-${f}`, fixture: `rs-hand-${f}`, open: openFound() })),
+  ...["confirm", "empty", "left", "both", "none", "elsewhere", "ties", "again", "typed"].map((f): Screen => ({ name: `restore-found-${f}`, fixture: `rs-hand-${f}`, open: openFound() })),
   { name: "restore-found-both-backup", fixture: "rs-hand-both", open: openFound("bakery_wp1") },
   { name: "restore-found-login", fixture: "rs-hand-none", open: typeLogin },
   { name: "restore-found-typed-new", fixture: "rs-hand-none", open: (page) => typeLogin(page).then(() => page.getByRole("button", { name: "Try this login" }).click()).then(() => page.getByText("You typed its login in").waitFor()) },

@@ -60,6 +60,10 @@ which one. It lists unfinished and incomplete ones too, without saying so. The
 backup folder isn't changed. Every part is checked. If one is damaged, the program names it
 and stops; delete what it wrote and try an older backup.
 
+If a list in the app left files out of the backup, the program says how many and how large they
+are. `--left-out` at the end of the command names each. Copy them from the server first if you
+still can.
+
 In the folder `unpacked` you find:
 
 | | |
@@ -131,6 +135,9 @@ Move what is in the site's folder now to another place first. A new file among t
 can be the one an attacker left. Then upload what is **in** `files/` into the site's folder,
 hidden files too, such as `.htaccess`. If there is a `config/`, its `wp-config.php` goes one
 folder up. The other folders go where the program said they were.
+
+If a list in the app left files out of the backup, they aren't in `files/`. Copy them back from
+the place you moved the old ones to. If the site was broken into, look at each first.
 
 ### 6. Look at it
 
@@ -327,6 +334,9 @@ when it isn't. The additional data is `wpshq-backup-1`, a zero byte, the kind (`
   together are one `INSERT` per line.
 - `prefix`, `multisite`, `url`, `wordpress`, `php`, `started_at` and `ended_at` say what it is
   of, and `missing` what isn't in it.
+- `leave_out`: the lists it was made by, `types` (ends of file names, in small letters) and
+  `folders` (seen from the WordPress folder). `left`: every file they left out, `r` the root, `p`
+  the path below it and `s` the size. Backups from before there were lists have neither.
 
 A program that unpacks one has to check every path: no empty part, no `.` or `..`, nothing
 outside the target. The backup of a site that was broken into has what the attacker left

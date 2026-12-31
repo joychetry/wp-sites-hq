@@ -203,6 +203,18 @@ pub struct Missing {
     pub why: String,
 }
 
+/// A file the lists of a person left out. There is nothing of it in the backup but this.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LeftFile {
+    #[serde(rename = "r")]
+    pub root: String,
+    #[serde(rename = "p")]
+    pub path: String,
+    #[serde(rename = "s")]
+    pub size: u64,
+}
+
 /// Everything about one backup. Sealed: names are only in here.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -228,6 +240,9 @@ pub struct List {
     pub folders: Vec<FolderEntry>,
     pub tables: Vec<TableEntry>,
     pub missing: Vec<Missing>,
+    /// What it was to leave out, and what that left out. Nothing in a backup from before there were such lists.
+    pub leave_out: super::leave::LeaveOut,
+    pub left: Vec<LeftFile>,
     /// Why it was made: you, schedule or update.
     pub why: String,
     /// Bytes it added to the folder.

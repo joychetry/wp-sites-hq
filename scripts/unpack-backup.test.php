@@ -58,12 +58,12 @@ function backup( string $root, callable $change ): void {
 $n     = 0;
 $wrong = 0;
 /** What it says when it unpacks a backup changed like this, and the folder it wrote. */
-function run( callable $change ): array {
+function run( callable $change, string ...$more ): array {
 	global $dir, $n;
 	++$n;
 	mkdir( "$dir/$n" );
 	backup( "$dir/$n/backups", $change );
-	exec( implode( ' ', array_map( 'escapeshellarg', array( PHP_BINARY, __DIR__ . '/unpack-backup.php', "$dir/$n/backups", "$dir/$n/out", '--key-file', "$dir/key" ) ) ) . ' 2>&1 </dev/null', $said, $code );
+	exec( implode( ' ', array_map( 'escapeshellarg', array( PHP_BINARY, __DIR__ . '/unpack-backup.php', "$dir/$n/backups", "$dir/$n/out", '--key-file', "$dir/key", ...$more ) ) ) . ' 2>&1 </dev/null', $said, $code );
 	return array( $code, implode( "\n", $said ), "$dir/$n/out" );
 }
 function check( string $what, bool $ok, string $said = '' ): void {
@@ -77,7 +77,17 @@ check( 'each file is in its place', '<?php // two parts' === @file_get_contents(
 check( 'with its time and its rights', 1000000000 === filemtime( "$out/files/index.php" ) && 0640 === ( fileperms( "$out/files/index.php" ) & 0777 ) && 0500 === ( fileperms( "$out/files/closed" ) & 0777 ) );
 check( 'a table with quotes, comments and a partition is taken', str_contains( (string) file_get_contents( "$out/database.sql" ), "PARTITION BY HASH (id) */;\nINSERT INTO `wp_a`" ) );
 check( 'and what is not in it is said', str_contains( $said, 'not in the backup: file cache (left_out)' ), $said );
+check( 'nothing is said of lists when there were none', ! str_contains( $said, 'the lists' ), $said );
 check( 'a name can not talk to the terminal', ! str_contains( $said, "\e" ) );
+
+$left = fn( $list ) => array(
+	'leave_out' => array( 'types' => array( '.zip' ), 'folders' => array( 'wp-content/uploads/old' ) ),
+	'left'      => array( array( 'r' => 'wordpress', 'p' => "a\e[31m.zip", 's' => 1048576 ), array( 'r' => 'uploads', 'p' => 'old/film.mov', 's' => 2097152 ), array( 'r' => 'content', 'p' => 'b64:' . base64_encode( "\xff.zip" ), 's' => 1 ) ),
+) + $list;
+list( $code, $said ) = run( $left );
+check( 'how many files the lists left out is said', 0 === $code && str_contains( $said, '3 files with 3.0 MB are not in the backup, because the lists in WP Sites HQ left them out: .zip, wp-content/uploads/old' ) && ! str_contains( $said, 'film.mov' ), $said );
+list( $code, $said ) = run( $left, '--left-out' );
+check( 'and each is named if asked for', 0 === $code && str_contains( $said, 'left out: a?[31m.zip' ) && str_contains( $said, 'left out: wp-content/uploads/old/film.mov' ) && str_contains( $said, 'left out: wp-content/b64:/y56aXA=' ), $said );
 
 $named = fn( $root, $path ) => fn( $list, $file ) => array( 'files' => array( $file( $root, $path, 'evil' ) ) ) + $list;
 $evil  = array(

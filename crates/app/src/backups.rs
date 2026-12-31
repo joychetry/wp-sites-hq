@@ -4,9 +4,10 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use monks_core::backup::leave::LeaveOut;
 use monks_core::backup::{
-    First, HandLook, Keep, Look, Opened, Overview, Plan, Restore, RestoreLook, SiteBackups, Typed,
-    UndoLook, What,
+    BigFolders, First, HandLook, Keep, LeftPage, Look, Opened, Overview, Plan, Restore,
+    RestoreLook, SiteBackups, Typed, UndoLook, What,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -31,6 +32,92 @@ pub async fn backup_look(state: State<'_, AppCore>, id: i64) -> Res<Look> {
         .look_at_backup(id)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// The look before this one with the lists as they are now. The site isn't asked, so it answers at once.
+#[tauri::command]
+pub async fn backup_look_again(state: State<'_, AppCore>, id: i64) -> Res<Look> {
+    let core = core(&state)?;
+    blocking(move || core.look_again(id).map_err(|e| e.to_string())).await
+}
+
+/// What backups leave out, of every site without lists of its own. Answers as the lists are kept.
+#[tauri::command]
+pub async fn backups_leave_out(state: State<'_, AppCore>, lists: LeaveOut) -> Res<LeaveOut> {
+    core(&state)?
+        .set_leave_out(&lists)
+        .map_err(|e| e.to_string())
+}
+
+/// A site's own lists. `None`: it goes by those of all sites again. Answers with the ones that count for it now.
+#[tauri::command]
+pub async fn backup_leave_out(
+    state: State<'_, AppCore>,
+    id: i64,
+    lists: Option<LeaveOut>,
+) -> Res<LeaveOut> {
+    core(&state)?
+        .set_leave_out_of(id, lists.as_ref())
+        .map_err(|e| e.to_string())
+}
+
+/// The largest folders of the site's newest backup, to pick from. Reads a list that can be long, so not where the window waits.
+#[tauri::command]
+pub async fn backup_big_folders(state: State<'_, AppCore>, id: i64) -> Res<BigFolders> {
+    let core = core(&state)?;
+    blocking(move || core.big_folders(id).map_err(|e| e.to_string())).await
+}
+
+/// The person was told that .zip files in this site's uploads stay out. It is said once.
+#[tauri::command]
+pub async fn backup_zips_said(state: State<'_, AppCore>, id: i64) -> Res<()> {
+    core(&state)?.zips_said(id).map_err(|e| e.to_string())
+}
+
+/// The files that lists left out of a backup, a hundred at a time. `gone`: only those that weren't on the site any more.
+#[tauri::command]
+pub async fn backup_left(
+    state: State<'_, AppCore>,
+    id: i64,
+    from: usize,
+    gone: bool,
+) -> Res<LeftPage> {
+    let core = core(&state)?;
+    blocking(move || {
+        core.left_out_of_backup(id, from, gone)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// All of them in a text file. Asks where it goes. False: closed without choosing.
+#[tauri::command]
+pub async fn backup_left_save(
+    app: AppHandle,
+    state: State<'_, AppCore>,
+    id: i64,
+    gone: bool,
+) -> Res<bool> {
+    let core = core(&state)?;
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title("Save the list of files")
+        .set_file_name("files-not-in-the-backup.txt")
+        .add_filter("Text file", &["txt"]);
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
+    blocking(move || {
+        let Some(picked) = dialog.blocking_save_file() else {
+            return Ok(false);
+        };
+        let path = picked.into_path().map_err(|e| e.to_string())?;
+        core.save_left_out(id, gone, &path)
+            .map_err(|e| e.to_string())?;
+        Ok(true)
+    })
+    .await
 }
 
 /// Closed, stopped, or another site was chosen.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
-import type { Backup, Gained, Restore } from "../api";
+import type { Backup, Gained, LeftOut, Restore } from "../api";
 import { gainedWords, LET_FINISH, restoreSaid, until } from "../backups";
 import { Backups } from "../screens/Backups";
 import { site } from "../test-fixtures";
@@ -16,15 +16,15 @@ const NOW = Math.floor(Date.now() / 1000);
 const SHOP = site({ id: 1, name: "Shop", url: "https://shop.test" });
 const backup = (over: Partial<Backup> = {}): Backup => ({
   id: 5, site_id: 1, site_name: "Shop", site_url: "https://shop.test", folder: "shop", why: "you", state: "complete", files: 10, tables: 3, rows: 40, bytes: 2048, new_bytes: 1024,
-  started_at: NOW - 60, ended_at: NOW - 30, checked_at: NOW - 30, damaged: false, keep: false, odd_clock: false, notes: [], message: "", ...over,
+  started_at: NOW - 60, ended_at: NOW - 30, checked_at: NOW - 30, damaged: false, keep: false, odd_clock: false, notes: [], message: "", leave_out: { types: [], folders: [] }, ...over,
 });
 const restore = (over: Partial<Restore> = {}): Restore => ({
   id: 3, backup_id: 5, backup_at: NOW - 60, site_id: 1, site_name: "Shop", site_url: "https://shop.test", what: "everything", step: "send", state: "running", until: NOW + 86000, started_at: NOW,
-  switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: "", hand: null, cache: "cleared", signed_out: false, busy: null, ...over,
+  switched_at: null, ended_at: null, well: true, reach: true, message: "", waits: "", hand: null, cache: "cleared", left_out: null, open_folders: [], signed_out: false, busy: null, ...over,
 });
 const busy = (doing: string, over = {}) => ({ doing, done: 42, total: 100, message: "", stopping: false, ...over });
 const GAINED: Gained = { posts: 0, media: 0, changed: 0, comments: 12, orders: 3, users: 0, admins: [] };
-const LOOK = { backup_id: 5, site_name: "Shop", at: NOW - 60, files: 10, tables: 3, gained: GAINED, returning: [] as string[] | null, files_only: "", network: 0, by_hand: false, reason: "", sign_in: false, older: false, clock: 0 };
+const LOOK = { backup_id: 5, site_name: "Shop", at: NOW - 60, files: 10, tables: 3, gained: GAINED, returning: [] as string[] | null, files_only: "", left_out: null as LeftOut | null, network: 0, by_hand: false, reason: "", sign_in: false, older: false, clock: 0 };
 
 const UNCOUNTED = "Not counted, but lost too: changes to older orders, comments and users, and to settings, menus and design.";
 
@@ -44,7 +44,7 @@ beforeEach(() => {
     if (cmd === "restore_look") return LOOK;
     if (cmd === "restore_start") return 3;
     if (cmd === "backups_list")
-      return { folder: "/b", ready: true, can_choose: false, free: 5e9, has_key: true, key_saved_at: 1, backups, busy: [], plans: [], keep: { days: 7, weeks: 4, months: 3, updates: 7 }, first: "day", message: "", used: {} };
+      return { folder: "/b", ready: true, can_choose: false, free: 5e9, has_key: true, key_saved_at: 1, backups, busy: [], plans: [], keep: { days: 7, weeks: 4, months: 3, updates: 7 }, first: "day", leave_out: { types: [".zip"], folders: [] }, leave_out_of: {}, zip_hints: {}, message: "", used: {} };
     return null;
   });
 });
@@ -258,6 +258,8 @@ test("Undo can be pressed at once, and what is known comes in part by part", asy
   expect(said()).toEqual(["New or changed since the restore, and gone for good: 3 orders.", "Still looking for files that changed since the restore. Undo leaves those as they are."]);
   await act(async () => files([]));
   expect(said()[1]).toBe("No other files changed since the restore.");
+  // Which is not all: these are not looked for.
+  expect(d).toHaveTextContent("What was added since to a folder that the restore brought back goes with that folder.");
   // Each part changes in a place that was there before, and nobody is moved.
   expect(within(d).getAllByRole("status")).toEqual(regions);
   expect(within(d).getByRole("button", { name: "Back" })).toHaveFocus();
